@@ -55,7 +55,7 @@ export class Telegram {
     return j.result;
   }
   // Sends one alert to the linked chat. Remembered across restarts: sent, again after 24 h, again after 48 h more, then never. Capped (30 an hour).
-  async alert(text, { force = false, markup = null } = {}) {
+  async alert(text, { force = false, markup = null, onSent = null } = {}) {
     const c = this.config;
     if (!force && (!c.enabled || !c.chatId)) return false;
     if (!c.chatId) throw err(409, 'No chat is linked yet.');
@@ -73,11 +73,13 @@ export class Telegram {
       this.engine.store.save();
     }
     this.sent.push(now);
-    try { await this._call('sendMessage', { chat_id: c.chatId, text, disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) }); this.lastOk = now; this.lastError = ''; this.engine.audit?.add('system', { actor: 'Apiary', action: 'sent a Telegram alert', detail: clip(text, 120) }); return true; }
+    try { const sent = await this._call('sendMessage', { chat_id: c.chatId, text, disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) }); try { onSent?.(sent, text); } catch { /* bookkeeping only */ } this.lastOk = now; this.lastError = ''; this.engine.audit?.add('system', { actor: 'Apiary', action: 'sent a Telegram alert', detail: clip(text, 120) }); return true; }
     catch (e) { this.lastError = e.message; return false; }
   }
   async test() { await this.alert('✅ Apiary can reach you here. This is a test alert.', { force: true }); if (this.lastError) throw err(502, this.lastError); return { ok: true }; }
   _onEvent(ev) {
+    // Answered somewhere else (the Approvals page, a chat button, a rule, a stop): take the buttons off the Telegram message and say so.
+    if (ev.type === 'approval' && ev.approval && ev.approval.status !== 'pending') return this._settled(ev.approval);
     if (ev.type !== 'approval' || ev.approval?.status !== 'pending' || !this.config.events.approvals) return;
     const a = ev.approval, p = this.engine.agents[a.agentId];
     const seen = (this.engine.store.data.telegramSent ||= {}), tk = 'ap:' + a.id;   // one message per approval, even across restarts
@@ -86,7 +88,14 @@ export class Telegram {
     const secret = a.kind === 'newsecret';
     const row = secret ? [{ text: '⛔ Deny', callback_data: `ap:${a.id}:d` }] : [{ text: '✅ Approve', callback_data: `ap:${a.id}:a` }, { text: '⛔ Deny', callback_data: `ap:${a.id}:d` }];
     const extra = secret ? '\nThe value is typed in Apiary (Approvals page), not here.' : '';
-    this.alert(`🔔 Approval waiting${p ? ` (${this.engine._pname(p) || 'CEO'})` : ''}: ${a.title}${extra}`, { markup: { inline_keyboard: [row] } });
+    this.alert(`🔔 Approval waiting${p ? ` (${this.engine._pname(p) || 'CEO'})` : ''}: ${a.title}${extra}`, { markup: { inline_keyboard: [row] }, onSent: (r, text) => { const id = r?.message_id ?? r?.result?.message_id; if (id) { ((this.engine.store.data.telegramMsgs ||= {})[a.id] = { id, text }); this.engine.store.save(); } } });
+  }
+  async _settled(a) {
+    const book = this.engine.store.data.telegramMsgs, m = book?.[a.id], chat = this.config.chatId;
+    if (!m || !chat) return;
+    delete book[a.id]; this.engine.store.save();
+    const word = { approved: '✅ Approved in Apiary', denied: '⛔ Denied in Apiary', cancelled: 'Cancelled (no longer needed)', expired: 'Expired' }[a.status] || 'Answered in Apiary';
+    await this._call('editMessageText', { chat_id: chat, message_id: m.id, text: `${m.text}\n\n${word}`.slice(0, 4000), reply_markup: { inline_keyboard: [] } }).catch(() => {});
   }
   _health(i) { if (this.config.events.health && (i.level === 'warn' || i.level === 'err')) this.alert(`${i.level === 'err' ? '🔴' : '🟠'} Health: ${i.title}. Open Apiary > Health for what to do.`); }
   _taskDone({ agent, ms, failed }) {
@@ -132,10 +141,11 @@ export class Telegram {
       this.engine.decide(id, { decision: act === 'a' ? 'approve' : 'deny', note: act === 'a' ? '' : 'Denied from Telegram' });
       result = act === 'a' ? `✅ Approved: ${rec.title}` : `⛔ Denied: ${rec.title}`;
       this.engine.audit?.add('system', { actor: 'You', action: `${act === 'a' ? 'approved' : 'denied'} from Telegram`, detail: rec.title });
-    } catch (e) { result = e.message || 'Could not answer this request.'; }
+    } catch (e) { result = e.status === 409 ? 'Already answered in Apiary.' : (e.message || 'Could not answer this request.'); }
+    delete (this.engine.store.data.telegramMsgs || {})[id];
     await answer(result);
     const msg = q.message;
-    if (msg?.message_id) await this._call('editMessageText', { chat_id: chat, message_id: msg.message_id, text: `${msg.text || 'Approval'}\n\n${result}`.slice(0, 4000) }).catch(() => {});
+    if (msg?.message_id) await this._call('editMessageText', { chat_id: chat, message_id: msg.message_id, text: `${msg.text || 'Approval'}\n\n${result}`.slice(0, 4000), reply_markup: { inline_keyboard: [] } }).catch(() => {});
   }
   async _message(m) {
     if (!m || !m.chat || m.chat.type !== 'private') return;

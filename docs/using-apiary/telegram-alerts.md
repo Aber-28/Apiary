@@ -26,3 +26,7 @@ Only the chat you linked. Anyone else who finds your bot is ignored: no reply, n
 ## API
 
 `GET/PUT /api/telegram`, `POST /api/telegram/test`, `/link` and `/unlink` (see the API reference). The token is never returned.
+
+## Answered in one place, settled in both
+
+An approval you answer in Telegram disappears from the Approvals page. An approval you answer in Apiary loses its buttons in Telegram, and the message says it was approved or denied there. Pressing an old button afterwards just tells you it was already answered.

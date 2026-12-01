@@ -345,6 +345,12 @@ function newSecretForm(ap, decide) {
     h('button', { class: 'btn primary', onclick: save }, 'Save to the vault'),
     h('button', { class: 'btn danger', onclick: decide('deny') }, 'Deny'));
 }
+// An agent sometimes asks "shall I go ahead?" in plain chat. That message gets Approve, Deny and Other buttons so nobody has to type it.
+function asksForDecision(text) {
+  const t = String(text || '').trim().slice(-500);
+  if (!t) return false;
+  return /\?\s*[\u201d"')\]*_]*\s*$/.test(t) || /\b(approve|approval|go ahead|proceed|confirm|permission|ok to|okay to|shall i|should i|do you want me to|would you like me to|want me to|let me know (if|whether|how)|reply (with )?(yes|approve|ok))\b/i.test(t);
+}
 function approvalCard(ap) {
   const isPending = ap.status === 'pending';
   const note = h('input', { type: 'text', placeholder: 'Optional note to the agent', 'aria-label': 'Note to the agent' });
@@ -563,6 +569,14 @@ function pageProject(leadId, general = false) {
     });
     if (S.stream[a.id]) list.push(bubble('them', a.name, colourOf(a.id), '', S.stream[a.id]));
     for (const ap of pending().filter((x) => x.projectId === leadId)) list.push(approvalCard(ap));
+    { const msgs = S.msgs[a.id] || [], last = msgs[msgs.length - 1];
+      if (last && last.role === 'agent' && !S.stream[a.id] && a.status === 'idle' && !pending().some((x) => x.projectId === leadId) && asksForDecision(last.text)) {
+        const reply = guard(async (text) => { forceBottom = true; setTimeout(() => { forceBottom = false; }, 4000); await api(`/api/agents/${a.id}/messages`, 'POST', { text }); drawMsgs(); });
+        list.push(h('div', { class: 'quick-reply', role: 'group', 'aria-label': `Answer ${a.name}` },
+          h('button', { class: 'btn primary', onclick: () => reply('Approved. Please go ahead.') }, 'Approve'),
+          h('button', { class: 'btn danger', onclick: () => reply('Denied. Please do not do this, and stop here.') }, 'Deny'),
+          h('button', { class: 'btn', onclick: () => { if (input) { input.placeholder = 'Tell the agent what you want instead…'; input.focus(); } } }, 'Other…')));
+      } }
     if (!list.length) list.push(h('div', { class: 'empty' }, 'Nothing here yet.'));
     msgsEl.replaceChildren(...list);
     if (near) msgsEl.scrollTop = msgsEl.scrollHeight;

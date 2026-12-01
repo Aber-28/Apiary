@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.75.0
+
+- New: when an agent asks you something in plain chat ("shall I go ahead?", "do you approve?"), the message now has Approve, Deny and Other buttons under it. Other opens the message box so you can say what you want instead. No more typing "approve".
+- Fixed: an approval answered in Apiary now updates its Telegram message too. The buttons are removed and it says "Approved in Apiary" (or Denied). Answering in Telegram already removed it from the Approvals page.
+
 ## 0.74.0
 
 - New: the morning brief has a Close button. Once you have read it, close it; it stays closed until the next brief is made, and a small link lets you open it again.

@@ -2534,14 +2534,15 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 {
   const http = await import('node:http'), fs = await import('node:fs');
   const TOKEN = '123456789:AAEhBOweik6ad9r_QXMENQjcrGbqCr4K-Tq';
-  const fake = { updates: [], sent: [], id: 1 };
+  const fake = { updates: [], sent: [], edits: [], id: 1 };
   const tg = http.createServer((req, res) => {
     let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => {
       const body = b ? JSON.parse(b) : {}, m = /^\/bot([^/]+)\/(\w+)/.exec(req.url);
       res.setHeader('content-type', 'application/json');
       if (!m || m[1] !== TOKEN) { res.statusCode = 401; return res.end(JSON.stringify({ ok: false, description: 'Unauthorized' })); }
       if (m[2] === 'getUpdates') { const u = fake.updates.splice(0); return res.end(JSON.stringify({ ok: true, result: u })); }
-      if (m[2] === 'sendMessage') { fake.sent.push(body); return res.end(JSON.stringify({ ok: true, result: {} })); }
+      if (m[2] === 'sendMessage') { fake.sent.push(body); return res.end(JSON.stringify({ ok: true, result: { message_id: 1000 + fake.sent.length } })); }
+      if (m[2] === 'editMessageText') { fake.edits.push(body); return res.end(JSON.stringify({ ok: true, result: {} })); }
       res.end(JSON.stringify({ ok: true, result: {} }));
     });
   });
@@ -2570,6 +2571,15 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   const ag = Object.values(engine.agents)[0];
   engine._ask(ag, { kind: 'plan', title: 'Review the deployment plan' }).catch(() => {});
   await until2(() => fake.sent.some((m) => /Approval waiting.*Review the deployment plan/.test(m.text)));
+  { // answered on the Approvals page: the Telegram message loses its buttons and says so
+    engine._ask(ag, { kind: 'plan', title: 'Sync check from the page' }).catch(() => {});
+    await until2(() => fake.sent.some((m) => /Sync check from the page/.test(m.text)));
+    const rec = Object.values(engine.store.data.approvals).find((r) => r.status === 'pending' && r.title === 'Sync check from the page');
+    engine.decide(rec.id, { decision: 'approve' });
+    await until2(() => fake.edits.some((e) => /Sync check from the page/.test(e.text) && /Approved in Apiary/.test(e.text)));
+    assert.deepEqual(fake.edits.at(-1).reply_markup, { inline_keyboard: [] }, 'the buttons are removed');
+    assert.ok(!engine.store.data.telegramMsgs?.[rec.id], 'nothing left to edit twice');
+  }
   { // approve or deny from the phone: the alert carries the buttons; only the linked chat can press them; a new secret can only be denied there
     const alertMsg = fake.sent.find((m) => /Approval waiting.*Review the deployment plan/.test(m.text));
     assert.ok(alertMsg.reply_markup?.inline_keyboard?.[0]?.some((b) => /Approve/.test(b.text)), 'the alert has an Approve button');
@@ -3151,6 +3161,16 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.ok(ui3.indexOf("'Project name', name") < ui3.indexOf("'What should the team do?', goal"), 'the title comes before the description');
   assert.ok(ui3.includes("h('textarea', { rows: '5', placeholder: 'More detail (optional)"), 'a new task has a multi-line details box');
   assert.ok(ui3.includes('Close the morning brief'), 'the brief has a close button');
+}
+
+// ---- plain-chat questions get Approve / Deny / Other buttons ----
+{
+  const src = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
+  const fn = /function asksForDecision\(text\) \{[\s\S]*?\n\}\n/.exec(src)[0];
+  const asks = new Function(`${fn}; return asksForDecision;`)();
+  for (const q of ['I have drafted the plan. Shall I go ahead and create the agents?', 'Do you approve this change?', 'Please confirm before I deploy.', 'Reply with approve to continue.', 'Is that right?']) assert.ok(asks(q), q);
+  for (const q of ['Done. The site is live.', 'I updated three files and all tests pass.', '']) assert.ok(!asks(q), q);
+  assert.ok(src.includes("'Approve'") && src.includes("'Deny'") && src.includes("'Other…'") && src.includes('quick-reply'), 'the buttons are drawn under the question');
 }
 
 console.log('all e2e checks passed');

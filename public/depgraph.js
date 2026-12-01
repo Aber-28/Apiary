@@ -1,7 +1,7 @@
 // Dependency picture for tasks: who waits for whom. Pure functions (no DOM) so they can be tested in Node.
 // An edge { from, to } means: `to` cannot continue until `from` is done. Blockers sit on the left, what they hold up on the right.
 
-export const LABEL = { backburner: 'Back burner', todo: 'To do', inprogress: 'In progress', blocked: 'Blocked', review: 'In review', done: 'Done' };
+export const LABEL = { backburner: 'Not started', todo: 'Not started', inprogress: 'Working', blocked: 'Needs you', review: 'Needs you', done: 'Done' };
 
 export function analyse(nodes, edges) {
   const byId = new Map(nodes.map((n) => [n.id, { ...n, blockers: [], blocks: [] }]));

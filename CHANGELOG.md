@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.99.0
+
+- (Trial release on the redesign branch.) One status vocabulary everywhere: Needs you, Working, Waiting on another task, Not started, Done. Tasks in review used to have no column; they now show under Needs you.
+- Tasks: groups instead of fixed columns (collapsible, "Needs you" first), each task shows one plain line about what it needs and one button when it needs you; the rest is under "More". The new-task form hides behind a "New task" button.
+- Task page: the next-step line sits under the title; details, waiting and history are one collapsible section.
+- Chat: hand-over and "I'll take it" lines are quiet single lines, not bubbles. On phones the task list in the side panel becomes one "Tasks" chip.
+- Secondary buttons are quieter so the orange one leads.
+
 ## 0.98.1
 
 - Phone: the Work in progress window now fills the screen width under the top bar instead of being cut off at the left edge, with bigger tap rows.

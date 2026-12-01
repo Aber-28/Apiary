@@ -1,3 +1,4 @@
+import { taskState, GROUPS, GROUP_LABEL, MOVE } from './state.js';
 import { infraMap as buildInfraMap } from './map.js';
 import { quickFor, questionFor } from './needs.js';
 import { layout, LABEL as DEP_LABEL } from './depgraph.js';
@@ -545,7 +546,7 @@ function pageProjects() {
 }
 
 // ---------- project plan: where a big project stands ----------
-const PH = { pending: ['', 'Not started'], active: ['work', 'In progress'], done: ['ok', 'Done'], blocked: ['err', 'Blocked'] };
+const PH = { pending: ['', 'Not started'], active: ['work', 'Working'], done: ['ok', 'Done'], blocked: ['err', 'Needs you'] };
 function planStats(plan) {
   if (!plan) return null;
   const total = plan.phases.reduce((n, p) => n + p.steps.length, 0) || plan.phases.length;
@@ -637,8 +638,8 @@ function pageProject(leadId, general = false) {
     const walk = (a, d) => [node(a, d), ...kidsOf(a.id).flatMap((k) => walk(k, d + 1))];
     const tasks = sideTasks.length ? [h('h3', { style: 'margin-top:14px' }, 'Tasks'), ...sideTasks.map((t) => {
       const wait = (t.dependsOn || []).filter((x) => x.status !== 'done');
-      return h('a', { class: 'side-task st-' + t.status, href: `#/task/${t.id}` }, h('b', {}, t.code), ' ', clip(t.title, 38), h('small', {}, [(TASK_COLS.find((c) => c[0] === t.status) || [0, t.status])[1], wait.length ? `waiting for ${wait.map((x) => x.code).join(', ')}` : ''].filter(Boolean).join(' · ')));
-    }), h('a', { class: 'hint', href: '#/dependencies', style: 'margin-top:6px' }, 'What waits for what')] : [];
+      return h('a', { class: 'side-task st-' + t.status, href: `#/task/${t.id}` }, h('b', {}, t.code), ' ', clip(t.title, 38), h('small', {}, [stateOf(t).label, wait.length ? `waiting for ${wait.map((x) => x.code).join(', ')}` : ''].filter(Boolean).join(' · ')));
+    }), h('a', { class: 'hint side-deps', href: '#/dependencies', style: 'margin-top:6px' }, 'What waits for what'), h('a', { class: 'side-all', href: '#/tasks' }, `Tasks · ${sideTasks.length}`)] : [];
     el.team.replaceChildren(...(hasTeam ? [h('h3', {}, 'Team'), ...walk(S.agents.find((x) => x.id === leadId) || lead, 0)] : []), ...tasks);
   };
   let forceBottom = false; // after you send something, always show it (and the answer coming in) without scrolling
@@ -658,6 +659,7 @@ function pageProject(leadId, general = false) {
       if (m.role === 'user' && !m.from) return bubble('me', null, null, m.via === 'telegram' ? `${t} · from Telegram` : t, [...linkify(m.text || ''), picStrip(m.images)].filter(Boolean));
       if (m.role === 'user' && m.from) return bubble('them', m.from.name, colourOf(m.from.id), t, [...linkify(m.text || ''), picStrip(m.images)].filter(Boolean));
       if (m.role === 'report') return reportBubbles(m.text, t);
+      if (m.narration && m.by) return h('div', { class: 'cb-line narr' }, h('b', { style: `color:${colourOf(m.by.id)}` }, m.by.name), ' ', ...linkify(m.text || ''));
       const who = m.by ? m.by.name : (!a.parentId && !a.kind && !a.member ? ownerOf(a)?.name : null) || a.name;
       return bubble('them', who, colourOf(m.by?.id || a.id), t, linkify(m.text || ''));
     });
@@ -766,8 +768,8 @@ function pageProject(leadId, general = false) {
     const a = sel(), mine = a.id !== leadId || general, box = h('div', {}, h('p', { class: 'hint' }, 'Loading tasks…'));
     api('/api/tasks').then(({ tasks }) => {
       const list = tasks.filter((t) => (mine ? t.assignee?.id === a.id : t.project === leadId));
-      const groups = [['inprogress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backburner', 'Back burner'], ['done', 'Done']];
-      const row = (t) => h('li', { class: 'tcard', style: 'list-style:none;margin:6px 0' }, h('div', { class: 'kv', style: 'gap:8px;flex-wrap:wrap' }, h('span', { class: 'chip mono' }, t.code || ''), h('a', { href: `#/task/${t.id}` }, h('b', {}, t.title)), h('span', { class: `chip s-${t.status}` }, (TASK_COLS.find((c) => c[0] === t.status) || [0, t.status])[1]), !mine && t.assignee ? h('small', { class: 'hint' }, t.assignee.name) : null),
+      const groups = [['blocked', 'Needs you'], ['review', 'Needs you: review'], ['inprogress', 'Working'], ['todo', 'Not started'], ['backburner', 'Not started: back burner'], ['done', 'Done']];
+      const row = (t) => h('li', { class: 'tcard', style: 'list-style:none;margin:6px 0' }, h('div', { class: 'kv', style: 'gap:8px;flex-wrap:wrap' }, h('span', { class: 'chip mono' }, t.code || ''), h('a', { href: `#/task/${t.id}` }, h('b', {}, t.title)), h('span', { class: `chip s-${t.status}` }, statusWord(t.status)), !mine && t.assignee ? h('small', { class: 'hint' }, t.assignee.name) : null),
         t.status === 'blocked' ? stuckBox(t.help) : null);
       box.replaceChildren(h('h2', {}, mine ? `Tasks for ${a.name}` : 'Tasks in this project'), list.length ? groups.map(([k, n]) => { const g = list.filter((t) => t.status === k); return g.length ? h('div', {}, h('h3', {}, `${n} (${g.length})`), h('ul', { style: 'padding:0;margin:0' }, g.map(row))) : null; }) : h('div', { class: 'card empty' }, mine ? `${a.name} has no tasks yet.` : 'This project has no tasks yet. Tasks the team creates for it appear here.'));
     }).catch((e) => box.replaceChildren(h('div', { class: 'card empty' }, e.message)));
@@ -1518,7 +1520,7 @@ const initials = (name) => String(name || '?').split(/\s+/).filter(Boolean).slic
 // The index maps each ID to what it is and how it is going, and is refreshed as needed. Colour never stands alone: each state has its own icon.
 const taskIdx = { map: {}, ips: {}, at: 0, loading: false };
 const REF_STATE = {
-  done: ['✓', 'Done'], blocked: ['⛔', 'Blocked'], progress: ['⏳', 'In progress'], waiting: ['✋', 'Waiting'],
+  done: ['✓', 'Done'], blocked: ['⛔', 'Needs you'], progress: ['⏳', 'Working'], waiting: ['✋', 'Waiting'],
   todo: ['○', 'To do'], later: ['💤', 'Back burner'], cancelled: ['⊘', 'Cancelled'], secret: ['🔑', 'Secret'],
 };
 async function loadTaskIndex() {
@@ -1810,7 +1812,9 @@ function pageUsage() {
 }
 
 // ---------- task board ----------
-const TASK_COLS = [['backburner', 'Back burner', 'Unfinished ideas. Add detail later'], ['todo', 'To do', 'Ready: work can start'], ['inprogress', 'In progress', 'Someone is on it'], ['blocked', 'Blocked', 'Stuck. Needs a decision'], ['done', 'Done', 'Finished']];
+const statusWord = (st) => ({ done: 'Done', blocked: 'Needs you', review: 'Needs you', inprogress: 'Working' }[st] || 'Not started');
+const ownerIds = (id) => { const out = []; for (let a = S.agents.find((x) => x.id === id), n = 0; a && n < 8; a = S.agents.find((x) => x.id === a.parentId), n++) out.push(a.id); return out; };
+const stateOf = (t) => taskState(t, { approvals: pending().flatMap((ap) => ownerIds(ap.agentId).map((id) => ({ ...ap, agentId: id }))) });
 
 // ---------- dashboard (the home page) ----------
 async function pageHome() {
@@ -1893,11 +1897,12 @@ const stuckBox = (help) => help ? h('div', { class: 'card stuck', style: 'margin
 function pageTasks() {
   crumbs('Workspace', 'Tasks');
   let tasks = [], showAllDone = false, agents = [], form = null, board = null;
+  const taskOpen = (S.taskOpen ||= {}), narrow = matchMedia('(max-width:760px)');
   const load = async () => { [tasks, agents] = [(await api('/api/tasks')).tasks, await api('/api/tasks/agents').catch(() => [])]; draw(); };
   const agentSel = (value, label) => h('select', { 'aria-label': label }, agents.map((a) => h('option', { value: a.id, selected: a.id === value }, a.label + (a.ceo ? ' (default)' : ''))));
   const edit = (t) => {
     const title = h('input', { type: 'text', value: t.title, 'aria-label': 'Title' }), notes = h('textarea', { rows: '5', 'aria-label': 'Details' }); notes.value = t.notes || '';
-    const labels = h('input', { type: 'text', value: t.labels.join(', '), 'aria-label': 'Labels' }), st = h('select', { 'aria-label': 'Status' }, TASK_COLS.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), who = agentSel(t.assignee?.id, 'Who does it');
+    const labels = h('input', { type: 'text', value: t.labels.join(', '), 'aria-label': 'Labels' }), st = h('select', { 'aria-label': 'Status' }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), who = agentSel(t.assignee?.id, 'Who does it');
     const att = attacher(t.images || []); notes.onpaste = att.onPaste;
     const d = dlgOpen('Edit task', h('label', { class: 'f' }, 'Title', title), h('label', { class: 'f' }, 'Details', notes), h('div', { class: 'f' }, h('span', {}, 'Pictures'), h('div', { class: 'kv' }, att.btn, att.file, h('small', { class: 'hint' }, 'Screenshots help the AI see what you mean.')), att.strip), h('label', { class: 'f' }, 'Labels (comma separated)', labels), h('label', { class: 'f' }, 'Status', st), h('label', { class: 'f' }, 'Who does it', who),
       t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null,
@@ -1905,21 +1910,27 @@ function pageTasks() {
         h('button', { class: 'btn primary', value: 's', onclick: (e) => { e.preventDefault(); guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items() }); d.close(); load(); })(); } }, 'Save')));
     att.dropOn(d); const prevActive = ACTIVE_ATTACH; ACTIVE_ATTACH = att; d.addEventListener('close', () => { ACTIVE_ATTACH = prevActive; });
   };
-  const card = (t) => h('div', { class: 'tcard' }, h('b', { class: 'ttl' }, h('span', { class: 'chip mono', title: 'Task ID', style: 'margin-right:6px' }, t.code || ''), h('a', { href: `#/task/${t.id}`, title: 'Open this task' }, t.title)),
-    t.parentCode ? h('small', { class: 'hint', style: 'display:block' }, `Subtask of ${t.parentCode}`) : null,
-    t.subtasks?.length ? h('small', { class: 'hint tsub', style: 'display:block' }, (t.dependsOn.length ? `Waiting for ${t.dependsOn.join(', ')}. ` : 'All subtasks closed. '), t.subtasks.map((k) => `${k.code} ${k.assignee} (${k.status === 'done' ? 'closed' : k.status})`).join(' · ')) : null,
-    t.status === 'blocked' && t.help ? h('details', {}, h('summary', {}, 'Why is it stuck?'), stuckBox(t.help)) : null,
-    t.closure ? h('small', { style: 'display:block;color:var(--ok-text);font-weight:600' }, t.closure) : null, t.notes ? rich(t.notes, 'hint tnote') : null, picStrip(t.images),
-    t.labels.length ? h('div', { class: 'chips' }, t.labels.map((l) => h('span', { class: 'chip' }, l))) : null,
-    h('small', { class: 'hint tmeta' }, [t.source === 'human' ? '' : t.source === 'system' ? 'Added by Apiary' : t.source === 'ticket' ? 'From a ticket' : `Added by ${t.source}`, t.projectName ? `Project ${t.projectName}` : '', ago(t.updatedAt)].filter(Boolean).join(' · ')),
+  const card = (t) => {
+    const st = stateOf(t);
+    return h('div', { class: 'tcard st-' + st.key }, h('b', { class: 'ttl' }, h('span', { class: 'chip mono', title: 'Task ID', style: 'margin-right:6px' }, t.code || ''), h('a', { href: `#/task/${t.id}`, title: 'Open this task' }, t.title)),
+    h('small', { class: 'tline' }, st.line),
     (() => {
       const w = t.assignee && S.agents.find((a) => a.id === t.assignee.id);
       if (!w || t.status === 'done') return null;
       const live = [w, ...S.agents.filter((a) => a.parentId === w.id)].filter((a) => a.status === 'working' || a.status === 'waiting');
       return live.length ? h('div', { role: 'status', style: 'margin-top:8px' }, live.map((a) => h('div', { class: 'kv', style: 'gap:8px;align-items:center;margin:2px 0' }, h('span', { class: 'dot work pulse' }), h('span', { style: 'flex:1;min-width:0' }, `${a.name}: ${S.activity[a.id] || (a.status === 'waiting' ? 'waiting for the team' : 'working…')}`), h('button', { class: 'btn', onclick: () => openAgent(a.id) }, 'Watch')))) : null;
     })(),
+    h('details', { class: 'tmore' }, h('summary', {}, st.key === 'needs' ? 'Why and what to do' : 'More'),
+    t.parentCode ? h('small', { class: 'hint', style: 'display:block' }, `Subtask of ${t.parentCode}`) : null,
+    t.subtasks?.length ? h('small', { class: 'hint tsub', style: 'display:block' }, (t.dependsOn.length ? `Waiting for ${t.dependsOn.join(', ')}. ` : 'All subtasks closed. '), t.subtasks.map((k) => `${k.code} ${k.assignee} (${k.status === 'done' ? 'closed' : k.status})`).join(' · ')) : null,
+    t.status === 'blocked' && t.help ? h('details', {}, h('summary', {}, 'Why is it stuck?'), stuckBox(t.help)) : null,
+    t.closure ? h('small', { style: 'display:block;color:var(--ok-text);font-weight:600' }, t.closure) : null, t.notes ? rich(t.notes, 'hint tnote') : null, picStrip(t.images),
+    t.labels.length ? h('div', { class: 'chips' }, t.labels.map((l) => h('span', { class: 'chip' }, l))) : null,
+    h('small', { class: 'hint tmeta' }, [t.source === 'human' ? '' : t.source === 'system' ? 'Added by Apiary' : t.source === 'ticket' ? 'From a ticket' : `Added by ${t.source}`, t.projectName ? `Project ${t.projectName}` : '', ago(t.updatedAt)].filter(Boolean).join(' · ')),
     h('label', { class: 'tresp', title: 'Responsible' }, (() => { const x = agentSel(t.assignee?.id, `Who does "${t.title}"`); x.onchange = guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { assignee: x.value }); load(); }); return x; })()),
-    h('div', { class: 'kv tctl' }, h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, TASK_COLS.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit')));
+    h('div', { class: 'kv tctl' }, h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit'))),
+    st.key === 'needs' ? h('a', { class: 'btn primary tgo', href: `#/task/${t.id}` }, 'Open and answer') : null);
+  };
   const draw = () => {
     // The new-task form is built once. Live updates (a ticket opening, an agent moving) redraw only the board, so what you are typing is never lost.
     if (!form) {
@@ -1931,11 +1942,17 @@ function pageTasks() {
     const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items() }); clearForm(); load(); }) }, 'Add');
       form = (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })();
     }
-    if (!board) { board = h('div', { class: 'board' }); view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Tasks'), h('p', { class: 'sub-title' }, 'Everything in one place. Agents add and move tasks as they work. Add your own: "Back burner" is an unfinished idea you will fill in later; "To do" is ready, so work on it can start.'))), form, board); }
-    board.replaceChildren(...TASK_COLS.map(([k, name, sub]) => {
-        let list = tasks.filter((t) => t.status === k); const more = k === 'done' && !showAllDone && list.length > 12; if (more) list = list.slice(0, 12);
-        return h('section', { class: 'col', 'aria-label': name }, h('h3', {}, name, h('span', { class: 'count' }, String(tasks.filter((t) => t.status === k).length))), h('small', { class: 'hint' }, sub), list.length ? list.map(card) : h('p', { class: 'hint empty-col' }, 'Nothing here'), more ? h('button', { class: 'btn', onclick: () => { showAllDone = true; draw(); } }, 'Show all') : null);
-      }));
+    if (!board) { board = h('div', { class: 'board' }); const adder = h('details', { class: 'new-task', open: !tasks.length }, h('summary', { class: 'btn primary' }, svg(ICON.plus, 16, 2.2), 'New task'), form);
+      view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Tasks'), h('p', { class: 'sub-title' }, 'What your team is working on, and what needs you.')), adder), board); }
+    const by = (k) => tasks.filter((t) => stateOf(t).key === k);
+    board.replaceChildren(...GROUPS.map(([k, name, sub]) => {
+      const all = by(k); let list = all; const more = k === 'done' && !showAllDone && list.length > 12; if (more) list = list.slice(0, 12);
+      const open = taskOpen[k] ?? (k === 'needs' || k === 'working' || (k === 'waiting' && all.length > 0) ? true : k === 'todo' && !narrow.matches);
+      const box = h('details', { class: 'col gr-' + k, open }, h('summary', {}, h('h3', {}, name, h('span', { class: 'count' }, String(all.length))), h('small', { class: 'hint' }, sub)),
+        list.length ? list.map(card) : h('p', { class: 'hint empty-col' }, 'Nothing here'), more ? h('button', { class: 'btn', onclick: () => { showAllDone = true; draw(); } }, 'Show all') : null);
+      box.addEventListener('toggle', () => { taskOpen[k] = box.open; });
+      return box;
+    }));
   };
   load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message'].includes(ev.type)) load().catch(() => {}); else if (ev.type === 'activity') draw(); }) };
 }
@@ -1975,7 +1992,7 @@ async function pageDependencies() {
       const p = L.pos.get(n.id);
       const g = el('a', { href: `#/task/${n.id}`, class: `dep-node st-${n.state}` + (n.holdingUp >= 2 ? ' hot' : ''), 'data-id': n.id });
       g.append(el('title', {}, `${n.code} ${n.title}`), el('rect', { x: p.x, y: p.y, width: p.w, height: p.h, rx: 12, class: 'dep-box' }),
-        el('text', { x: p.x + 12, y: p.y + 22, class: 'dep-code' }, `${n.code} · ${n.state === 'waiting' ? 'Waiting' : n.state === 'blocked' ? 'Blocked' : DEP_LABEL[n.status] || n.status}`),
+        el('text', { x: p.x + 12, y: p.y + 22, class: 'dep-code' }, `${n.code} · ${n.state === 'waiting' ? 'Waiting' : n.state === 'blocked' ? 'Needs you' : DEP_LABEL[n.status] || n.status}`),
         el('text', { x: p.x + 12, y: p.y + 43, class: 'dep-title' }, clip(n.title, 30)),
         el('text', { x: p.x + 12, y: p.y + 62, class: 'dep-who' }, [n.assignee, n.holdingUp ? `holding up ${n.holdingUp}` : ''].filter(Boolean).join(' · ')));
       const focus = (on) => { svg.classList.toggle('dim', on); if (!on) { svg.querySelectorAll('.lit').forEach((x) => x.classList.remove('lit')); return; }
@@ -1986,13 +2003,13 @@ async function pageDependencies() {
     }
     holder.replaceChildren(svg);
     const stuck = L.byId.size && [...L.byId.values()].filter((n) => n.state === 'blocked').length, wait = [...L.byId.values()].filter((n) => n.state === 'waiting').length;
-    summary.textContent = `${wait} waiting for another task, ${stuck} stuck.${L.critical.length ? ` The longest chain is ${L.critical.length} tasks long (drawn in orange): it decides when everything is finished.` : ''}`;
+    summary.textContent = `${wait} waiting on another task, ${stuck} needing you.${L.critical.length ? ` The longest chain is ${L.critical.length} tasks long (drawn in orange): it decides when everything is finished.` : ''}`;
   };
   const load = async () => { data = await api('/api/dependencies'); draw(); };
-  const only = h('input', { type: 'checkbox', 'aria-label': 'Only show what is blocked or waiting', onchange: (e) => { onlyStuck = e.target.checked; draw(); } });
+  const only = h('input', { type: 'checkbox', 'aria-label': 'Only show what needs you or is waiting', onchange: (e) => { onlyStuck = e.target.checked; draw(); } });
   view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'What waits for what'), h('p', { class: 'sub-title' }, 'An arrow goes from the task that must finish first to the task waiting for it. Click a task to open it.'))),
-    h('div', { class: 'kv', style: 'gap:16px;margin:6px 0 10px;flex-wrap:wrap' }, h('label', { class: 'kv', style: 'gap:6px' }, only, 'Only blocked or waiting'),
-      h('span', { class: 'dep-legend' }, h('i', { class: 'lg ready' }), 'Ready ', h('i', { class: 'lg working' }), 'Working ', h('i', { class: 'lg waiting' }), 'Waiting ', h('i', { class: 'lg blocked' }), 'Blocked ', h('i', { class: 'lg done' }), 'Done')),
+    h('div', { class: 'kv', style: 'gap:16px;margin:6px 0 10px;flex-wrap:wrap' }, h('label', { class: 'kv', style: 'gap:6px' }, only, 'Only what needs you or is waiting'),
+      h('span', { class: 'dep-legend' }, h('i', { class: 'lg ready' }), 'Ready ', h('i', { class: 'lg working' }), 'Working ', h('i', { class: 'lg waiting' }), 'Waiting ', h('i', { class: 'lg blocked' }), 'Needs you ', h('i', { class: 'lg done' }), 'Done')),
     summary, holder);
   try { await load(); } catch (e) { holder.replaceChildren(h('div', { class: 'card empty' }, e.message)); }
   page = { shows: () => true, update: debounce((ev) => { if (['task', 'agent', 'approval'].includes(ev.type)) load().catch(() => {}); }, 600) };
@@ -2051,29 +2068,31 @@ async function pageTask(id) {
     const save = (ids) => guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { blockedBy: ids }); toast('Saved'); load().catch(() => {}); });
     pick.onchange = () => { if (pick.value) save([...mine, pick.value])(); };
     return h('div', { style: 'margin-top:12px' }, h('b', {}, 'Waiting for'), h('p', { class: 'hint', style: 'margin:2px 0 6px' }, 'This task cannot continue until these are done.'),
-      (t.dependsOn || []).length ? h('ul', { style: 'list-style:none;padding:0;margin:0 0 6px' }, t.dependsOn.map((x) => h('li', { class: 'kv', style: 'gap:8px;margin:3px 0' }, h('a', { href: `#/task/${x.id}` }, `${x.code} ${x.title}`), h('span', { class: 'chip' }, (TASK_COLS.find((c) => c[0] === x.status) || [0, x.status])[1]), h('button', { class: 'btn', 'aria-label': `Stop waiting for ${x.code}`, onclick: save([...mine].filter((i) => i !== x.id)) }, 'Remove')))) : null,
+      (t.dependsOn || []).length ? h('ul', { style: 'list-style:none;padding:0;margin:0 0 6px' }, t.dependsOn.map((x) => h('li', { class: 'kv', style: 'gap:8px;margin:3px 0' }, h('a', { href: `#/task/${x.id}` }, `${x.code} ${x.title}`), h('span', { class: 'chip' }, statusWord(x.status)), h('button', { class: 'btn', 'aria-label': `Stop waiting for ${x.code}`, onclick: save([...mine].filter((i) => i !== x.id)) }, 'Remove')))) : null,
       pick,
       (t.blocks || []).length ? h('p', { class: 'hint', style: 'margin:8px 0 0' }, `Holding up: ${t.blocks.map((x) => x.code).join(', ')}. `, h('a', { href: '#/dependencies' }, 'See the picture')) : (t.dependsOn || []).length ? h('p', { class: 'hint', style: 'margin:8px 0 0' }, h('a', { href: '#/dependencies' }, 'See the picture')) : null);
   };
   const load = async () => {
     try { t = await api('/api/tasks/' + id); } catch (e) { info.replaceChildren(h('div', { class: 'card empty' }, e.message)); convo.replaceChildren(); return; }
     who = (t.assignee && S.agents.find((a) => a.id === t.assignee.id)) || null;
-    const statusLabel = (TASK_COLS.find((c) => c[0] === t.status) || [0, t.status || 'Unknown'])[1];
+    const st = stateOf(t), statusLabel = st.label;
     send.textContent = who ? `Send to ${who.name}` : 'Send';
     start.textContent = t.status === 'inprogress' ? 'Ask the agent to carry on' : 'Start work on this task';
     start.disabled = t.status === 'done';
-    const statusSel = h('select', { 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, TASK_COLS.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));
+    const statusSel = h('select', { 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));
     info.replaceChildren(
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
-      h('div', { class: 'chips' }, h('span', { class: `chip s-${t.status}` }, statusLabel), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
+      h('div', { class: 'chips' }, h('span', { class: `chip st-${st.key}` }, statusLabel), h('span', { class: 'nextline' }, st.line), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
       h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')));
-    side.replaceChildren(
+    const sideBody = [
       t.status === 'blocked' ? stuckBox(t.help) : null,
       h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
         t.closure ? h('p', { style: 'color:var(--ok-text);font-weight:600' }, t.closure) : null,
         h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel), waitBox()),
       t.subtasks?.length ? h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, t.subtasks.map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`)))) : null,
-      t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null);
+      t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null];
+    const wasOpen = side.querySelector('.task-more')?.open;
+    side.replaceChildren(h('details', { class: 'task-more', open: wasOpen ?? (!matchMedia('(max-width:760px)').matches || t.status === 'blocked') }, h('summary', {}, 'Details, waiting and history'), ...sideBody));
     msgs = (await api(`/api/tasks/${t.id}/messages`).catch(() => [])) || [];
     drawConvo();
   };

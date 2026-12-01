@@ -1,0 +1,29 @@
+// One way to say where a task is, everywhere in the app.
+// Stored statuses (backburner, todo, inprogress, blocked, review, done) are mapped onto five plain groups.
+export const GROUPS = [
+  ['needs', 'Needs you', 'Waiting for your decision or answer'],
+  ['working', 'Working', 'Someone is on it'],
+  ['waiting', 'Waiting on another task', 'Cannot continue until something else is done'],
+  ['todo', 'Not started', 'Ideas and tasks ready to begin'],
+  ['done', 'Done', 'Finished'],
+];
+export const GROUP_LABEL = Object.fromEntries(GROUPS.map(([k, n]) => [k, n]));
+// Names for the raw statuses when you move a task by hand (the same words as the groups).
+export const MOVE = [['backburner', 'Not started: back burner'], ['todo', 'Not started: ready'], ['inprogress', 'Working'], ['blocked', 'Needs you (stuck)'], ['review', 'Needs you (review)'], ['done', 'Done']];
+
+const open = (list) => (list || []).filter((x) => x && x.status !== 'done');
+
+// taskState(task, { approvals }) -> { key, label, line }
+// approvals: pending approvals (each may carry agentId) so a task whose agent is waiting for you counts as "Needs you".
+export function taskState(t, { approvals = [] } = {}) {
+  const wait = open(t.dependsOn), kids = (t.waitingFor || []);
+  if (t.status === 'done') return { key: 'done', label: GROUP_LABEL.done, line: t.closure || 'Finished' };
+  if (t.status === 'blocked') return { key: 'needs', label: GROUP_LABEL.needs, line: t.help?.why ? firstSentence(t.help.why) : 'Stuck. It needs a decision from you' };
+  if (t.status === 'review') return { key: 'needs', label: GROUP_LABEL.needs, line: 'Finished, ready for you to check' };
+  const ap = t.assignee && approvals.find((a) => a.status === 'pending' && a.agentId === t.assignee.id);
+  if (ap) return { key: 'needs', label: GROUP_LABEL.needs, line: `Approve: ${ap.title || 'a request'}` };
+  if (wait.length || kids.length) return { key: 'waiting', label: GROUP_LABEL.waiting, line: `Waiting on ${[...wait.map((x) => x.code), ...kids].join(', ')}` };
+  if (t.status === 'inprogress') return { key: 'working', label: GROUP_LABEL.working, line: t.assignee?.name ? `${t.assignee.name} is working on it` : 'Working' };
+  return { key: 'todo', label: GROUP_LABEL.todo, line: t.status === 'backburner' ? 'An idea for later' : 'Ready to start' };
+}
+const firstSentence = (s) => { const m = /^[^.!?\n]{8,140}[.!?]?/.exec(String(s).trim()); return m ? m[0] : String(s).slice(0, 120); };

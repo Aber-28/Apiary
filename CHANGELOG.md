@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.97.2
+
+- Fixed: the "Work in progress" window could be partly covered by the page below it, most visibly in the glass themes. The top bar now sits above the page, so the window is always fully visible.
+
 ## 0.97.1
 
 - Removed: the "In words" list under the picture on "What waits for what". The diagram and its summary line say it already.

@@ -70,6 +70,7 @@ await check('the top bar has a Work in progress button with who does what, and t
   assert.ok(ui.includes("addEventListener('mouseenter', show)") && ui.includes("'/api/work'") && ui.includes("href: `#/task/${it.task.id}`"), 'hover opens it, each task links to itself');
   const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8'), menuCss = /\.wipmenu\{[^}]*\}/.exec(css)[0];
   assert.ok(menuCss.includes('background-color:var(--bg)') && !/background:var\(--surface\)/.test(menuCss), 'the hover window has a solid background, never see-through');
+  assert.match(/\.top\{[^}]*\}/.exec(css)[0], /position:relative;z-index:40/, 'the top bar sits above the page, so its hover window is never covered by the cards below (glass themes made it a separate layer)');
   assert.ok(html.includes('class="live" hidden') && ui.includes('live.hidden = false'), 'the plain-http warning still shows when needed');
 });
 await check('the team talks in plain words in the chat: who takes a job and who hands it back, without any AI call', async () => {

@@ -2155,7 +2155,7 @@ function sessionStorageSet(k, v) { try { sessionStorage.setItem(k, v); } catch {
 const TICKET_LABEL = { open: ['info', 'Open'], working: ['work', 'An agent is working'], resolved: ['ok', 'Fixed. Please check'], closed: ['', 'Closed'] };
 function pageTickets() {
   crumbs('Workspace', 'Support tickets');
-  let data = { tickets: [], handler: null }, openId = null;
+  let data = { tickets: [], handler: null }, openId = null; const drafts = {};
   const load = async () => { data = await api('/api/tickets'); draw(); };
   const draw = () => {
     const team = S.agents.filter((a) => a.member || a.kind === 'general');
@@ -2166,11 +2166,18 @@ function pageTickets() {
     const item = (t) => {
       const [tone, label] = TICKET_LABEL[t.status], isOpen = openId === t.id;
       const reply = h('textarea', { rows: '2', placeholder: t.status === 'resolved' ? 'Still broken? Tell the agent what you see.' : 'Reply to the agent', 'aria-label': 'Your reply' });
+      reply.value = drafts[t.id] || ''; reply.addEventListener('input', () => { drafts[t.id] = reply.value; });
+      const sendReply = guard(async () => { const text = reply.value.trim(); if (!text) return; await api(`/api/tickets/${t.id}/comment`, 'POST', { text }); drafts[t.id] = ''; reply.value = ''; load(); });
+      reply.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendReply(); } });
+      const bubble = (who, at, text, kind, mine) => h('div', { class: 'tk-msg ' + (mine ? 'you' : kind === 'error' ? 'bad' : 'them') }, h('small', {}, `${mine ? 'You' : who} · ${ago(at)}${kind === 'resolution' ? ' · fixed' : kind === 'question' ? ' · needs you' : ''}`), rich(text));
+      const chat = isOpen ? h('div', { class: 'tk-chat', role: 'log', 'aria-live': 'polite', 'aria-label': 'Ticket conversation, newest message at the bottom', tabindex: '0' },
+        t.description ? bubble('You', t.createdAt || t.updatedAt, t.description, 'note', true) : null,
+        ...t.comments.map((c) => bubble(c.who, c.at, c.text, c.kind, c.kind === 'human')),
+        t.status === 'working' ? h('div', { class: 'tk-msg them tk-typing', role: 'status' }, h('small', {}, 'An agent is working on this…')) : null) : null;
+      if (chat) { const down = () => { chat.scrollTop = chat.scrollHeight; }; requestAnimationFrame(down); setTimeout(down, 60); }
       return h('div', { class: 'card', style: 'margin-bottom:10px' }, h('button', { class: 'tk-head', 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; draw(); } }, h('b', {}, h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `TK-${String(t.num).padStart(4, '0')}`), t.title), h('span', { class: 'pill ' + tone }, label), t.priority === 'high' ? h('span', { class: 'pill err' }, 'Urgent') : null, t.reference ? h('span', { class: 'pill', title: 'Kept so the fix is tried first if this happens again' }, 'Reference') : null, h('small', { class: 'hint', style: 'margin-left:auto' }, ago(t.updatedAt))),
-        isOpen ? h('div', { style: 'margin-top:10px' }, t.description ? h('div', { class: 'tk-msg you' }, h('small', {}, 'You wrote'), rich(t.description)) : null,
-          t.comments.map((c) => h('div', { class: 'tk-msg ' + (c.kind === 'human' ? 'you' : c.kind === 'error' ? 'bad' : '') }, h('small', {}, `${c.who} · ${ago(c.at)}${c.kind === 'resolution' ? ' · fixed' : c.kind === 'question' ? ' · needs you' : ''}`), rich(c.text))),
-          t.status === 'working' ? h('p', { class: 'hint', role: 'status' }, 'An agent is working on this…') : null,
-          t.status !== 'closed' ? h('div', {}, reply, h('div', { class: 'kv', style: 'margin-top:8px' }, h('button', { class: 'btn primary', onclick: guard(async () => { await api(`/api/tickets/${t.id}/comment`, 'POST', { text: reply.value }); load(); }) }, 'Send reply'), t.status !== 'working' ? h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'closed' }); load(); }) }, 'Close ticket') : null, h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete')))
+        isOpen ? h('div', { style: 'margin-top:10px' }, chat,
+          t.status !== 'closed' ? h('div', {}, reply, h('div', { class: 'kv', style: 'margin-top:8px' }, h('button', { class: 'btn primary', onclick: sendReply }, 'Send reply'), t.status !== 'working' ? h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'closed' }); load(); }) }, 'Close ticket') : null, h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete')))
             : h('div', { class: 'kv' }, h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'open' }); load(); }) }, 'Reopen'), h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete'))) : null);
     };
     view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Support tickets'), h('p', { class: 'sub-title' }, 'Something wrong? Describe it here. An agent looks into it, fixes what it can, and tells you what to check. If it needs you, it asks.'))),

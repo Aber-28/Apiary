@@ -2892,7 +2892,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.doesNotMatch(JSON.stringify(d), /sk-|password|secret/i, 'no secrets on the dashboard');
 }
 { const appjs = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
-  if (!/function rich\(/.test(appjs) || !/rich\(t\.notes\)/.test(appjs) || !/rich\(c\.text\)/.test(appjs)) throw new Error('details should be formatted with rich()'); }
+  if (!/function rich\(/.test(appjs) || !/rich\(t\.notes\)/.test(appjs) || !/rich\(text\)/.test(appjs)) throw new Error('details should be formatted with rich()'); }
 { const css = fsRead(new URL('../public/style.css', import.meta.url), 'utf8');
   if (!/\.grid>\.card,\.grid>\.card\+\.card\{margin-top:0\}/.test(css)) throw new Error('cards in a grid must stay aligned'); }
 { const appjs = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
@@ -3335,6 +3335,21 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
     assert.equal(engine.approvals().filter((a) => a.kind === 'secret').length, before, 'the CEO is not asked for an unassigned secret');
     assert.ok(notes.some((n) => new RegExp(unassigned.name.replace(/[^\w]/g, '.')).test(n)), 'and it gets the secret');
   }
+}
+
+{ // Telegram keeps the layout: one bullet per line, bold and code as real formatting
+  const { tgText, tgHtml } = await import('../src/telegram.js');
+  assert.equal(tgText('Brief\n• one\n• two\n• three'), 'Brief\n• one\n• two\n• three', 'bullets stay on their own lines');
+  assert.equal(tgText('Brief • one • two • three'), 'Brief\n• one\n• two\n• three', 'bullets run together are split into a list');
+  assert.equal(tgText('- a\n* b\n\n\n\nend'), '• a\n• b\n\nend', 'dashes become bullets and blank runs shrink');
+  assert.ok(tgText('x\n'.repeat(2000)).length <= 1501 && tgText('word '.repeat(600)).endsWith('…'), 'long text is cut cleanly');
+  assert.equal(tgHtml('a <b> & **bold** `cmd`'), 'a &lt;b&gt; &amp; <b>bold</b> <code>cmd</code>', 'escaped, then formatted');
+  assert.equal(tgHtml('```sh\nls -l\n```'), '<pre>ls -l</pre>');
+}
+
+{ const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'), css = fsRead(new URL('../public/style.css', import.meta.url), 'utf8');
+  assert.ok(ui.includes('tk-chat') && ui.includes('chat.scrollTop = chat.scrollHeight') && ui.includes('drafts[t.id]'), 'ticket thread is a chat that stays scrolled to the newest message and keeps your draft');
+  assert.ok(/\.tk-msg\.you\{align-self:flex-end/.test(css) && /\.codeblock\{background:#0d1117/.test(css), 'your messages on the right, code on black everywhere');
 }
 
 console.log('all e2e checks passed');

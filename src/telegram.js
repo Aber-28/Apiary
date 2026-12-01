@@ -9,6 +9,20 @@ const err = (status, message) => Object.assign(new Error(message), { status });
 export const TOKEN_NAME = 'Telegram bot token';
 const DEFAULTS = { enabled: false, chatId: '', events: { approvals: true, health: true, tasks: true }, longTaskMinutes: 10 };
 const clip = (t, n = 220) => String(t).replace(/\s+/g, ' ').trim().slice(0, n);
+// Keeps the layout of a message: each bullet and numbered step on its own line, blank lines between parts, nothing squashed into one paragraph.
+export function tgText(t, max = 1500) {
+  let x = String(t ?? '').replace(/\r\n?/g, '\n');
+  if ((x.match(/\s•\s/g) || []).length >= 2) x = x.replace(/[ \t]+•[ \t]+/g, '\n• ');   // bullets run together on one line
+  x = x.split('\n').map((l) => l.replace(/[ \t]+$/g, '').replace(/^(\s*)[-*]\s+/, '$1• ').replace(/^\s*•\s*/, '• ')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  if (x.length > max) { const cut = x.slice(0, max), nl = cut.lastIndexOf('\n'); x = (nl > max * 0.6 ? cut.slice(0, nl) : cut.replace(/\s+\S*$/, '')).trimEnd() + '…'; }
+  return x;
+}
+// Telegram HTML: escape everything, then turn **bold**, `code` and fenced code into tags. Anything unmatched stays as plain text.
+export function tgHtml(t) {
+  const esc = (v) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return esc(String(t)).replace(/```[\w+#.-]*\n?([\s\S]*?)```/g, (_, c) => `<pre>${c.replace(/\n$/, '')}</pre>`).replace(/`([^`\n]+)`/g, '<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+}
+const body = (chat, text, extra = {}) => ({ chat_id: chat, text: tgHtml(text), parse_mode: 'HTML', disable_web_page_preview: true, ...extra });
 
 const DAY = 86400000;
 export class Telegram {
@@ -59,7 +73,7 @@ export class Telegram {
     const c = this.config;
     if (!force && (!c.enabled || !c.chatId)) return false;
     if (!c.chatId) throw err(409, 'No chat is linked yet.');
-    text = clip(this.engine._redact(text), 400);
+    text = tgText(this.engine._redact(text));
     const now = Date.now();
     // Remembered on disk, so a restart never repeats an alert: the same alert may come again after 24 hours,
     // once more after a further 48 hours, and then never. Test alerts are not counted.
@@ -73,7 +87,7 @@ export class Telegram {
       this.engine.store.save();
     }
     this.sent.push(now);
-    try { const sent = await this._call('sendMessage', { chat_id: c.chatId, text, disable_web_page_preview: true, ...(markup ? { reply_markup: markup } : {}) }); try { onSent?.(sent, text); } catch { /* bookkeeping only */ } this.lastOk = now; this.lastError = ''; this.engine.audit?.add('system', { actor: 'Apiary', action: 'sent a Telegram alert', detail: clip(text, 120) }); return true; }
+    try { const extra = markup ? { reply_markup: markup } : {}, sent = await this._call('sendMessage', body(c.chatId, text, extra)).catch(() => this._call('sendMessage', { chat_id: c.chatId, text, disable_web_page_preview: true, ...extra })); try { onSent?.(sent, text); } catch { /* bookkeeping only */ } this.lastOk = now; this.lastError = ''; this.engine.audit?.add('system', { actor: 'Apiary', action: 'sent a Telegram alert', detail: clip(text, 120) }); return true; }
     catch (e) { this.lastError = e.message; return false; }
   }
   async test() { await this.alert('✅ Apiary can reach you here. This is a test alert.', { force: true }); if (this.lastError) throw err(502, this.lastError); return { ok: true }; }
@@ -95,7 +109,7 @@ export class Telegram {
     if (!m || !chat) return;
     delete book[a.id]; this.engine.store.save();
     const word = { approved: '✅ Approved in Apiary', denied: '⛔ Denied in Apiary', cancelled: 'Cancelled (no longer needed)', expired: 'Expired' }[a.status] || 'Answered in Apiary';
-    await this._call('editMessageText', { chat_id: chat, message_id: m.id, text: `${m.text}\n\n${word}`.slice(0, 4000), reply_markup: { inline_keyboard: [] } }).catch(() => {});
+    await this._call('editMessageText', { ...body(chat, `${m.text}\n\n${word}`.slice(0, 4000), { reply_markup: { inline_keyboard: [] } }), message_id: m.id }).catch(() => this._call('editMessageText', { chat_id: chat, message_id: m.id, text: `${m.text}\n\n${word}`.slice(0, 4000), reply_markup: { inline_keyboard: [] } })).catch(() => {});
   }
   _health(i) { if (this.config.events.health && (i.level === 'warn' || i.level === 'err')) this.alert(`${i.level === 'err' ? '🔴' : '🟠'} Health: ${i.title}. Open Apiary > Health for what to do.`); }
   _taskDone({ agent, ms, failed }) {

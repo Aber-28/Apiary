@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.85.0
+
+- Changed: a support ticket is now a chat. Your messages are on the right, the agents' on the left. The conversation scrolls to the newest message when you open it and whenever something new arrives, and your half-typed reply is kept. Enter sends, Shift+Enter makes a new line.
+- Changed: code in support tickets (and everywhere else) is shown on a black background.
+- Fixed: Telegram messages keep their layout. Bullet points and steps are on their own lines instead of running together, and bold and code show as real formatting.
+
 ## 0.84.0
 
 - New: separate rooms. The general chat, each project and each standalone task now have their own memory. What happened in a project or task is no longer recalled in the general chat or in another room, even by the same agent. An agent's own notes still follow it.

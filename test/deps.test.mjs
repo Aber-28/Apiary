@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setup, check } from './harness.mjs';
-import { layout, sentences } from '../public/depgraph.js';
+import { layout } from '../public/depgraph.js';
 
 const { engine, call, done } = await setup('apiary-deps');
 const mk = (title, status = 'todo', parent = null) => engine.tasks.add({ title, status, parent });
@@ -43,7 +43,7 @@ await check('finished work stops holding anything up, subtasks count, and deleti
   await call('/api/tasks/' + x.id, 'DELETE'); assert.deepEqual(y.blockedBy, []);
 });
 
-await check('the layout puts blockers on the left, marks the longest chain, and explains in words', async () => {
+await check('the layout puts blockers on the left, marks the longest chain', async () => {
   const n = (id, code, status, extra = {}) => ({ id, code, title: 't' + id, status, assignee: 'Neo', ...extra });
   const nodes = [n('a', 'T-1', 'inprogress'), n('b', 'T-2', 'todo'), n('c', 'T-3', 'todo'), n('d', 'T-4', 'blocked')];
   const edges = [{ from: 'a', to: 'c', kind: 'waits' }, { from: 'b', to: 'c', kind: 'waits' }, { from: 'c', to: 'd', kind: 'subtask' }];
@@ -51,8 +51,6 @@ await check('the layout puts blockers on the left, marks the longest chain, and 
   assert.ok(L.pos.get('a').x < L.pos.get('c').x && L.pos.get('c').x < L.pos.get('d').x);
   assert.deepEqual(L.critical, ['a', 'c', 'd']); assert.equal(L.byId.get('a').holdingUp, 2);
   assert.equal(L.byId.get('c').state, 'waiting'); assert.equal(L.byId.get('d').state, 'blocked');
-  const s = sentences(nodes, edges);
-  assert.match(s[0].text, /T-3 tc cannot continue yet\. It is waiting for T-1 ta \(Neo, In progress\) and T-2 tb/); assert.match(s[1].text, /its subtask T-3/);
   const overlap = [...L.pos.values()].some((p, i, all) => all.some((q, j) => i < j && p.x === q.x && Math.abs(p.y - q.y) < p.h));
   assert.ok(!overlap, 'no two boxes sit on top of each other');
 });

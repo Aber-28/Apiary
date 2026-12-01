@@ -41,16 +41,3 @@ export function layout(nodes, edges, { w = 236, h = 74, gx = 96, gy = 26, pad = 
   return { ...a, pos, width: Math.max(width, 320), height };
 }
 const avg = (n, row) => (n.blockers.length ? n.blockers.reduce((s, b) => s + (row.get(b.id) ?? 0), 0) / n.blockers.length : 0);
-
-// "T-0007 cannot continue: it is waiting for T-0004 (Neo, In progress) and ..." for every task that is held up or stuck.
-export function sentences(nodes, edges) {
-  const a = analyse(nodes, edges), out = [];
-  const who = (n) => `${n.code} ${n.title}${n.assignee || n.status ? ` (${[n.assignee, LABEL[n.status]].filter(Boolean).join(', ')})` : ''}`;
-  for (const n of a.byId.values()) {
-    if (n.state !== 'waiting' && n.state !== 'blocked') continue;
-    const parts = n.waitingOn.map((b) => { const x = a.byId.get(b.id); return b.kind === 'subtask' ? `its subtask ${who(x)}` : who(x); });
-    const text = parts.length ? `${n.code} ${n.title} cannot continue yet. It is waiting for ${parts.length === 1 ? parts[0] : parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1)}.` : `${n.code} ${n.title} is stuck.${n.help?.why ? ' ' + n.help.why : ''}`;
-    out.push({ id: n.id, state: n.state, text, steps: n.help?.steps || [] });
-  }
-  return out;
-}

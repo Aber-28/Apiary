@@ -40,7 +40,7 @@ Type your reply in the box directly under the conversation. Enter sends it, Shif
 
 ## What waits for what
 
-Open **What waits for what** in the Workspace menu to see, on one screen, which tasks are held up and by what. Each task is a box (colour shows ready, working, waiting, blocked). An arrow goes from the task that must finish first to the task waiting for it. A task that holds up several others has a thick orange outline and says "holding up 3", and the longest chain of waiting is drawn in orange because it decides when everything is finished. Hover a task to light up everything connected to it; click it to open it. Below the picture, "In words" says it in plain sentences, with what to do for stuck tasks. "Only blocked or waiting" hides the rest.
+Open **What waits for what** in the Workspace menu to see, on one screen, which tasks are held up and by what. Each task is a box (colour shows ready, working, waiting, blocked). An arrow goes from the task that must finish first to the task waiting for it. A task that holds up several others has a thick orange outline and says "holding up 3", and the longest chain of waiting is drawn in orange because it decides when everything is finished. Hover a task to light up everything connected to it; click it to open it. "Only blocked or waiting" hides the rest.
 
 To make a task wait for another, open it and use **Waiting for** in the Details. Apiary refuses a choice that would make two tasks wait for each other forever and says which tasks are involved. A task also waits for its own unfinished subtasks, shown as a dashed arrow. Finished tasks leave the picture.
 

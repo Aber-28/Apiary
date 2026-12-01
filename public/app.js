@@ -1,6 +1,6 @@
 import { infraMap as buildInfraMap } from './map.js';
 import { quickFor, questionFor } from './needs.js';
-import { layout, sentences, LABEL as DEP_LABEL } from './depgraph.js';
+import { layout, LABEL as DEP_LABEL } from './depgraph.js';
 // Apiary web UI: vanilla JS, no build step. All text is inserted with textContent (never innerHTML),
 // so agent output can never inject markup.
 const S = { agents: [], providers: [], limits: {}, defs: [], approvals: [], approvalsDefault: true, onboardingDone: true, defaultProvider: '', conns: null, msgs: {}, msgsMore: {}, logs: {}, stream: {}, activity: {}, sel: null, tab: 'chat', open: {}, version: '' };
@@ -1893,7 +1893,7 @@ async function pageDependencies() {
   crumbs('Workspace', 'What waits for what');
   const ns = 'http://www.w3.org/2000/svg';
   const el = (tag, attrs = {}, text) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text !== undefined) e.textContent = text; return e; };
-  const holder = h('div', { class: 'dep-wrap', tabindex: '0', 'aria-label': 'Diagram of tasks that wait for other tasks. A list in words follows below.' }), words = h('div'), summary = h('p', { class: 'hint' });
+  const holder = h('div', { class: 'dep-wrap', tabindex: '0', 'aria-label': 'Diagram of tasks that wait for other tasks. Press Tab to move between the tasks.' }), summary = h('p', { class: 'hint' });
   let data = { nodes: [], edges: [] }, onlyStuck = false;
   const draw = () => {
     let { nodes, edges } = data;
@@ -1904,7 +1904,7 @@ async function pageDependencies() {
     }
     if (!nodes.length) {
       holder.replaceChildren(h('div', { class: 'card empty' }, onlyStuck ? 'Nothing is blocked or waiting right now.' : 'Nothing is waiting for anything yet. When a task has to wait for another one, or is stuck, it shows up here. On any task, use "Waiting for" to say which tasks must finish first.'));
-      words.replaceChildren(); summary.textContent = ''; return;
+      summary.textContent = ''; return;
     }
     const L = layout(nodes, edges), crit = new Set(L.critical), critEdge = (e) => crit.has(e.from) && crit.has(e.to) && L.critical.indexOf(e.to) === L.critical.indexOf(e.from) + 1;
     const svg = el('svg', { width: L.width, height: L.height, viewBox: `0 0 ${L.width} ${L.height}`, class: 'dep-svg', 'aria-hidden': 'true', style: `width:100%;height:auto;max-width:${L.width}px;min-width:${Math.min(L.width, 680)}px` });
@@ -1931,16 +1931,15 @@ async function pageDependencies() {
       boxes.set(n.id, g); svg.append(g);
     }
     holder.replaceChildren(svg);
-    const s = sentences(nodes, edges), stuck = L.byId.size && [...L.byId.values()].filter((n) => n.state === 'blocked').length, wait = [...L.byId.values()].filter((n) => n.state === 'waiting').length;
+    const stuck = L.byId.size && [...L.byId.values()].filter((n) => n.state === 'blocked').length, wait = [...L.byId.values()].filter((n) => n.state === 'waiting').length;
     summary.textContent = `${wait} waiting for another task, ${stuck} stuck.${L.critical.length ? ` The longest chain is ${L.critical.length} tasks long (drawn in orange): it decides when everything is finished.` : ''}`;
-    words.replaceChildren(s.length ? h('div', {}, h('h3', {}, 'In words'), h('ul', { class: 'dep-words' }, s.map((x) => h('li', {}, h('a', { href: `#/task/${x.id}` }, x.text), x.steps.length ? h('ol', { class: 'hint' }, x.steps.map((y) => h('li', {}, y))) : null)))) : h('p', { class: 'hint' }, 'Nothing is held up.'));
   };
   const load = async () => { data = await api('/api/dependencies'); draw(); };
   const only = h('input', { type: 'checkbox', 'aria-label': 'Only show what is blocked or waiting', onchange: (e) => { onlyStuck = e.target.checked; draw(); } });
   view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'What waits for what'), h('p', { class: 'sub-title' }, 'An arrow goes from the task that must finish first to the task waiting for it. Click a task to open it.'))),
     h('div', { class: 'kv', style: 'gap:16px;margin:6px 0 10px;flex-wrap:wrap' }, h('label', { class: 'kv', style: 'gap:6px' }, only, 'Only blocked or waiting'),
       h('span', { class: 'dep-legend' }, h('i', { class: 'lg ready' }), 'Ready ', h('i', { class: 'lg working' }), 'Working ', h('i', { class: 'lg waiting' }), 'Waiting ', h('i', { class: 'lg blocked' }), 'Blocked ', h('i', { class: 'lg done' }), 'Done')),
-    summary, holder, words);
+    summary, holder);
   try { await load(); } catch (e) { holder.replaceChildren(h('div', { class: 'card empty' }, e.message)); }
   page = { shows: () => true, update: debounce((ev) => { if (['task', 'agent', 'approval'].includes(ev.type)) load().catch(() => {}); }, 600) };
 }

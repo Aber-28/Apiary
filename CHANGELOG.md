@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.97.1
+
+- Removed: the "In words" list under the picture on "What waits for what". The diagram and its summary line say it already.
+
 ## 0.97.0
 
 - New: the team talks in the chat like a group chat. When work is handed over, the person taking it says so ("Got it, I'll take T-0012…"), and when it is finished they hand it back ("Done with T-0012. Handing it back to the CEO."), or say they are stuck and why. Written by Apiary, no AI call, not added to search.
@@ -7,7 +11,7 @@
 
 ## 0.96.0
 
-- New: "What waits for what", a picture of tasks that are blocked or waiting, with arrows from the task that must finish first to the one waiting. The longest chain is highlighted, tasks that hold up others stand out, and a list in plain words explains each one. Tasks have a new "Waiting for" field; loops are refused; finished tasks drop out.
+- New: "What waits for what", a picture of tasks that are blocked or waiting, with arrows from the task that must finish first to the one waiting. The longest chain is highlighted, tasks that hold up others stand out, Tasks have a new "Waiting for" field; loops are refused; finished tasks drop out.
 - New: a "Work in progress" button in the top bar. Hover to see which agent is doing which task; click to go straight to the chat or the task. The "Running on this machine" label is gone (the warning for plain http connections remains).
 - Improved: the task page puts the conversation in the middle and the rest (why it is stuck, details, waiting for, subtasks, history) on the right. Chats show the open tasks next to the team.
 

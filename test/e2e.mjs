@@ -3276,5 +3276,16 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   const src = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(src.includes('Why it is stuck') && src.includes('stuckBox(t.help)'), 'the task page and tab show it');
 }
 
+// ---- the dashboard shows the same progress as the project page ----
+{
+  const pr = Object.values(engine.agents).find((a) => !a.parentId && a.kind !== 'general' && !a.kind && engine.stageOf(a) !== 'closed');
+  if (pr) {
+    pr.plan = { goal: 'g', phases: [{ id: 1, title: 'A', status: 'active', steps: [{ text: 'a', done: true }, { text: 'b', done: false }, { text: 'c', done: false }, { text: 'd', done: false }] }] };
+    const row = engine.dashboard().projects.find((x) => x.id === pr.id);
+    assert.ok(row, 'listed'); assert.equal(row.pct, engine.planStats(pr.plan).pct); assert.equal(row.pct, 25); assert.equal(row.basis, 'steps'); assert.equal(row.total, 4);
+  }
+  const app = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(app.includes('p.pct ??'), 'the dashboard draws that number');
+}
+
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

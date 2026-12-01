@@ -1907,7 +1907,9 @@ export class Engine extends EventEmitter {
     const recent = all.filter((t) => ['done', 'blocked', 'inprogress'].includes(t.status)).sort((a, b) => (b.doneAt || b.updatedAt) - (a.doneAt || a.updatedAt)).slice(0, 8)
       .map((t) => ({ id: t.id, code: t.code, title: t.title, status: t.status, who: who(t), at: t.doneAt || t.updatedAt, project: t.project ? this.agents[t.project]?.name || '' : '', reason: t.status === 'blocked' ? t.reason || '' : '', pics: (t.images || []).length }));
     const projects = Object.values(this.agents).filter((a) => this._isProject(a) && a.kind !== 'general' && this.stageOf(a) !== 'closed').map((p) => {
-      const mine = all.filter((t) => t.project === p.id); return { id: p.id, name: p.name, total: mine.length, done: mine.filter((t) => t.status === 'done').length, working: this.tree(p.id).some((id) => this.agents[id]?.status === 'working') };
+      // The same number the project page shows: the plan's steps when there is a plan, otherwise the project's tasks.
+      const mine = all.filter((t) => t.project === p.id), ps = this.planStats(p.plan), td = mine.filter((t) => t.status === 'done').length;
+      return { id: p.id, name: p.name, total: ps ? ps.total : mine.length, done: ps ? ps.done : td, pct: ps ? ps.pct : (mine.length ? Math.round((td / mine.length) * 100) : 0), basis: ps ? 'steps' : 'tasks', working: this.tree(p.id).some((id) => this.agents[id]?.status === 'working') };
     }).filter((p) => p.total || p.working).slice(0, 8);
     const offline = this.infra.items.filter((i) => i.state !== 'proposed' && i.status && i.status.ok === false).map((i) => ({ id: i.id, name: i.name, since: i.status.since || i.status.at, detail: i.status.detail || '' }));
     const u = this.usage.summary(7);

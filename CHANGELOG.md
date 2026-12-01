@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.82.2
+
+- Fixed: a project's progress bar on the Dashboard now matches the one on the project page. Both use the plan's steps when the project has a plan (the Dashboard said "tasks done" and counted tasks, which gave a different number). Projects without a plan still count tasks.
+
 ## 0.82.1
 
 - Fixed: a test for model removal could time out when an earlier test left its agent waiting. No change to how Apiary behaves.

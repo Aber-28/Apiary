@@ -253,8 +253,8 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
       if (req.method === 'POST' && (r = m(/^\/api\/tasks\/([\w-]+)\/start$/))) return json(res, 202, engine.startTask(r[1]));
       if (req.method === 'GET' && (r = m(/^\/api\/tasks\/([\w-]+)\/messages$/))) {
         const t = engine.tasks.get(r[1]), room = engine._roomOfTask(t);
-        if (room) return json(res, 200, engine.roomMessages(room).slice(-300));
-        const who = t.assignee && engine.agents[t.assignee.id]; return json(res, 200, who ? engine.messagePage(who.id).messages : []);
+        if (room) return json(res, 200, engine.roomMessages(room));
+        const who = t.assignee && engine.agents[t.assignee.id]; return json(res, 200, who ? engine.messagePage(who.id, { limit: 5000 }).messages : []);
       }
       if ((r = m(/^\/api\/tasks\/([\w-]+)$/))) {
         if (req.method === 'GET') { const t = engine.tasksView().find((x) => x.id === r[1]); if (!t) throw Object.assign(new Error('No such task'), { status: 404 }); return json(res, 200, t); }

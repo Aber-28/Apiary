@@ -31,3 +31,10 @@ Tell an agent on a task page that the task is done ("this task is done, close it
 ## When a task is stuck
 
 A blocked task shows **Why it is stuck** and **What to do**, with numbered steps. For example, if the AI ran out of credits it tells you to switch the AI in the chat header, and if the agent is waiting for an answer it points you to Approvals.
+
+## The conversation on a task
+
+The Conversation on a task page reads like the chat: your messages on the right, each agent's on the left in its own colour, newest at the bottom, already scrolled down when you open it. Handoffs and other events show as thin grey lines between the messages, code appears on a black background, and your own paragraphs are kept as you typed them.
+
+Type your reply in the box directly under the conversation. Enter sends it, Shift+Enter adds a line, and your message appears at once. While the agent works you see "Name is working on this…", and anything waiting for your approval appears below the conversation with buttons. The whole conversation is shown, never cut short (the History list below stays newest first). If you prefer the newest message on top, use "Show newest on top".
+

@@ -1789,10 +1789,11 @@ let orgIds;
     for (const [a, st] of savedStatus) a.status = st;
     for (const r of savedPending) r.status = 'pending';
   }
-  { // task conversations and history are newest first by default, with a button to show oldest first
+  { // a task conversation reads like the chat (newest at the bottom) with a switch for newest on top; the history list stays newest first
     const a = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
-    assert.match(a, /const order = \{ newest: true \}/, 'newest first by default');
-    assert.match(a, /Show oldest first/, 'the person can switch the order');
+    assert.match(a, /const order = \{ newest: false \}/, 'newest at the bottom by default');
+    assert.match(a, /Show newest on top/, 'the person can switch the order');
+    assert.match(a, /t\.log\.slice\(\)\.reverse\(\)/, 'history newest first');
   }
   { // the Copy buttons work on plain http too (the page falls back to a hidden text box), and task messages show when they were sent
     const a = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');

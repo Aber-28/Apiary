@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.95.0
+
+- Improved: the Conversation on a task page now looks and behaves like the chat. Your messages on the right, each agent on the left in its own colour, newest at the bottom and already scrolled down, handoffs as thin event lines, code on black, your paragraphs kept. The reply box sits right under it, Enter sends and your message appears instantly. A live "is working on this" line and any waiting approvals show below the conversation. The whole conversation is shown (it is no longer cut to the last 14 messages); "Show newest on top" is still there for anyone who prefers it.
+
 ## 0.94.0
 
 - New: a pinned "Waiting for you" bar above the message box. Anything an agent needs from you (approvals, questions, choices) now has big visible buttons that stay on screen while the conversation scrolls, with a count badge. Approve/Deny and the other answers work from the bar; items that need typing or choosing open the full card, highlighted. The same bar shows inside support tickets and on the task page. The small answer buttons at the end of the message list are gone.

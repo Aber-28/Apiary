@@ -1848,23 +1848,49 @@ function pageTasks() {
 async function pageTask(id) {
   crumbs('Workspace', 'Tasks', 'Task');
   // Built once: live updates redraw only the task and the conversation, never the message box.
-  const info = h('div'), convo = h('div');
-  const text = h('textarea', { rows: '3', 'aria-label': 'What to tell the agent next', placeholder: 'Tell the agent what to do next, or answer a question…' });
-  let t = null, who = null;
-  // Newest first by default; the person can switch the conversation and the history to oldest first.
-  const order = { newest: true };
-  const orderBtn = h('button', { class: 'btn', onclick: () => { order.newest = !order.newest; orderBtn.textContent = order.newest ? 'Show oldest first' : 'Show newest first'; load().catch(() => {}); } }, 'Show oldest first');
-  const send = h('button', { class: 'btn primary', onclick: guard(async () => {
+  const info = h('div');
+  const convo = h('div', { class: 'tk-chat cb-convo', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation, newest message at the bottom', tabindex: '0' });
+  const live = h('div', { class: 'live-line', style: 'padding:0 2px 6px' }), needSlot = h('div', { class: 'need-slot' });
+  const text = h('textarea', { rows: '3', 'aria-label': 'What to tell the agent next', placeholder: 'Tell the agent what to do next, or answer a question…  (Enter sends, Shift+Enter adds a line)' });
+  let t = null, who = null, msgs = [], forceBottom = true;
+  // Reads top to bottom like every other conversation; the switch is only for anyone who prefers the newest on top.
+  const order = { newest: false };
+  const orderBtn = h('button', { class: 'btn', onclick: () => { order.newest = !order.newest; orderBtn.textContent = order.newest ? 'Show newest at the bottom' : 'Show newest on top'; forceBottom = true; drawConvo(); } }, 'Show newest on top');
+  const clean = (x) => String(x || '').replace(/^About task \S+ "[^"]*": /, '');
+  const drawConvo = () => {
+    const near = convo.scrollHeight - convo.scrollTop - convo.clientHeight < 80;
+    const nodes = msgs.flatMap((m) => {
+      const tm = m.ts ? new Date(m.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+      if (m.role === 'system') {
+        const d = /^(Asked|Told|Assigned to) (.+?): ([\s\S]*)$/.exec(m.text || '');
+        if (d) return h('div', { class: 'cb-line' }, `${d[1]} ${d[2]}: ${d[3].slice(0, 200)}`);
+        return h('div', { class: 'cb-line' + (m.error ? ' error' : '') }, m.text || '');
+      }
+      if (m.role === 'user' && !m.from) return bubble('me', null, null, tm, [rich(clean(m.text), '', true)]);
+      const name = m.from?.name || m.by?.name || who?.name || 'Agent', cid = m.from?.id || m.by?.id || who?.id;
+      return bubble('them', name, colourOf(cid), tm, [rich((m.text || '').slice(0, 6000))]);
+    });
+    if (!nodes.length) nodes.push(h('p', { class: 'hint', style: 'text-align:center' }, who ? 'No conversation about this task yet. Write below to start.' : 'Assign someone to this task to see their conversation here.'));
+    convo.replaceChildren(...(order.newest ? nodes.slice().reverse() : nodes));
+    if (order.newest) { if (forceBottom) convo.scrollTop = 0; } else if (forceBottom || near) convo.scrollTop = convo.scrollHeight;
+    forceBottom = false;
+    live.replaceChildren(...(who && (who.status === 'working' || who.status === 'waiting') ? [h('span', { class: 'dot work pulse' }), `${who.name} is working on this…`] : []));
+    const root = who && rootOf(who);
+    needSlot.replaceChildren(...[needBar(pending().filter((ap) => root && ap.projectId === root.id).map((ap) => ({ ap })), { scrollTo: () => { location.hash = '#/approvals'; return null; } })].filter(Boolean));
+  };
+  const sendMsg = guard(async () => {
     if (!who) { toast('Assign someone to this task first', true); return; }
-    if (!text.value.trim()) { toast('Write a message first', true); return; }
-    await api(`/api/agents/${who.id}/messages`, 'POST', { taskId: t.id, text: `About task ${t.code} "${t.title}": ${text.value.trim()}` });
-    text.value = ''; toast(`Sent to ${who.name}`);
-  }) }, 'Send');
+    const v = text.value.trim(); if (!v) { toast('Write a message first', true); return; }
+    text.value = ''; msgs.push({ role: 'user', text: v, ts: Date.now() }); forceBottom = true; drawConvo();   // it appears at once
+    try { await api(`/api/agents/${who.id}/messages`, 'POST', { taskId: t.id, text: `About task ${t.code} "${t.title}": ${v}` }); }
+    catch (e) { text.value = v; msgs.pop(); drawConvo(); throw e; }
+  });
+  text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMsg(); } });
+  const send = h('button', { class: 'btn primary', onclick: sendMsg }, 'Send');
   const start = h('button', { class: 'btn', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST'); toast(`${r.agent} is working on it`); load().catch(() => {}); }) }, 'Start work on this task');
   view.replaceChildren(h('p', {}, h('a', { href: '#/tasks' }, '← Back to Tasks')), info,
-    h('div', { class: 'card', style: 'max-width:760px;margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Continue working on this'),
-      h('div', { class: 'formrow', style: 'flex-direction:column;align-items:stretch' }, text), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, send, start)),
-    h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px' }, h('h3', {}, 'Conversation'), orderBtn), convo);
+    h('div', { style: 'max-width:760px' }, h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;margin:0 0 8px' }, h('h3', { style: 'margin:0' }, 'Conversation'), orderBtn), convo, live, needSlot,
+      h('div', { class: 'card', style: 'margin:6px 0 12px' }, h('div', { class: 'formrow', style: 'flex-direction:column;align-items:stretch' }, text), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, send, start))));
   const load = async () => {
     try { t = await api('/api/tasks/' + id); } catch (e) { info.replaceChildren(h('div', { class: 'card empty' }, e.message)); convo.replaceChildren(); return; }
     who = (t.assignee && S.agents.find((a) => a.id === t.assignee.id)) || null;
@@ -1876,21 +1902,18 @@ async function pageTask(id) {
     info.replaceChildren(
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
       h('div', { class: 'chips' }, h('span', { class: `chip s-${t.status}` }, statusLabel), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
-      needBar(pending().filter((ap) => who && ap.projectId === rootOf(who)?.id).map((ap) => ({ ap })), { scrollTo: () => { location.hash = '#/approvals'; return null; } }),
       t.status === 'blocked' ? stuckBox(t.help) : null,
       h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')),
       h('div', { class: 'card', style: 'max-width:760px;margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
         t.closure ? h('p', { style: 'color:var(--ok-text);font-weight:600' }, t.closure) : null,
         h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel)),
       t.subtasks?.length ? h('div', { class: 'card', style: 'max-width:760px;margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, t.subtasks.map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`)))) : null,
-      t.log?.length ? h('details', { style: 'max-width:760px' }, h('summary', {}, 'History'), h('ul', { class: 'hint' }, (order.newest ? t.log.slice().reverse() : t.log.slice()).map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null);
-    const msgs = (await api(`/api/tasks/${t.id}/messages`).catch(() => [])) || [];
-    const latest = msgs.filter((m) => m.role !== 'system' || !/^Stopped|^Created sub-agent/.test(m.text || '')).slice(-14);
-    const shown = order.newest ? latest.slice().reverse() : latest;
-    convo.replaceChildren(shown.length ? h('ol', { class: 'hint', style: 'list-style:none;padding:0;margin:0' }, shown.map((m) => h('li', { style: 'margin:8px 0' }, h('small', { class: 'hint', style: 'display:block' }, m.ts ? new Date(m.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''), h('b', {}, m.role === 'user' ? 'You' : (who?.name || 'Agent')), rich((m.text || '').slice(0, 4000))))) : h('p', { class: 'hint' }, who ? 'No conversation with this agent yet.' : 'Assign someone to this task to see their conversation here.'));
+      t.log?.length ? h('details', { style: 'max-width:760px' }, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null);
+    msgs = (await api(`/api/tasks/${t.id}/messages`).catch(() => [])) || [];
+    drawConvo();
   };
   await load();
-  page = { shows: () => true, update: debounce((ev) => { if (['message', 'agent', 'activity', 'approval'].includes(ev.type)) load().catch(() => {}); }) };
+  page = { shows: () => true, update: debounce((ev) => { if (['message', 'agent', 'activity', 'approval'].includes(ev.type)) load().catch(() => {}); }, 300) };
 }
 
 // ---------- repositories ----------

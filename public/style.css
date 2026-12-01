@@ -536,3 +536,4 @@ input.num-inline{width:84px;min-height:38px;padding:6px 8px;text-align:center;di
 .approval.flash{animation:needflash 1.8s ease-out}
 @keyframes needflash{0%,60%{background:var(--accent-soft)}}
 .needbar{max-height:45vh;overflow-y:auto}
+.cb-convo{padding:14px;gap:12px;max-height:min(62vh,640px)}

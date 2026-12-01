@@ -3173,5 +3173,13 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.ok(src.includes("'Approve'") && src.includes("'Deny'") && src.includes("'Other…'") && src.includes('quick-reply'), 'the buttons are drawn under the question');
 }
 
+// ---- Tasks tab in projects and for each agent ----
+{
+  const src = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.ok(/const TABS = \{ chat: 'Chat', tasks: 'Tasks', plan: 'Plan'/.test(src), 'Tasks sits between Chat and Plan');
+  assert.ok(src.includes("(general ? (S.orgDone ? ['chat', 'tasks', 'org']"), 'the CEO view has it too');
+  assert.ok(src.includes('drawTasksTab') && src.includes('Tasks for ${a.name}') && src.includes('Tasks in this project'), 'the tab lists the project or the selected agent');
+}
+
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

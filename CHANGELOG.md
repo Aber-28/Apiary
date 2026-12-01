@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.76.0
+
+- New: a Tasks tab between Chat and Plan in every project. It lists every task of that project, grouped by status, with the reason when one is blocked.
+- New: click an agent in the Team list and the Tasks tab shows all the tasks in that agent's name (the CEO's tasks too).
+
 ## 0.75.0
 
 - New: when an agent asks you something in plain chat ("shall I go ahead?", "do you approve?"), the message now has Approve, Deny and Other buttons under it. Other opens the message box so you can say what you want instead. No more typing "approve".

@@ -19,3 +19,7 @@ Agents use the board too. When your CEO hands a job to a team member, a task app
 A task always has someone to do it. When you add one, **Who does it** starts as your CEO, who can hand it to a specialist. Choose anyone else from the list, or change it later with **Edit**. Clearing it puts it back on the CEO.
 
 Press **Start** on a card to send the task to its agent now. It moves to *In progress*, and you follow it in that agent's chat.
+
+## Tasks inside a project, and for each agent
+
+Every project has a **Tasks** tab between Chat and Plan. It lists the project's tasks grouped by status, and for a blocked task it shows why. Select an agent in the Team list and the same tab shows the tasks in that agent's name.

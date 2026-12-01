@@ -535,8 +535,8 @@ function pageProject(leadId, general = false) {
       a.id === l.id && !general ? h('button', { class: 'btn', title: 'Keep this goal, plan and team to start similar projects', onclick: () => openSaveTemplate(l) }, 'Save as template') : null,
       a.id === l.id && !general ? h('button', { class: 'btn danger', onclick: guard(async () => { if (!confirm(`Delete "${a.name}" and its sub-agents for good? To keep everything, set the stage to Closed instead. Git branches are kept.`)) return; await api(`/api/agents/${a.id}`, 'DELETE'); location.hash = '#/projects'; }) }, 'Delete') : null].filter(Boolean))].filter(Boolean));
   };
-  const TABS = { chat: 'Chat', plan: 'Plan', org: 'Organisation', files: 'Files', terminal: 'Terminal' };
-  const drawTabs = () => el.tabs.replaceChildren(...(general ? (S.orgDone ? ['chat', 'org'] : ['chat']) : Object.keys(TABS)).map((t) => h('button', { role: 'tab', 'aria-selected': String(S.tab === t), onclick: () => { S.tab = t; drawTabs(); drawBody(); } }, TABS[t])));
+  const TABS = { chat: 'Chat', tasks: 'Tasks', plan: 'Plan', org: 'Organisation', files: 'Files', terminal: 'Terminal' };
+  const drawTabs = () => el.tabs.replaceChildren(...(general ? (S.orgDone ? ['chat', 'tasks', 'org'] : ['chat']) : Object.keys(TABS)).map((t) => h('button', { role: 'tab', 'aria-selected': String(S.tab === t), onclick: () => { S.tab = t; drawTabs(); drawBody(); } }, TABS[t])));
   if (general && !S.orgDone) el.tabs.style.display = 'none';
   const drawTeam = () => {
     if (general && !kidsOf(leadId).length) { el.team.style.display = 'none'; return; }
@@ -662,8 +662,21 @@ function pageProject(leadId, general = false) {
       }),
       h('div', { class: 'kv' }, h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/projects/${leadId}/plan/ask`, 'POST', { text: prompt('What should change in the plan?') || '' }); S.tab = 'chat'; drawTabs(); drawBody(); }) }, 'Ask the lead to revise it'), h('button', { class: 'btn danger', onclick: guard(async () => { if (!confirm('Remove the plan? The work already done is kept.')) return; await api(`/api/projects/${leadId}/plan`, 'DELETE'); }) }, 'Remove plan')));
   };
+  // Tasks tab: everything in this project, or, when a team member is selected, everything in that agent's name.
+  const drawTasksTab = () => {
+    const a = sel(), mine = a.id !== leadId || general, box = h('div', {}, h('p', { class: 'hint' }, 'Loading tasks…'));
+    api('/api/tasks').then(({ tasks }) => {
+      const list = tasks.filter((t) => (mine ? t.assignee?.id === a.id : t.project === leadId));
+      const groups = [['inprogress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backburner', 'Back burner'], ['done', 'Done']];
+      const row = (t) => h('li', { class: 'tcard', style: 'list-style:none;margin:6px 0' }, h('div', { class: 'kv', style: 'gap:8px;flex-wrap:wrap' }, h('span', { class: 'chip mono' }, t.code || ''), h('a', { href: `#/task/${t.id}` }, h('b', {}, t.title)), h('span', { class: `chip s-${t.status}` }, (TASK_COLS.find((c) => c[0] === t.status) || [0, t.status])[1]), !mine && t.assignee ? h('small', { class: 'hint' }, t.assignee.name) : null),
+        t.status === 'blocked' && t.log?.length ? h('small', { class: 'hint', style: 'display:block' }, t.log[t.log.length - 1].text.replace(/^.*? moved it from .*? to Blocked:?\s*/, '')) : null);
+      box.replaceChildren(h('h2', {}, mine ? `Tasks for ${a.name}` : 'Tasks in this project'), list.length ? groups.map(([k, n]) => { const g = list.filter((t) => t.status === k); return g.length ? h('div', {}, h('h3', {}, `${n} (${g.length})`), h('ul', { style: 'padding:0;margin:0' }, g.map(row))) : null; }) : h('div', { class: 'card empty' }, mine ? `${a.name} has no tasks yet.` : 'This project has no tasks yet. Tasks the team creates for it appear here.'));
+    }).catch((e) => box.replaceChildren(h('div', { class: 'card empty' }, e.message)));
+    return box;
+  };
   const drawBody = () => {
     const a = sel();
+    if (S.tab === 'tasks') { msgsEl = null; termEl = null; el.body.replaceChildren(h('div', { class: 'pane' }, drawTasksTab())); return; }
     if (S.tab === 'plan') { msgsEl = null; termEl = null; el.body.replaceChildren(h('div', { class: 'pane' }, drawPlan())); return; }
     if (S.tab === 'org') { msgsEl = null; termEl = null; el.body.replaceChildren(h('div', { class: 'pane' }, drawOrg())); return; }
     if (S.tab === 'files') { msgsEl = null; termEl = null; drawFiles().catch((e) => toast(e.message, true)); return; }

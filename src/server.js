@@ -246,7 +246,7 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
         res.writeHead(200, { 'content-type': im.mime, 'content-length': im.buf.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'", 'cache-control': 'private, max-age=86400' });
         return res.end(im.buf);
       }
-      if (url.pathname === '/api/refs' && req.method === 'GET') return json(res, 200, { refs: engine.refs() });
+      if (url.pathname === '/api/refs' && req.method === 'GET') return json(res, 200, { refs: engine.refs(), ips: engine.infraIps() });
       if (url.pathname === '/api/tasks' && req.method === 'GET') return json(res, 200, { tasks: engine.tasksView(), counts: engine.tasks.counts() });
       if (url.pathname === '/api/tasks' && req.method === 'POST') return json(res, 201, engine.createTask(await readBody(req)));
       if (req.method === 'GET' && url.pathname === '/api/tasks/agents') return json(res, 200, engine.assignable());

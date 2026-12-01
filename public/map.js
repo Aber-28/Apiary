@@ -333,5 +333,7 @@ export function infraMap(items, types, onOpen, deps) {
     h('button', { class: 'btn', type: 'button', onclick: fitAll }, 'Fit all'), h('button', { class: 'btn', type: 'button', onclick: () => apply(1, ...mid()) }, '100%'),
     h('span', { class: 'hint' }, 'Drag to move · Ctrl + scroll to zoom · Hover a box to follow its arrows'));
   requestAnimationFrame(() => { if (scroller.clientWidth) apply(clamp((scroller.clientWidth - 4) / W, 0.5, 1)); });
-  return { el: h('div', {}, bar, scroller), links: links.length };
+  // used when a chat message links an IP address to its box: light it up and bring it into view for a moment
+  const focus = (id) => { const g = nodes.get(id); if (!g) return false; light(id); g.classList.add('found'); try { g.scrollIntoView({ block: 'center', inline: 'center' }); } catch { /* old browser */ } setTimeout(() => { g.classList.remove('found'); unlight(); }, 3500); return true; };
+  return { el: h('div', {}, bar, scroller), links: links.length, focus };
 }

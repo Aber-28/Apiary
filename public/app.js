@@ -1393,7 +1393,7 @@ const timeOf = (ts) => (ts ? new Date(ts).toLocaleTimeString([], { hour: '2-digi
 const initials = (name) => String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
 // Short IDs (T-0012 task, TK-0003 ticket, AP-0007 approval, SC-0002 secret) become small chips with a status icon.
 // The index maps each ID to what it is and how it is going, and is refreshed as needed. Colour never stands alone: each state has its own icon.
-const taskIdx = { map: {}, at: 0, loading: false };
+const taskIdx = { map: {}, ips: {}, at: 0, loading: false };
 const REF_STATE = {
   done: ['✓', 'Done'], blocked: ['⛔', 'Blocked'], progress: ['⏳', 'In progress'], waiting: ['✋', 'Waiting'],
   todo: ['○', 'To do'], later: ['💤', 'Back burner'], cancelled: ['⊘', 'Cancelled'], secret: ['🔑', 'Secret'],
@@ -1401,7 +1401,7 @@ const REF_STATE = {
 async function loadTaskIndex() {
   if (taskIdx.loading) return;
   taskIdx.loading = true;
-  try { const r = await api('/api/refs'); taskIdx.map = r.refs || {}; } catch { /* keep the old index */ }
+  try { const r = await api('/api/refs'); taskIdx.map = r.refs || {}; taskIdx.ips = r.ips || {}; } catch { /* keep the old index */ }
   taskIdx.at = Date.now(); taskIdx.loading = false;
 }
 function refreshTaskIndex() { if (!taskIdx.loading && Date.now() - taskIdx.at > 4000) loadTaskIndex().then(() => { const f = window.__drawChat; if (f) f(); }); }
@@ -1414,9 +1414,15 @@ function refChip(code) {
   return h('a', { class: `idchip st-${r.state}`, href: r.href || '#', title, 'aria-label': title }, h('span', { class: 'idc' }, code), h('span', { class: 'idi', 'aria-hidden': 'true' }, icon));
 }
 // Plain text with task/approval chips (T-0004), `inline code` and ``` fenced blocks ```. Fenced blocks get a Copy button.
+// An internal IP address in a message: when it is on the map, show the name beside it and link to its box.
+function ipRef(ip) {
+  const d = taskIdx.ips[ip];
+  if (!d) return ip;
+  return h('span', { class: 'ipref' }, ip, ' (', h('a', { href: '#/infrastructure/map', title: `${d.name} is on the map. Click to show it.`, onclick: () => { S.mapFocus = d.id; } }, d.name), ')');
+}
 function chipsIn(str) {
   const out = []; let last = 0;
-  for (const m of str.matchAll(/\b(?:T|TK|AP|SC)-\d{4,}\b/g)) { out.push(str.slice(last, m.index)); out.push(refChip(m[0])); last = m.index + m[0].length; }
+  for (const m of str.matchAll(/\b(?:T|TK|AP|SC)-\d{4,}\b|\b(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})\b/g)) { out.push(str.slice(last, m.index)); out.push(/^\d/.test(m[0]) ? ipRef(m[0]) : refChip(m[0])); last = m.index + m[0].length; }
   out.push(str.slice(last));
   return out;
 }
@@ -2677,6 +2683,7 @@ async function pageInfra(tab) {
     });
     if (tab === 'map') {
       const m = items.length ? infraMap(items, types, edit) : null;
+      if (m && S.mapFocus) { const f = S.mapFocus; S.mapFocus = null; requestAnimationFrame(() => setTimeout(() => m.focus?.(f), 250)); }
       view.replaceChildren(head, tabs, ...cards, items.length ? h('div', { class: 'card' }, m.el, h('p', { class: 'hint', style: 'margin-top:8px' }, 'Boxes inside another box run on it. Arrows are connections; where two cross, one hops over the other with a small bump. Hover a box to follow its arrows. A green or red dot shows the last connection test; dashed boxes are waiting for you to confirm. Click a box to update it.')) : h('div', { class: 'card empty' }, 'Nothing here yet. Press Add new, or Help me map it and answer a few questions.'));
       return;
     }

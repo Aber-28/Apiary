@@ -46,3 +46,7 @@ When a device is **Not reachable**, press **Troubleshoot** on its card. Apiary f
 If a safe repair could help, the troubleshooter asks you **once** for that problem. The card on the Approvals page shows exactly what it would run and on which machine (the device itself, or the host it runs on, through a login already in your vault). Only these are ever allowed: restarting or starting a service, a container or a virtual machine, rebooting, and read-only checks such as `uptime`, `df -h` or `ping`. Anything else the AI suggests is listed for **you** to do, and Apiary does not run it. Everything it ran is shown on the card and in the audit log.
 
 You are not asked again while the problem lasts. Once the device has been back up for **15 minutes** the problem counts as over; if it goes down again later, the next press starts a fresh check and asks again. If you say no, it keeps the explanation and lists the repairs for you to do yourself.
+
+## IP addresses in chat
+
+When an agent writes an internal IP address that belongs to a device on the map, the device's name appears beside it, for example `192.168.1.20 (nas)`. Click the name to open the map with that box highlighted. An address that is not on the map is shown as it is.

@@ -3238,5 +3238,16 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.ok(blurred.includes('.side') && !/\.card\b|\.cb-bub|\.tcard|\.approval|\.team\b/.test(blurred), 'only the big surfaces blur');
 }
 
+// ---- internal IPs in chat show the device's name and link to the map ----
+{
+  const it = engine.infra.add({ name: 'nas-bologna', type: 'device', address: '192.168.77.20' });
+  const r = (await call('/api/refs')).body; assert.deepEqual(r.ips['192.168.77.20'], { id: it.id, name: 'nas-bologna' });
+  assert.ok(!r.ips['8.8.8.8']);
+  const src = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('function ipRef(ip)') && src.includes('S.mapFocus = d.id') && src.includes('m.focus?.(f)'), 'chat links an IP to its map box');
+  assert.ok(fsRead(new URL('../public/map.js', import.meta.url), 'utf8').includes('const focus = (id)'), 'the map can show one box');
+  engine.infra.remove?.(it.id);
+}
+
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

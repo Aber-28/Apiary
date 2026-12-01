@@ -1876,6 +1876,12 @@ export class Engine extends EventEmitter {
     return { started: true, agent: who.name };
   }
   // Everything that has a short ID, so the page can show each one as a small status chip. Secrets give their name only, never a value.
+  // Internal IP address -> the box on the map, so chat can show the name and link to it. Names only.
+  infraIps() {
+    const out = {};
+    for (const i of this.infra.items) if (i.state !== 'proposed' && /^\d{1,3}(\.\d{1,3}){3}$/.test(i.address || '')) out[i.address] = { id: i.id, name: i.name };
+    return out;
+  }
   refs() {
     const pad = (p, n) => `${p}-${String(n).padStart(4, '0')}`, out = {};
     for (const t of this.tasksView()) {

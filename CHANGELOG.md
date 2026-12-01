@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.80.0
+
+- New: an internal IP address in a chat message (10.x, 192.168.x, 172.16-31.x) that belongs to a device on your map now shows that device's name beside it. Click the name and the map opens with that box lit up and in view.
+
 ## 0.79.1
 
 - Fixed: the page flickering while scrolling (the Team panel, the plan, the Approvals page). In the glass themes every card, message and panel blurred what was behind it, and Chrome repainted dozens of them on each scroll step. Only the sidebar, top bar and dialogs blur now; the rest are slightly more solid. If you still see flicker, tell me which theme and browser you use.

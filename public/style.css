@@ -514,3 +514,6 @@ input.num-inline{width:84px;min-height:38px;padding:6px 8px;text-align:center;di
 .side-foot{background:linear-gradient(var(--surface),var(--surface)),var(--bg)}
 
 .quick-reply{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 10px 44px}.quick-reply .btn{min-height:34px}
+
+.mapsvg .node.found>rect:first-of-type{stroke:var(--accent)!important;stroke-width:3.2!important}
+.ipref{white-space:nowrap}.ipref a{text-decoration:underline dotted}

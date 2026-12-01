@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.93.2
+
+- Fixed: the "new ticket" fields are hidden whenever a ticket is open, not only when you arrive from a ticket number. A "← All tickets" link brings the list and the form back.
+
 ## 0.93.1
 
 - Changed: the agents table (and the agent headers) show which model each agent uses, instead of "Terminal". An agent on the AI's own default shows "Default model".

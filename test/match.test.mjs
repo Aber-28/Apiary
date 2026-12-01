@@ -40,5 +40,9 @@ await check('the agents table shows each agent\'s model instead of "Terminal"', 
   const { readFileSync } = await import('node:fs'); const ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(ui.includes("['Name', 'Role', 'AI', 'Model', 'Status', 'Branch']") && ui.includes('modelOf(a)') && !ui.includes("a.method === 'api' ? 'Web' : 'Terminal'"));
 });
+await check('opening any ticket hides the new-ticket form', async () => {
+  const { readFileSync } = await import('node:fs'); const ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.ok(ui.includes('openId || (focus && !loaded) ? null : h(') && ui.includes('openId || (focus && !loaded) ? h(\'p\''));
+});
 console.log('match checks passed');
 done();

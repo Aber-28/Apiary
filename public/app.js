@@ -2175,7 +2175,7 @@ function pageTickets(focus = null) {
   let data = { tickets: [], handler: null }, openId = focus, jump = focus, loaded = false; const drafts = {};
   const load = async () => { data = await api('/api/tickets'); loaded = true; draw(); if (jump) { const el = document.getElementById('tk-' + jump); jump = null; el?.scrollIntoView({ block: 'start' }); } };
   const draw = () => {
-    const one = focus ? data.tickets.find((x) => x.id === focus) : null;
+    const one = focus && openId === focus ? data.tickets.find((x) => x.id === focus) : null;
     const team = S.agents.filter((a) => a.member || a.kind === 'general');
     const title = h('input', { type: 'text', placeholder: 'What is wrong? One short line', 'aria-label': 'Ticket title' }), desc = h('textarea', { rows: '3', placeholder: 'What happened, and what did you expect? The more detail, the faster the fix.', 'aria-label': 'Details' });
     const pri = h('select', { 'aria-label': 'How urgent' }, [['normal', 'Normal'], ['high', 'Urgent'], ['low', 'Can wait']].map(([v, t]) => h('option', { value: v }, t)));
@@ -2200,8 +2200,8 @@ function pageTickets(focus = null) {
             : h('div', { class: 'kv' }, h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'open' }); load(); }) }, 'Reopen'), h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete'))) : null);
     };
     view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Support tickets'), h('p', { class: 'sub-title' }, 'Something wrong? Describe it here. An agent looks into it, fixes what it can, and tells you what to check. If it needs you, it asks.'))),
-      one ? h('p', {}, h('a', { href: '#/tickets' }, '← All tickets')) : null,
-      one || (focus && !loaded) ? null : h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, pri, who), h('div', { style: 'margin-top:8px' }, desc), h('div', { style: 'margin-top:8px' }, send)),
+      openId || (focus && !loaded) ? h('p', {}, h('a', { href: '#/tickets', onclick: (e) => { if (!focus) { e.preventDefault(); openId = null; draw(); } } }, '← All tickets')) : null,
+      openId || (focus && !loaded) ? null : h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, pri, who), h('div', { style: 'margin-top:8px' }, desc), h('div', { style: 'margin-top:8px' }, send)),
       one ? item(one) : data.tickets.length ? data.tickets.map(item) : h('div', { class: 'card empty' }, 'No tickets yet.'));
   };
   load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message', 'approval', 'task', 'infra'].includes(ev.type)) load().catch(() => {}); }, 1000) };

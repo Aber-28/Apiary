@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.94.0
+
+- New: a pinned "Waiting for you" bar above the message box. Anything an agent needs from you (approvals, questions, choices) now has big visible buttons that stay on screen while the conversation scrolls, with a count badge. Approve/Deny and the other answers work from the bar; items that need typing or choosing open the full card, highlighted. The same bar shows inside support tickets and on the task page. The small answer buttons at the end of the message list are gone.
+
 ## 0.93.3
 
 - Fixed: sending a reply in a ticket no longer reloads the view and scrolls the whole conversation down. Your message shows at once, the conversation is already at the bottom, the page stays where it was, and the cursor stays in the reply box, like the general chat.

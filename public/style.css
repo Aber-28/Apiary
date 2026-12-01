@@ -522,3 +522,17 @@ input.num-inline{width:84px;min-height:38px;padding:6px 8px;text-align:center;di
 
 .tk-approval{align-self:stretch;margin:4px 0}.tk-approval small{display:block;margin-bottom:4px;font-weight:600}
 .hist{margin:6px 0}.hist summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;flex-wrap:wrap}.hist summary::-webkit-details-marker{display:none}.hist-strip{display:inline-flex;gap:2px}.hist-strip i{width:9px;height:16px;border-radius:2px;background:var(--line)}.hist-strip i.ok{background:var(--ok,#1f9d55)}.hist-strip i.warn{background:#e0a100}.hist-strip i.err{background:var(--err,#d33)}.hist-list{margin:4px 0 0;padding-left:18px}.hist-list li{margin:4px 0}
+/* Waiting for you: pinned above the message box, never inside the scrolling list */
+.need-slot:empty{display:none}
+.needbar{margin:8px 12px 0;padding:12px 14px;border:2px solid var(--accent);border-radius:14px;background:var(--surface);box-shadow:0 0 0 4px var(--accent-soft);animation:needpulse 2.4s ease-in-out 2}
+@keyframes needpulse{50%{box-shadow:0 0 0 8px var(--accent-soft)}}
+@media (prefers-reduced-motion:reduce){.needbar{animation:none}}
+.need-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.need-badge{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:12px;background:var(--accent);color:#fff;font-weight:700;font-size:13px;padding:0 6px}
+.need-row{padding:8px 0;border-top:1px solid var(--line)}.need-row:first-of-type{border-top:0}
+.need-q{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}.need-q small{color:var(--muted)}
+.need-btns{display:flex;flex-wrap:wrap;gap:8px}
+.need-btns .btn.big{min-height:44px;padding:8px 18px;font-size:15px}
+.approval.flash{animation:needflash 1.8s ease-out}
+@keyframes needflash{0%,60%{background:var(--accent-soft)}}
+.needbar{max-height:45vh;overflow-y:auto}

@@ -3259,7 +3259,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   const asks = new Function(`${fn}; return asksForDecision;`)();
   for (const q of ['I have drafted the plan. Shall I go ahead and create the agents?', 'Do you approve this change?', 'Please confirm before I deploy.', 'Reply with approve to continue.', 'Is that right?']) assert.ok(asks(q), q);
   for (const q of ['Done. The site is live.', 'I updated three files and all tests pass.', '']) assert.ok(!asks(q), q);
-  assert.ok(src.includes("'Approve'") && src.includes("'Deny'") && src.includes("'Other…'") && src.includes('quick-reply'), 'the buttons are drawn under the question');
+  assert.ok(src.includes("'Approve'") && src.includes("'Deny'") && src.includes("'Other…'") && src.includes('need-btns'), 'the buttons are drawn in the pinned bar');
 }
 
 // ---- Tasks tab in projects and for each agent ----

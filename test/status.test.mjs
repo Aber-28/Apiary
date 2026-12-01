@@ -45,7 +45,8 @@ await check('the instructions tell every agent about the block, and the page use
   assert.match(engine._system(gen), /apiary-status/);
   const { readFileSync } = await import('node:fs');
   const ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.ok(ui.includes("last.status ? last.status.state === 'needs-you'") && ui.includes('last.status?.choices'));
+  const needs = readFileSync(new URL('../public/needs.js', import.meta.url), 'utf8');
+  assert.ok(needs.includes("last.status ? last.status.state === 'needs-you'") && needs.includes('last.status?.choices') && ui.includes('questionFor('));
 });
 void call; void until;
 console.log('status checks passed');

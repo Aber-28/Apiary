@@ -42,3 +42,14 @@ With approvals off, agents create sub-agents and merge their work without asking
 ## What approvals do not cover
 
 Approvals gate Apiary's own decisions (new agents, merges, pull requests). They do not intercept every individual command inside a Claude or Codex session. Use **Safe** access (the default) to limit what an agent can do on its own, and review the result before opening a pull request.
+
+## The "Waiting for you" bar
+
+Whenever an agent needs an answer from you, a highlighted bar with the count appears just above the message box. It stays there while the conversation scrolls, so nothing you have to answer can be missed.
+
+- Each question has big buttons with the same answers as its full card: Approve merge / Deny, Try again / Give up, Allow once / Deny, Yes, close it out / No, there is more to do.
+- When the agent asked a plain question, the bar offers its own choices, or Approve and Deny, plus Other to type your own answer.
+- Things that need typing or choosing (a new secret, which secret, a plan to edit, a hiring list) get a single button that jumps to the full card and highlights it.
+- The same bar appears inside a support ticket and at the top of a task.
+- When nothing is waiting, the bar disappears.
+

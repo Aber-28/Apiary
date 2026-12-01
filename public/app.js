@@ -1,4 +1,5 @@
 import { infraMap as buildInfraMap } from './map.js';
+import { quickFor, questionFor } from './needs.js';
 // Apiary web UI: vanilla JS, no build step. All text is inserted with textContent (never innerHTML),
 // so agent output can never inject markup.
 const S = { agents: [], providers: [], limits: {}, defs: [], approvals: [], approvalsDefault: true, onboardingDone: true, defaultProvider: '', conns: null, msgs: {}, msgsMore: {}, logs: {}, stream: {}, activity: {}, sel: null, tab: 'chat', open: {}, version: '' };
@@ -382,7 +383,7 @@ function approvalCard(ap) {
     await api(`/api/approvals/${ap.id}/decide`, 'POST', body);
   });
   const label = { approved: ['ok', 'Approved'], denied: ['err', 'Denied'], cancelled: ['', 'Cancelled'], expired: ['', 'Expired'], pending: ['work', 'Waiting for you'] }[ap.status];
-  return h('section', { class: 'approval' + (isPending ? ' pending' : ''), 'aria-label': ap.title },
+  return h('section', { class: 'approval' + (isPending ? ' pending' : ''), 'aria-label': ap.title, 'data-ap': ap.id },
     h('div', { class: 'kv', style: 'justify-content:space-between;align-items:flex-start' }, h('b', {}, ap.num ? h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `AP-${String(ap.num).padStart(4, '0')}`) : null, ap.title), h('span', { class: 'pill ' + label[0] }, label[1])),
     ap.detail ? rich(ap.detail, 'hint') : null,
     ap.kind === 'plan' ? (isPending ? h('div', {}, planBox, h('p', { class: 'hint' }, 'Edit anything you like, then approve. Every step becomes a task with its own ID, given to the person you choose.')) : h('ol', { class: 'plan-list' }, (ap.phases || []).map((p) => h('li', {}, h('b', {}, p.title), p.goal ? ` — ${p.goal}` : '', p.steps?.length ? h('ul', {}, p.steps.map((t, i) => h('li', {}, t, (p.owners || [])[i] ? ` (${p.owners[i]})` : ''))) : null)))) :
@@ -405,6 +406,28 @@ function approvalCard(ap) {
     : isPending && ap.kind === 'secret' ? h('div', { class: 'kv', style: 'margin-top:12px' }, note, h('button', { class: 'btn primary', onclick: decide('approve', 'once') }, 'Allow once'), h('button', { class: 'btn', onclick: decide('approve', 'always') }, 'Allow always'), h('button', { class: 'btn danger', onclick: decide('deny') }, 'Deny'))
     : isPending ? h('div', { class: 'kv', style: 'margin-top:12px' }, note, h('button', { class: 'btn primary', onclick: decide('approve') }, ap.kind === 'merge' ? 'Approve merge' : ap.kind === 'plan' ? 'Approve plan' : ap.kind === 'hire' ? 'Approve hiring' : ap.kind === 'stuck' ? 'Try again' : ap.kind === 'complete' ? 'Yes, close it out' : 'Approve'), h('button', { class: ap.kind === 'complete' ? 'btn' : 'btn danger', onclick: decide('deny') }, ap.kind === 'stuck' ? 'Give up' : ap.kind === 'complete' ? 'No, there is more to do' : 'Deny'))
       : ap.note ? h('p', { class: 'hint', style: 'margin-top:8px' }, `Your note: ${ap.note}`) : null);
+}
+// The pinned "Waiting for you" bar: big visible buttons, outside the scrolling conversation, so nothing required can be missed.
+function needBar(items, { reply, focusInput, scrollTo } = {}) {
+  if (!items.length) return null;
+  const rows = items.map((it) => {
+    if (it.ap) {
+      const q = quickFor(it.ap), go = (body) => guard(async () => { await api(`/api/approvals/${it.ap.id}/decide`, 'POST', body); });
+      const show = () => { const c = scrollTo?.(it.ap); if (c) { c.classList.add('flash'); setTimeout(() => c.classList.remove('flash'), 1800); } };
+      return h('div', { class: 'need-row' }, h('div', { class: 'need-q' }, h('b', {}, it.ap.title), it.ap.detail ? h('small', {}, String(it.ap.detail).split('\n')[0].slice(0, 140)) : null),
+        h('div', { class: 'need-btns', role: 'group', 'aria-label': `Answer: ${it.ap.title}` },
+          ...q.buttons.map((b) => h('button', { class: 'btn big' + (b.primary ? ' primary' : b.danger ? ' danger' : ''), onclick: go(b.body) }, b.label)),
+          q.review ? h('button', { class: 'btn big primary', onclick: show }, q.label) : h('button', { class: 'btn', onclick: show }, q.more || 'Details…')));
+    }
+    const ch = it.q.choices;
+    return h('div', { class: 'need-row' }, h('div', { class: 'need-q' }, h('b', {}, `${it.name} is asking you`), h('small', {}, 'Pick an answer, or choose Other and type your own.')),
+      h('div', { class: 'need-btns', role: 'group', 'aria-label': `Answer ${it.name}` },
+        ...(ch.length ? ch.map((c, k) => h('button', { class: 'btn big' + (k ? '' : ' primary'), onclick: () => reply(c) }, c))
+          : [h('button', { class: 'btn big primary', onclick: () => reply('Approved. Please go ahead.') }, 'Approve'), h('button', { class: 'btn big danger', onclick: () => reply('Denied. Please do not do this, and stop here.') }, 'Deny')]),
+        h('button', { class: 'btn big', onclick: focusInput }, 'Other…')));
+  });
+  return h('section', { class: 'needbar', role: 'region', 'aria-label': 'Waiting for you' },
+    h('div', { class: 'need-head' }, h('span', { class: 'need-badge' }, String(items.length)), h('b', {}, items.length === 1 ? 'Waiting for you' : 'Waiting for you, one at a time or all of them')), ...rows);
 }
 function pageApprovals() {
   crumbs('Workspace', 'Approvals');
@@ -519,7 +542,7 @@ function pageProject(leadId, general = false) {
   S.tab = S.nextTab || 'chat'; S.nextTab = null;
   const el = { head: h('div', { class: 'chat-head' }), tabs: h('div', { class: 'tabs', role: 'tablist' }), body: h('div', { style: 'flex:1;display:flex;flex-direction:column;min-height:0' }), team: h('aside', { class: 'team', 'aria-label': 'Team' }) };
   view.replaceChildren(h('div', { class: 'ws' }, h('section', { class: 'chat' }, el.head, el.tabs, el.body), el.team));
-  let msgsEl, termEl, liveEl, input;
+  let msgsEl, termEl, liveEl, needEl, input;
 
   const sel = () => S.agents.find((a) => a.id === S.sel) || lead;
   const drawHead = () => {
@@ -577,16 +600,6 @@ function pageProject(leadId, general = false) {
     });
     if (S.stream[a.id]) list.push(bubble('them', a.name, colourOf(a.id), '', S.stream[a.id]));
     for (const ap of pending().filter((x) => x.projectId === leadId)) list.push(approvalCard(ap));
-    { const msgs = S.msgs[a.id] || [], last = msgs[msgs.length - 1];
-      if (last && last.role === 'agent' && !S.stream[a.id] && a.status === 'idle' && !pending().some((x) => x.projectId === leadId) && (last.status ? last.status.state === 'needs-you' : asksForDecision(last.text))) {
-        const reply = guard(async (text) => { forceBottom = true; setTimeout(() => { forceBottom = false; }, 4000); await api(`/api/agents/${a.id}/messages`, 'POST', { text }); drawMsgs(); });
-        const ch = last.status?.choices || [];
-        list.push(ch.length ? h('div', { class: 'quick-reply', role: 'group', 'aria-label': `Answer ${a.name}` }, ...ch.map((c, k) => h('button', { class: 'btn' + (k ? '' : ' primary'), onclick: () => reply(c) }, c)),
-          h('button', { class: 'btn', onclick: () => { if (input) { input.placeholder = 'Tell the agent what you want instead…'; input.focus(); } } }, 'Other…')) : h('div', { class: 'quick-reply', role: 'group', 'aria-label': `Answer ${a.name}` },
-          h('button', { class: 'btn primary', onclick: () => reply('Approved. Please go ahead.') }, 'Approve'),
-          h('button', { class: 'btn danger', onclick: () => reply('Denied. Please do not do this, and stop here.') }, 'Deny'),
-          h('button', { class: 'btn', onclick: () => { if (input) { input.placeholder = 'Tell the agent what you want instead…'; input.focus(); } } }, 'Other…')));
-      } }
     if (!list.length) list.push(h('div', { class: 'empty' }, 'Nothing here yet.'));
     if (S.msgsMore[a.id] && S.msgs[a.id]?.length) list.unshift(h('div', { style: 'text-align:center;margin:6px 0 12px' }, h('button', { class: 'btn', onclick: guard(async () => {
       const first = S.msgs[a.id][0], h0 = msgsEl.scrollHeight, top0 = msgsEl.scrollTop;
@@ -595,6 +608,14 @@ function pageProject(leadId, general = false) {
     }) }, 'Show earlier messages')));
     msgsEl.replaceChildren(...list);
     if (near) msgsEl.scrollTop = msgsEl.scrollHeight;
+    if (needEl) {
+      const items = pending().filter((x) => x.projectId === leadId).map((ap) => ({ ap }));
+      { const msgs = S.msgs[a.id] || [], q = items.length || S.stream[a.id] ? null : questionFor(msgs[msgs.length - 1], a.status === 'idle', asksForDecision); if (q) items.push({ q, name: a.name }); }
+      const reply = guard(async (text) => { forceBottom = true; setTimeout(() => { forceBottom = false; }, 4000); await api(`/api/agents/${a.id}/messages`, 'POST', { text }); drawMsgs(); });
+      const focusInput = () => { if (input) { input.placeholder = 'Tell the agent what you want instead…'; input.focus(); } };
+      const scrollTo = (ap) => { const c = msgsEl.querySelector(`[data-ap="${ap.id}"]`); if (c) c.scrollIntoView({ block: 'center', behavior: 'smooth' }); return c; };
+      needEl.replaceChildren(...[needBar(items, { reply, focusInput, scrollTo })].filter(Boolean));
+    }
     if (liveEl) liveEl.replaceChildren(...(a.status === 'working' || a.status === 'waiting' ? [h('span', { class: 'dot work pulse' }), S.activity[a.id] || (a.status === 'waiting' ? 'Waiting for sub-agents…' : 'Working…')] : []));
   };
   window.__drawChat = drawMsgs;   // lets the task index redraw the chat when it loads
@@ -701,7 +722,7 @@ function pageProject(leadId, general = false) {
     }
     termEl = null;
     msgsEl = h('div', { class: 'msgs', 'aria-live': 'polite' });
-    liveEl = h('div', { class: 'live-line' });
+    liveEl = h('div', { class: 'live-line' }); needEl = h('div', { class: 'need-slot' });
     // Typing @ offers the people who can be called from this chat.
     let cands = null, shown = [], hi = 0, atStart = -1;
     const pop = h('div', { class: 'mention-pop', role: 'listbox', 'aria-label': 'Who do you want to call?', hidden: true });
@@ -740,7 +761,7 @@ function pageProject(leadId, general = false) {
     });
     const composer = h('div', { class: 'composer' }, att.strip, pop, att.btn, att.file, input, h('button', { class: 'btn primary big', onclick: send }, 'Send'));
     att.dropOn(el.body); att.dropOn(composer); ACTIVE_ATTACH = att;
-    el.body.replaceChildren(msgsEl, liveEl, composer);
+    el.body.replaceChildren(msgsEl, liveEl, needEl, composer);
     drawMsgs();
   };
   const drawAll = () => { drawHead(); drawTabs(); drawTeam(); drawBody(); };
@@ -1855,6 +1876,7 @@ async function pageTask(id) {
     info.replaceChildren(
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
       h('div', { class: 'chips' }, h('span', { class: `chip s-${t.status}` }, statusLabel), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
+      needBar(pending().filter((ap) => who && ap.projectId === rootOf(who)?.id).map((ap) => ({ ap })), { scrollTo: () => { location.hash = '#/approvals'; return null; } }),
       t.status === 'blocked' ? stuckBox(t.help) : null,
       h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')),
       h('div', { class: 'card', style: 'max-width:760px;margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
@@ -1868,7 +1890,7 @@ async function pageTask(id) {
     convo.replaceChildren(shown.length ? h('ol', { class: 'hint', style: 'list-style:none;padding:0;margin:0' }, shown.map((m) => h('li', { style: 'margin:8px 0' }, h('small', { class: 'hint', style: 'display:block' }, m.ts ? new Date(m.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''), h('b', {}, m.role === 'user' ? 'You' : (who?.name || 'Agent')), rich((m.text || '').slice(0, 4000))))) : h('p', { class: 'hint' }, who ? 'No conversation with this agent yet.' : 'Assign someone to this task to see their conversation here.'));
   };
   await load();
-  page = { shows: () => true, update: debounce((ev) => { if (['message', 'agent', 'activity'].includes(ev.type)) load().catch(() => {}); }) };
+  page = { shows: () => true, update: debounce((ev) => { if (['message', 'agent', 'activity', 'approval'].includes(ev.type)) load().catch(() => {}); }) };
 }
 
 // ---------- repositories ----------
@@ -2204,6 +2226,7 @@ function pageTickets(focus = null) {
       if (chat) { const down = () => { chat.scrollTop = chat.scrollHeight; }; requestAnimationFrame(down); setTimeout(down, 60); }
       return h('div', { class: 'card', id: 'tk-' + t.id, style: 'margin-bottom:10px' }, h('button', { class: 'tk-head', 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; draw(); } }, h('b', {}, h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `TK-${String(t.num).padStart(4, '0')}`), t.title), h('span', { class: 'pill ' + tone }, label), t.priority === 'high' ? h('span', { class: 'pill err' }, 'Urgent') : null, t.reference ? h('span', { class: 'pill', title: 'Kept so the fix is tried first if this happens again' }, 'Reference') : null, t.live?.approvals?.length ? h('span', { class: 'pill warn' }, 'Needs your approval') : null, h('small', { class: 'hint', style: 'margin-left:auto' }, ago(t.updatedAt))),
         isOpen ? h('div', { style: 'margin-top:10px' }, chat,
+          needBar((t.live?.approvals || []).map((id) => S.approvals.find((a) => a.id === id && a.status === 'pending')).filter(Boolean).map((ap) => ({ ap })), { scrollTo: (ap) => { const c = chat.querySelector(`[data-ap="${ap.id}"]`); if (c) c.scrollIntoView({ block: 'center', behavior: 'smooth' }); return c; } }),
           t.status !== 'closed' ? h('div', {}, reply, h('div', { class: 'kv', style: 'margin-top:8px' }, h('button', { class: 'btn primary', onclick: sendReply }, 'Send reply'), t.status !== 'working' ? h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'closed' }); load(); }) }, 'Close ticket') : null, h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete')))
             : h('div', { class: 'kv' }, h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'open' }); load(); }) }, 'Reopen'), h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete'))) : null);
     };

@@ -45,8 +45,14 @@ try {
   assert.match(t.html, /<p><b>SHA:<\/b> abc123<\/p><p>Expires Sunday<br>second line<\/p>/, 'paragraphs and line breaks are kept');
   assert.equal(t.code, 'rgb(13, 17, 23)', 'code is on black'); assert.equal(t.mineRight, 'flex-end', 'your messages are on the right');
 
-  // dashboard and devices load without errors
+  // dashboard and devices load without errors; a tested device shows its history strip and the automatic setting
+  const alpha = (await call('/api/infra')).body.items.find((x) => x.name === 'Alpha'); await call(`/api/infra/${alpha.id}/test`, 'POST', {});
   await open('#/'); await open('#/infrastructure');
+  const dev = await page.evaluate(() => ({ strip: document.querySelectorAll('.hist-strip i').length, auto: document.body.innerText.includes('Troubleshoot by itself when it goes down') }));
+  assert.equal(dev.strip, 14, 'the 14-day strip is drawn'); assert.ok(dev.auto, 'the setting is on the card');
+  await page.click('.hist summary'); await page.waitForTimeout(500);
+  assert.ok(await page.evaluate(() => /Watched since/.test(document.querySelector('.hist').innerText)), 'opening it shows the details');
+  await page.screenshot({ path: process.env.SMOKE_SHOT || '/tmp/apiary-smoke-devices.png' });
   assert.deepEqual(errors, [], 'no errors in the page');
   console.log('browser smoke checks passed');
 } finally { await browser.close(); }

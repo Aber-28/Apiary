@@ -2744,11 +2744,35 @@ async function pageInfra(tab) {
       return h('div', { class: 'card' }, h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' }, h('div', { class: 'kv', style: 'gap:8px' }, iconIdOf(i) ? libIcon(iconIdOf(i), 26, i.name) : null, h('b', {}, i.name), ' ', h('span', { class: 'pill' }, types[i.type] || i.type)), st),
         h('p', { class: 'hint', style: 'margin:6px 0' }, [i.address ? `${i.address}${i.port ? ':' + i.port : ''}` : '', i.url, i.parentId && byId.get(i.parentId) ? `runs on ${byId.get(i.parentId).name}` : '', (i.links || []).length ? `connects to ${i.links.map((l) => byId.get(l.to)?.name).filter(Boolean).join(', ')}` : '', i.secret ? `login: ${i.secret}` : '', i.os, i.location].filter(Boolean).join(' · ')),
         i.status ? h('p', { class: 'hint' }, `${i.status.detail} (${ago(i.status.at)})`) : null, i.notes ? rich(i.notes) : null,
+        deviceHistory(i), autoTroubleToggle(i, draw),
         panel, h('div', { class: 'formrow', style: 'margin-top:6px' }, fixBtn, test, discover, h('button', { class: 'btn', onclick: () => edit(i) }, 'Update'), h('button', { class: 'btn danger', onclick: guard(async () => { if (!confirm(`Remove "${i.name}" from the map? Nothing on the real machine changes.`)) return; await api(`/api/infra/${i.id}`, 'DELETE'); draw(); }) }, 'Remove')));
     });
     view.replaceChildren(head, tabs, ...allBar, ...cards, rows.length ? rows : (cards.length ? [] : h('div', { class: 'card empty' }, 'Nothing here yet. Add your Proxmox host, Raspberry Pi, VMs or websites, or press Help me map it and the CEO will ask you a few questions.')));
   };
   await draw(); page = { shows: () => true, update: (ev) => ev.type === 'infra' && !document.querySelector('dialog[open]') && draw() };
+}
+
+// Device history: a strip of the last 14 days (green = working all day, amber = some time down, red = mostly down,
+// grey = not watched yet), the last 30 days in words, and every outage when you open it.
+const dur = (ms) => { const m = Math.round(ms / 60000); if (m < 1) return 'under a minute'; if (m < 60) return `${m} min`; const h = Math.floor(m / 60); if (h < 48) return `${h} h ${m % 60 ? (m % 60) + ' min' : ''}`.trim(); return `${Math.round(h / 24)} days`; };
+function deviceHistory(i) {
+  const hi = i.hist; if (!hi) return null;
+  const tone = (u) => (u === null ? 'none' : u >= 99.9 ? 'ok' : u >= 90 ? 'warn' : 'err');
+  const strip = h('div', { class: 'hist-strip', role: 'img', 'aria-label': `Last 14 days: ${hi.days.map((u) => (u === null ? 'not watched' : u + '% working')).join(', ')}` }, hi.days.map((u, k) => h('i', { class: tone(u), title: `${new Date(Date.now() - (hi.days.length - 1 - k) * 864e5).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}: ${u === null ? 'not watched yet' : u + '% working'}` })));
+  const words = hi.last30.count ? `${hi.last30.count} outage${hi.last30.count === 1 ? '' : 's'} in the last 30 days, ${dur(hi.last30.downMs)} down in total` : 'No outages in the last 30 days';
+  const list = h('div', {}, h('p', { class: 'hint' }, 'Loading…'));
+  const box = h('details', { class: 'hist' }, h('summary', {}, strip, h('small', { class: 'hint' }, words)), list);
+  box.addEventListener('toggle', guard(async () => {
+    if (!box.open) return;
+    const v = await api(`/api/infra/${i.id}/history?days=30`);
+    list.replaceChildren(h('p', { class: 'hint', style: 'margin:6px 0' }, v.watchingSince ? `Watched since ${new Date(v.watchingSince).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.` : ''),
+      v.outages.length ? h('ul', { class: 'hist-list' }, v.outages.map((o) => h('li', {}, h('b', {}, new Date(o.from).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })), ` · ${o.to ? dur(o.ms) : `down for ${dur(o.ms)} so far`}`, o.why ? h('small', { class: 'hint', style: 'display:block' }, o.why) : null))) : h('p', { class: 'hint' }, 'It has not been down since Apiary started watching it.'));
+  }));
+  return box;
+}
+// Opt-in, per device: when the regular check finds it down, Apiary opens the ticket and starts troubleshooting by itself.
+function autoTroubleToggle(i, redraw) {
+  return h('label', { class: 'check', style: 'margin:6px 0', title: 'Repairs still need your yes once per outage' }, h('input', { type: 'checkbox', checked: !!i.autoTrouble, onchange: guard(async (e) => { await api(`/api/infra/${i.id}`, 'PUT', { autoTrouble: e.target.checked }); toast(e.target.checked ? `Apiary will troubleshoot ${i.name} by itself when it goes down` : 'Automatic troubleshooting is off'); redraw(); }) }), ' Troubleshoot by itself when it goes down');
 }
 
 // ---------- factory reset ----------

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.90.0
+
+- New: device history. Each device card shows the last 14 days as a coloured strip and how many outages it had in the last 30 days. Click it to see every outage: when it started, how long it lasted and why.
+- New: "Troubleshoot by itself when it goes down", a setting on each device, off until you turn it on. When the regular check finds the device down and it is still down a minute later, Apiary opens the ticket and starts troubleshooting. Repairs still need your yes, once per outage.
+
 ## 0.89.0
 
 - Changed: agents now say how their work stands with an apiary-status block (done, still working, blocked, or needs you), instead of Apiary guessing from how a reply starts. Tasks and tickets close or wait correctly even when the wording is unusual, and when an agent needs you, its own answer choices appear as buttons in the chat. Replies without the block are read the old way.

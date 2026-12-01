@@ -14,6 +14,8 @@ export const TYPES = {
   container: 'Container', pi: 'Raspberry Pi or small board', nas: 'NAS or storage', website: 'Website', service: 'Service or app', database: 'Database',
   cloud: 'Cloud or hosting account', device: 'Smart home or other device', other: 'Other',
 };
+const HISTORY_MAX = 400;   // changes kept per device (each outage is two)
+const DAY = 86400000;
 const PORTS = { proxmox: 8006, server: 22, vm: 22, pi: 22, nas: 22, router: 443, container: 22 };
 const err = (status, message) => Object.assign(new Error(message), { status });
 const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, n);
@@ -51,6 +53,7 @@ export class Infra {
       o.parentId = pid;
     }
     if (b.lib !== undefined) o.lib = libraryEntry(b.lib) ? String(b.lib) : '';
+    if (b.autoTrouble !== undefined) o.autoTrouble = !!b.autoTrouble;   // troubleshoot by itself when it goes down
     if (b.links !== undefined) {
       o.links = [].concat(b.links || []).filter((l) => l && this.get(l.to) && l.to !== cur.id).slice(0, 30).map((l) => ({ to: String(l.to), label: clean(l.label, 40) }));
     }
@@ -111,7 +114,7 @@ export class Infra {
   }
 
   // Can it be reached right now? A website gets a web request, anything else a quick connection to its port.
-  async test(id) {
+  async test(id, { notify = true } = {}) {
     const it = this.get(id); if (!it) throw err(404, 'No such item');
     const t0 = Date.now(); let ok = false, detail = '';
     try {
@@ -126,8 +129,19 @@ export class Infra {
       } else throw new Error('Add an address or a web address first');
     } catch (e) { detail = e.cause?.code === 'ENOTFOUND' || e.code === 'ENOTFOUND' ? 'The name could not be found' : e.cause?.code === 'ECONNREFUSED' || e.code === 'ECONNREFUSED' ? 'Connection refused' : e.message; }
     const prev = it.status, at = Date.now();
-    it.status = { ok, detail, at, ms: at - t0, since: prev && prev.ok === ok && prev.since ? prev.since : at }; this._save();
+    it.status = { ok, detail, at, ms: at - t0, since: prev && prev.ok === ok && prev.since ? prev.since : at };
+    this.record(it, notify ? prev?.ok : undefined); this._save();
     return it;
+  }
+  // Device history: every change between working and not working, with when and why. A later check of the same test
+  // (for example the login check after the port check) replaces the entry rather than adding a flap.
+  record(it, wasOk = undefined) {
+    const s = it.status; if (!s) return;
+    const h = (it.history ||= []), last = h[h.length - 1];
+    if (last && last.at === s.at) { last.ok = s.ok; last.d = String(s.detail || '').slice(0, 160); if (h.length > 1 && h[h.length - 2].ok === last.ok) h.pop(); }
+    else if (!last || last.ok !== s.ok) h.push({ at: s.at, ok: s.ok, d: String(s.detail || '').slice(0, 160) });
+    if (h.length > HISTORY_MAX) h.splice(0, h.length - HISTORY_MAX);
+    if (wasOk !== undefined && wasOk !== s.ok) try { this.onChange?.(it, wasOk); } catch { /* listeners must not break a test */ }
   }
   // Short text for an agent: what is already on the map.
   summary() {
@@ -138,3 +152,25 @@ export class Infra {
     return this.items.filter((i) => i.state !== 'proposed').map((i) => `- ${i.name} (${TYPES[i.type] || i.type})${i.address ? ' ' + i.address : ''}${mcp(i)}${unifi(i)}${i.parentId ? ` runs on ${nm(i.parentId)}` : ''}${(i.links || []).length ? ` connects to ${i.links.map((l) => nm(l.to)).join(', ')}` : ''}${i.secret ? ` [vault: ${i.secret}]` : ''}`).join('\n');
   }
 }
+
+// What the history says, for the page: each outage (start, end, how long, why), and for each of the last `days` days how
+// much of the time it was working. Days before Apiary started watching the device have no figure (null).
+export function historyView(it, now = Date.now(), days = 14) {
+  const h = it.history || [], outages = [];
+  for (let i = 0; i < h.length; i++) if (!h[i].ok) { const end = h.slice(i + 1).find((x) => x.ok); outages.push({ from: h[i].at, to: end ? end.at : null, ms: (end ? end.at : now) - h[i].at, why: h[i].d || '' }); }
+  const start0 = new Date(now); start0.setHours(0, 0, 0, 0);
+  const first = h[0]?.at;
+  const upAt = (t) => { let ok = null; for (const x of h) { if (x.at > t) break; ok = x.ok; } return ok; };
+  const out = [];
+  for (let k = days - 1; k >= 0; k--) {
+    const from = start0.getTime() - k * DAY, to = Math.min(from + DAY, now);
+    if (!first || to <= first) { out.push({ day: from, up: null }); continue; }
+    const a = Math.max(from, first); let down = 0, cur = upAt(a), t = a;
+    for (const x of h) { if (x.at <= a || x.at >= to) continue; if (cur === false) down += x.at - t; cur = x.ok; t = x.at; }
+    if (cur === false) down += to - t;
+    out.push({ day: from, up: Math.round((1 - down / Math.max(1, to - a)) * 1000) / 10 });
+  }
+  const since30 = now - 30 * DAY, recent = outages.filter((o) => (o.to || now) > since30);
+  return { outages: outages.slice(-50).reverse(), days: out, last30: { count: recent.length, downMs: recent.reduce((s, o) => s + Math.min(o.ms, (o.to || now) - since30), 0) }, watchingSince: first || null };
+}
+

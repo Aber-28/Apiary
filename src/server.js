@@ -24,7 +24,7 @@ import { KINDS, ACTIONS } from './policy.js';
 import { authArgs } from './github.js';
 import * as orgfiles from './orgfiles.js';
 import * as transfer from './transfer.js';
-import { TYPES } from './infra.js';
+import { TYPES, historyView } from './infra.js';
 import { ResetGate, factoryReset } from './reset.js';
 import { snapshot as systemSnapshot } from './system.js';
 import { createReadStream } from 'node:fs';
@@ -539,8 +539,9 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
       }
       // ----- infrastructure map -----
       { const cm = /^\/api\/infra\/([\w-]+)\/troubleshoot\/clear$/.exec(url.pathname); if (cm && req.method === 'POST') { await readBody(req); engine.clearTrouble(cm[1]); return json(res, 200, { ok: true }); } }
+      { const hm = /^\/api\/infra\/([\w-]+)\/history$/.exec(url.pathname); if (hm && req.method === 'GET') { const it = engine.infra.get(hm[1]); if (!it) throw Object.assign(new Error('No such item'), { status: 404 }); return json(res, 200, historyView(it, Date.now(), Math.min(90, Number(url.searchParams.get('days')) || 14))); } }
       { const tm = /^\/api\/infra\/([\w-]+)\/troubleshoot$/.exec(url.pathname); if (tm && req.method === 'POST') return json(res, 202, await engine.troubleshoot(tm[1])); }
-      if (url.pathname === '/api/infra' && req.method === 'GET') { const meta = engine.vault.list(); return json(res, 200, { items: engine.infra.view().map((i) => { const m = i.secret ? meta.find((x) => x.name === i.secret) : null; const ticket = engine.openTicket(i); return { ...i, ...(m ? { secretKind: typeOf(m) } : {}), ...(ticket ? { ticket } : {}) }; }), types: TYPES }); }
+      if (url.pathname === '/api/infra' && req.method === 'GET') { const meta = engine.vault.list(); return json(res, 200, { items: engine.infra.view().map((i) => { const m = i.secret ? meta.find((x) => x.name === i.secret) : null; const ticket = engine.openTicket(i), { history, ...rest } = i, hv = history?.length ? historyView(i) : null; return { ...rest, ...(m ? { secretKind: typeOf(m) } : {}), ...(ticket ? { ticket } : {}), ...(hv ? { hist: { days: hv.days.map((d) => d.up), last30: hv.last30, since: hv.watchingSince } } : {}) }; }), types: TYPES }); }
       if (url.pathname === '/api/infra' && req.method === 'POST') { const it = engine.infra.add(await readBody(req)); engine.audit.add('infra', { actor: 'You', action: 'added a device', detail: it.name || it.id }); engine.emit('event', { type: 'infra' }); return json(res, 201, it); }
       if ((r = m(/^\/api\/infra\/([\w-]+)(?:\/(test|confirm|answer|discover))?$/))) {
         const [, id, act] = r;

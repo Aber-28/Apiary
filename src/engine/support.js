@@ -77,7 +77,26 @@ export class SupportMethods {
     const r = this._referenceFor(it).find((x) => x.deviceId === it.id && x.commands?.length && x.commands.every(isSafeFix) && (!kind || !x.kind || x.kind === kind));
     return r ? { commands: r.commands, why: `This fixed the same problem on ${new Date(r.at).toLocaleDateString()} (ticket TK-${String(r.num).padStart(4, '0')}).`, on: r.on === 'host' ? 'host' : 'device', num: r.num } : null;
   }
-  async troubleshoot(id) {
+  // A device changed between working and not working (from the regular check or a test). Others can listen ('device'),
+  // and a device with "Troubleshoot by itself" on gets looked at automatically once the outage is confirmed by a second check.
+  _deviceChanged(it, wasOk) {
+    this.emit('device', { item: it, wasOk, ok: !!it.status?.ok });
+    const timers = (this._autoT ||= new Map());
+    if (it.status?.ok) { clearTimeout(timers.get(it.id)); timers.delete(it.id); return; }
+    if (!it.autoTrouble || it.state === 'proposed' || this.troubling?.has(it.id) || timers.has(it.id)) return;
+    const t = setTimeout(async () => {
+      timers.delete(it.id);
+      try {
+        const cur = this.infra.get(it.id); if (!cur || !cur.autoTrouble) return;
+        await this.testDevice(cur.id);
+        if (cur.status?.ok) return;   // it was a blip
+        this.audit.add('infra', { actor: 'Apiary', action: `started troubleshooting ${cur.name} by itself`, detail: cur.status?.detail || '' });
+        await this.troubleshoot(cur.id, { auto: true });
+      } catch (e) { console.error('Automatic troubleshooting failed:', e.message); }
+    }, Number(process.env.APIARY_AUTO_CONFIRM_MS ?? 60000));
+    t.unref?.(); timers.set(it.id, t);
+  }
+  async troubleshoot(id, { auto = false } = {}) {
     const it = this.infra.get(id), bad = (status, message) => Object.assign(new Error(message), { status });
     if (!it) throw bad(404, 'No such device');
     if (this.troubling?.has(id)) return it;
@@ -87,7 +106,13 @@ export class SupportMethods {
     if (up && !it.trouble) { it.trouble = { openedAt: now, state: 'done', healthy: true, report: { basic: { summary: `${it.name} is reachable and has been for ${Math.max(1, Math.round((now - (it.status.since || now)) / 60000))} minute(s). Nothing to fix.`, checks: [] } }, log: [] }; this.infra._save(); this.emit('event', { type: 'infra' }); return it; }
     const t = (it.trouble ||= { openedAt: now, approved: false, log: [] });
     t.healthy = false; t.state = 'working'; t.report = null;
-    if (!up) { try { this._ticketOpen(it); } catch { /* a ticket problem must not stop the repair */ } }
+    if (!up) {
+      try {
+        this._ticketOpen(it);
+        if (auto && t.ticketId && this.tickets.all[t.ticketId]) this.tickets.comment(t.ticketId, 'Apiary', `Started automatically: ${it.name} stopped answering${it.status?.since ? ' at ' + new Date(it.status.since).toLocaleString() : ''} and was still down a minute later. You turned on "Troubleshoot by itself" for it.`, 'note');
+      } catch { /* a ticket problem must not stop the repair */ }
+    }
+    if (auto) t.auto = true;
     this.infra._save(); this.emit('event', { type: 'infra' });
     (this.troubling ||= new Set()).add(id);
     this._troubleRun(it).catch((e) => { t.state = 'done'; t.report = { ...(t.report || {}), error: this.vault.redact(String(e.message)) }; }).finally(() => { this.troubling.delete(id); try { this._troubleClose(it); } catch { /* record only */ } this.infra._save(); this.emit('event', { type: 'infra' }); });

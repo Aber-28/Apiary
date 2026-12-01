@@ -35,6 +35,16 @@ The map sits in a window you can move around in. Drag with the mouse (or use the
 
 Names and addresses shrink to fit their box. If one is still too long it is shortened with …, and hovering over the box shows all of it.
 
+## Device history
+
+Every device card shows a strip of the last 14 days: green when it worked all day, amber when it was down for part of the day, red when it was down most of the day, and grey for days before Apiary started watching it. Next to it: how many outages there were in the last 30 days and how long it was down in total. Click the strip to see every outage, with when it started, how long it lasted and what the check saw.
+
+Apiary records a change each time the regular check (every 5 minutes) or a test finds the device has gone from working to not working, or back.
+
+## Troubleshoot by itself
+
+Tick **Troubleshoot by itself when it goes down** on a device card to have Apiary do what pressing Troubleshoot does, without you. When the regular check finds the device down, Apiary checks again a minute later. If it is still down, it opens the support ticket (saying it started by itself) and starts troubleshooting. Repairs still need your yes, once per outage, as before. It is off for every device until you turn it on.
+
 ## Troubleshoot a device that is down
 
 **A support ticket is opened for you.** When you press Troubleshoot on a device that is not working, Apiary opens a ticket ("<device> is not reachable") on the Support tickets page and logs every check, command and result in it. The Troubleshoot panel links to it. While the ticket is open, the **Troubleshoot** button on the device, and on the Dashboard under "Needs you", turns into the ticket number (for example TK-0004). Click it to go straight to that ticket. When the device is back, the ticket is marked solved and kept as a **Reference**: what the problem looked like and what fixed it.

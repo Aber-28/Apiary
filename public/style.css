@@ -521,3 +521,4 @@ input.num-inline{width:84px;min-height:38px;padding:6px 8px;text-align:center;di
 .ipref{white-space:nowrap}.ipref a{text-decoration:underline dotted}
 
 .tk-approval{align-self:stretch;margin:4px 0}.tk-approval small{display:block;margin-bottom:4px;font-weight:600}
+.hist{margin:6px 0}.hist summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;flex-wrap:wrap}.hist summary::-webkit-details-marker{display:none}.hist-strip{display:inline-flex;gap:2px}.hist-strip i{width:9px;height:16px;border-radius:2px;background:var(--line)}.hist-strip i.ok{background:var(--ok,#1f9d55)}.hist-strip i.warn{background:#e0a100}.hist-strip i.err{background:var(--err,#d33)}.hist-list{margin:4px 0 0;padding-left:18px}.hist-list li{margin:4px 0}

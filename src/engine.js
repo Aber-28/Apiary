@@ -119,6 +119,7 @@ export class Engine extends EventEmitter {
     this.memory = new Memory(path.join(path.dirname(store.file), 'memory.json'));
     this.backups = new Backups(this);
     this.infra = new Infra(path.join(path.dirname(store.file), 'infra.json'));
+    this.infra.onChange = (it, wasOk) => this._deviceChanged(it, wasOk);
     this.discovering = new Set();
     this._workStart = new Map();
     this.health = new Health(this);
@@ -582,7 +583,8 @@ export class Engine extends EventEmitter {
   }
   // Reachability, and for an SSH login also a real sign-in with a harmless command, so "works" means it works.
   async testDevice(id) {
-    const it = await this.infra.test(id);
+    const wasOk = this.infra.get(id)?.status?.ok;
+    const it = await this.infra.test(id, { notify: false }), rawOk = it.status?.ok;
     if (it.status?.ok && it.secret && this.vault.unlocked && (it.lib === 'cloudflare' || it.lib === 'google')) {
       try {
         const sec = this.vault.byName(it.secret), value = sec && this.vault.value(sec.id);
@@ -610,6 +612,8 @@ export class Engine extends EventEmitter {
         }
       } catch { /* leave the plain result */ }
     }
+    if (it.status && it.status.ok !== rawOk) this.infra.record(it);   // the login check changed the answer
+    if (it.status && wasOk !== undefined && wasOk !== it.status.ok) try { this.infra.onChange?.(it, wasOk); } catch { /* listeners must not break a test */ }
     return it;
   }
   async discover(id) {

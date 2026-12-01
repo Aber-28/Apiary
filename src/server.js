@@ -251,6 +251,8 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
       if (url.pathname === '/api/tasks' && req.method === 'POST') return json(res, 201, engine.createTask(await readBody(req)));
       if (req.method === 'GET' && url.pathname === '/api/tasks/agents') return json(res, 200, engine.assignable());
       if (req.method === 'POST' && (r = m(/^\/api\/tasks\/([\w-]+)\/start$/))) return json(res, 202, engine.startTask(r[1]));
+      if (req.method === 'GET' && url.pathname === '/api/work') return json(res, 200, engine.workNow());
+      if (req.method === 'GET' && url.pathname === '/api/dependencies') return json(res, 200, engine.dependencyGraph());
       if (req.method === 'GET' && (r = m(/^\/api\/tasks\/([\w-]+)\/messages$/))) {
         const t = engine.tasks.get(r[1]), room = engine._roomOfTask(t);
         if (room) return json(res, 200, engine.roomMessages(room));

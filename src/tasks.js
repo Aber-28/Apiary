@@ -53,6 +53,7 @@ export class Tasks {
     if (patch.images !== undefined) t.images = patch.images;
     if (patch.labels !== undefined) t.labels = this._labels(patch.labels);
     if (patch.assignee !== undefined) t.assignee = patch.assignee;
+    if (patch.blockedBy !== undefined) this._setBlockedBy(t, patch.blockedBy, who, now);
     if (patch.status !== undefined && patch.status !== t.status) {
       if (!STATUSES.includes(patch.status)) throw err(400, 'Unknown status');
       t.log.push({ at: now, text: `${who} moved it from ${STATUS_LABELS[t.status]} to ${STATUS_LABELS[patch.status]}${patch.reason ? ': ' + clean(patch.reason, 200) : ''}` });
@@ -67,9 +68,43 @@ export class Tasks {
     t.log = t.log.slice(-40); t.updatedAt = now; this.store.save();
     return t;
   }
-  remove(id) { this.get(id); delete this.all[id]; this.store.save(); }
+  remove(id) { this.get(id); delete this.all[id]; for (const x of Object.values(this.all)) if (x.blockedBy?.includes(id)) x.blockedBy = x.blockedBy.filter((i) => i !== id); this.store.save(); }
+  // ----- dependencies: "T-0007 cannot continue until T-0004 is done" -----
+  // Who a task waits for: the tasks it is blocked by, plus its own unfinished subtasks (a task cannot finish before its parts).
+  waitsFor(t) { return [...new Set([...(t.blockedBy || []).filter((i) => this.all[i]), ...this.children(t).map((k) => k.id)])]; }
+  _reaches(from, target, seen = new Set()) {   // does `from` (directly or through others) wait for `target`?
+    if (from === target) return true; if (seen.has(from)) return false; seen.add(from);
+    const f = this.all[from]; return !!f && this.waitsFor(f).some((n) => this._reaches(n, target, seen));
+  }
+  _setBlockedBy(t, ids, who, now) {
+    const want = [...new Set((Array.isArray(ids) ? ids : []).map(String))].filter((i) => i !== t.id);
+    for (const i of want) {
+      const b = this.all[i]; if (!b) throw err(400, 'One of the tasks it should wait for does not exist');
+      if (this._reaches(i, t.id)) throw err(400, `${b.code} already waits for ${t.code} (directly or through other tasks), so ${t.code} cannot wait for ${b.code}: they would wait for each other forever`);
+    }
+    const had = new Set(t.blockedBy || []);
+    const added = want.filter((i) => !had.has(i)), removed = [...had].filter((i) => !want.includes(i));
+    t.blockedBy = want;
+    for (const i of added) t.log.push({ at: now, text: `${who} set it to wait for ${this.all[i].code}` });
+    for (const i of removed) t.log.push({ at: now, text: `${who} no longer makes it wait for ${this.all[i]?.code || 'a removed task'}` });
+  }
+  // The picture: every unfinished task that waits for something or is stuck, with the tasks it waits for. Finished tasks drop out of the picture.
+  graph(extra = () => ({})) {
+    const all = Object.values(this.all), open = (x) => x.status !== 'done';
+    const edges = [];
+    for (const t of all) {
+      for (const b of (t.blockedBy || []).filter((i) => this.all[i])) edges.push({ from: b, to: t.id, kind: 'waits' });
+      if (t.parent && this.all[t.parent]) edges.push({ from: t.id, to: t.parent, kind: 'subtask' });
+    }
+    const live = edges.filter((e) => open(this.all[e.from]) && open(this.all[e.to]));   // an arrow only matters while the first task is unfinished and the second still waits
+    const ids = new Set(live.flatMap((e) => [e.from, e.to]));
+    for (const t of all) if (t.status === 'blocked') ids.add(t.id);
+    const nodes = [...ids].map((i) => this.all[i]).filter(Boolean).map((t) => ({ id: t.id, code: t.code, title: t.title, status: t.status, assignee: t.assignee?.name || '', project: t.project || null, ...extra(t) }));
+    const shown = new Set(nodes.map((n) => n.id));
+    return { nodes, edges: live.filter((e) => shown.has(e.from) && shown.has(e.to)) };
+  }
   // Used by the engine when work starts, finishes or gets stuck.
   byRef(ref) { return this.list.find((t) => t.ref === ref); }
-  view(t, agents = {}) { const par = t.parent && this.all[t.parent], kids = this.children(t); return { ...t, parentCode: par?.code || '', subtasks: kids.map((k) => ({ id: k.id, code: k.code, title: k.title, status: k.status, assignee: k.assignee?.name || '' })), waitingFor: kids.filter((k) => k.status !== 'done').map((k) => k.code) }; }
+  view(t, agents = {}) { const par = t.parent && this.all[t.parent], kids = this.children(t); const brief = (x) => ({ id: x.id, code: x.code, title: x.title, status: x.status, assignee: x.assignee?.name || '' }); return { ...t, dependsOn: (t.blockedBy || []).map((i) => this.all[i]).filter(Boolean).map(brief), blocks: Object.values(this.all).filter((x) => (x.blockedBy || []).includes(t.id)).map(brief), parentCode: par?.code || '', subtasks: kids.map((k) => ({ id: k.id, code: k.code, title: k.title, status: k.status, assignee: k.assignee?.name || '' })), waitingFor: kids.filter((k) => k.status !== 'done').map((k) => k.code) }; }
   counts() { const c = Object.fromEntries(STATUSES.map((s) => [s, 0])); for (const t of Object.values(this.all)) c[t.status]++; return c; }
 }

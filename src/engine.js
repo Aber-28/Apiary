@@ -1785,6 +1785,19 @@ export class Engine extends EventEmitter {
     return { now, finished, counts: this.tasks.counts(), agents: { working: helpers.filter((a) => a.status === 'working').length, total: helpers.length }, offline, recent, projects,
       usage: u.providers.filter((p) => p.id !== 'mock').map((p) => ({ id: p.id, today: p.today, week: p.week, daily: p.daily, weekly: p.weekly, pctDay: p.pctDay, pctWeek: p.pctWeek, hitAt: p.hitAt })) };
   }
+  // Who is working on what right now, for the "Work in progress" button at the top of every page.
+  workNow() {
+    const out = [];
+    for (const a of Object.values(this.agents)) {
+      if (a.status !== 'working' && a.status !== 'waiting') continue;
+      const root = this.rootOf(a), general = root.kind === 'general' || !this._isProject(root);
+      const t = this.tasks.list.filter((x) => x.status === 'inprogress' && x.assignee?.id === a.id).sort((p, q) => q.updatedAt - p.updatedAt)[0];
+      out.push({ agentId: a.id, agent: a.name, role: a.role || '', waiting: a.status === 'waiting', project: general ? '' : root.name, rootId: root.id, general,
+        activity: this.activity?.[a.id] || '', task: t ? { id: t.id, code: t.code, title: t.title } : null });
+    }
+    return out.sort((x, y) => (x.task ? 0 : 1) - (y.task ? 0 : 1) || x.agent.localeCompare(y.agent));
+  }
+  dependencyGraph() { const help = new Map(this.tasks.list.filter((t) => t.status === 'blocked').map((t) => [t.id, this.stuckHelp(t)])); return this.tasks.graph((t) => (help.has(t.id) ? { help: help.get(t.id) } : {})); }
   tasksView() { return this.tasks.list.map((t) => ({ ...this.tasks.view(t), projectName: t.project ? this.agents[t.project]?.name || '' : '', ...(t.status === 'blocked' ? { help: this.stuckHelp(t) } : {}) })); }
   // Why a blocked task is stuck, and what to do about it, in plain words. Built from what Apiary knows; no AI call.
   stuckHelp(t) {

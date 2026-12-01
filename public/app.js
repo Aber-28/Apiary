@@ -1,5 +1,6 @@
 import { infraMap as buildInfraMap } from './map.js';
 import { quickFor, questionFor } from './needs.js';
+import { layout, sentences, LABEL as DEP_LABEL } from './depgraph.js';
 // Apiary web UI: vanilla JS, no build step. All text is inserted with textContent (never innerHTML),
 // so agent output can never inject markup.
 const S = { agents: [], providers: [], limits: {}, defs: [], approvals: [], approvalsDefault: true, onboardingDone: true, defaultProvider: '', conns: null, msgs: {}, msgsMore: {}, logs: {}, stream: {}, activity: {}, sel: null, tab: 'chat', open: {}, version: '' };
@@ -125,7 +126,37 @@ function themeMenu() {
 // Over plain http from another device, the access link, API keys and the vault passphrase travel unencrypted.
 if (location.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)) {
   const live = document.querySelector('.live');
-  if (live) { live.replaceChildren(h('span', { class: 'dot warn' }), 'Not encrypted. Use only on a network you trust.'); live.title = 'You are connected over plain http. Use an SSH tunnel, Tailscale or an https reverse proxy for anything you do not fully trust.'; }
+  if (live) { live.hidden = false; live.replaceChildren(h('span', { class: 'dot warn' }), 'Not encrypted. Use only on a network you trust.'); live.title = 'You are connected over plain http. Use an SSH tunnel, Tailscale or an https reverse proxy for anything you do not fully trust.'; }
+}
+
+// ---------- "Work in progress" button: hover to see who is doing what, click to go straight to it ----------
+const wip = { open: false, items: [], t: 0, close: 0 };
+function drawWip() {
+  const btn = $('#wip'), menu = $('#wipmenu'); if (!btn) return;
+  const n = S.agents.filter((a) => a.status === 'working' || a.status === 'waiting').length;
+  $('#wipn').textContent = String(n); $('#wipn').hidden = !n; $('#wipdot').className = 'dot ' + (n ? 'work pulse' : 'ok');
+  btn.setAttribute('aria-label', n ? `Work in progress: ${n} ${n === 1 ? 'agent is' : 'agents are'} working` : 'Work in progress: nobody is working right now');
+  btn.setAttribute('aria-expanded', String(wip.open)); menu.hidden = !wip.open;
+  if (!wip.open) return;
+  const go = (href, agentId) => (e) => { e.preventDefault(); if (agentId) S.sel = agentId; wip.open = false; drawWip(); location.hash = href; };
+  menu.replaceChildren(wip.items.length ? h('ul', { class: 'wip-list' }, wip.items.map((it) => {
+    const chat = it.general ? '#/chat' : `#/project/${it.rootId}`, act = S.activity[it.agentId] || (it.waiting ? 'Waiting for teammates…' : 'Working…');
+    return h('li', {}, h('a', { class: 'wip-agent', href: chat, onclick: go(chat, it.agentId) }, h('span', { class: 'dot work pulse' }), h('b', {}, it.agent), it.project ? h('small', {}, ` · ${it.project}`) : null),
+      it.task ? h('a', { class: 'wip-task', href: `#/task/${it.task.id}`, onclick: go(`#/task/${it.task.id}`) }, h('b', {}, it.task.code), ' ', clip(it.task.title, 48)) : h('span', { class: 'wip-task none' }, it.general ? 'Answering in the chat' : 'Working in the project chat'),
+      h('small', { class: 'wip-act' }, clip(act, 70)));
+  })) : h('p', { class: 'hint', style: 'margin:6px 4px' }, 'Nobody is working right now.'), h('a', { class: 'hint', href: '#/dependencies', onclick: go('#/dependencies'), style: 'display:block;margin:8px 4px 2px' }, 'What waits for what'));
+}
+async function loadWip() { try { wip.items = await api('/api/work'); } catch { /* keep the last list */ } drawWip(); }
+function wipSoon() { drawWip(); if (wip.open) { clearTimeout(wip.t); wip.t = setTimeout(loadWip, 300); } }
+{
+  const box = $('#wipbox'), btn = $('#wip');
+  const show = () => { clearTimeout(wip.close); if (!wip.open) { wip.open = true; drawWip(); loadWip(); } };
+  const hide = (now) => { clearTimeout(wip.close); wip.close = setTimeout(() => { wip.open = false; drawWip(); }, now ? 0 : 250); };
+  box.addEventListener('mouseenter', show); box.addEventListener('mouseleave', () => hide());
+  btn.addEventListener('click', () => { if (wip.open && wip.pinned) { wip.pinned = false; hide(true); } else { wip.pinned = true; show(); } });
+  box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget)) { wip.pinned = false; hide(); } });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && wip.open) { wip.open = false; wip.pinned = false; drawWip(); btn.focus(); } });
+  document.addEventListener('click', (e) => { if (wip.open && !box.contains(e.target)) { wip.open = false; wip.pinned = false; drawWip(); } });
 }
 $('#theme').onclick = themeMenu;
 $('#menu').onclick = () => $('#side').classList.toggle('open');
@@ -153,7 +184,7 @@ const P = {
   cpu: 'M4 4h16v16H4z M9 9h6v6H9z M9 1v3 M15 1v3 M9 20v3 M15 20v3 M20 9h3 M20 14h3 M1 9h3 M1 14h3', grid: 'M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z', disk: 'M22 12H2 M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z M6 16h.01 M10 16h.01',
   dot: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
 };
-const NAV_ICON = { '#/chat': ICON.chat, '#/projects': P.folder, '#/tasks': P.task, '#/approvals': P.ok, '#/tickets': P.buoy, '#/terminal': P.term, '#/project-templates': P.doc, '#/runbooks': P.book, '#/reports': P.bars,
+const NAV_ICON = { '#/chat': ICON.chat, '#/projects': P.folder, '#/tasks': P.task, '#/dependencies': P.task, '#/approvals': P.ok, '#/tickets': P.buoy, '#/terminal': P.term, '#/project-templates': P.doc, '#/runbooks': P.book, '#/reports': P.bars,
   '#/agents': ICON.agents, '#/organisation': P.org, '#/meetings': P.cal, '#/teams': P.layers, '#/templates': P.userplus, '#/rules': P.shuffle, '#/memory': P.db, '#/repositories': P.branch,
   '#/infrastructure': ICON.infra, '#/library': P.box, '#/infrastructure/map': P.map, '#/health': P.pulse, '#/connections': P.grid, '#/usage': P.bars, '#/connections/claude': P.cpu, '#/connections/codex': P.cpu, '#/connections/github': ICON.link, '#/repomap': P.branch,
   '#/signin': P.key, '#/secrets': P.lock, '#/policy': ICON.shield, '#/access': P.shield, '#/audit': P.clip, '#/appearance': P.palette, '#/telegram': P.send, '#/backups': P.save, '#/transfer': P.down, '#/reset': P.trash, '#/updates': P.refresh, '#/startup': P.power, '#/folders': P.folder, '#/setup': P.help };
@@ -164,7 +195,7 @@ const navIco = (d) => { const e = svg(d || P.dot, 16, 1.8); e.setAttribute('clas
 const DOCS_URL = 'https://aber-28.gitbook.io/aber-28-docs/';
 // A menu entry is [href, label] or { id, label, items: [...] } (a folder; folders can hold folders).
 const NAV = [
-  { id: 'workspace', label: 'Workspace', icon: ICON.chat, items: [['#/chat', 'Chat'], ['#/projects', 'Projects'], ['#/tasks', 'Tasks'], ['#/approvals', 'Approvals'], ['#/tickets', 'Support tickets'], ['#/terminal', 'Terminal sessions'],
+  { id: 'workspace', label: 'Workspace', icon: ICON.chat, items: [['#/chat', 'Chat'], ['#/projects', 'Projects'], ['#/tasks', 'Tasks'], ['#/dependencies', 'What waits for what'], ['#/approvals', 'Approvals'], ['#/tickets', 'Support tickets'], ['#/terminal', 'Terminal sessions'],
     { id: 'reuse', label: 'Plan and reuse', items: [['#/project-templates', 'Project templates'], ['#/runbooks', 'Runbooks'], ['#/reports', 'Weekly report']] }] },
   { id: 'agents', label: 'Agents', icon: ICON.agents, items: [['#/agents', 'All agents'], ['#/organisation', 'Organisation'], ['#/meetings', 'Team meetings'],
     { id: 'library', label: 'Templates', items: [['#/teams', 'Teams'], ['#/templates', 'Saved agents'], ['#/rules', 'Delegation rules']] },
@@ -235,6 +266,7 @@ const ROUTES = [
   [/^#\/organisation$/, () => { S.nextTab = 'org'; pageChat(); }],
   [/^#\/meetings$/, () => pageMeetings()],
   [/^#\/tasks$/, () => pageTasks()],
+  [/^#\/dependencies$/, () => pageDependencies()],
   [/^#\/tickets$/, () => pageTickets()],
   [/^#\/tickets\/([\w-]+)$/, (m) => pageTickets(m[1])],
   [/^#\/repositories$/, () => pageRepos()],
@@ -316,6 +348,7 @@ function connectEvents() {
     else if (ev.type === 'health') { S.health = { level: ev.level, count: ev.count }; renderSide(); }
     else if (ev.type === 'activity') S.activity[ev.agentId] = ev.text;
     else if (ev.type === 'log') { (S.logs[ev.agentId] ||= []).push(ev.line); }
+    if (['agent', 'removed', 'activity', 'task'].includes(ev.type)) wipSoon();
     if (['agent', 'removed'].includes(ev.type)) renderSide(); else if (ev.type === 'activity') updateWorking();
     if (ev.type === 'approval') toastIfPending(ev.approval);
     page?.update?.(ev);
@@ -569,14 +602,22 @@ function pageProject(leadId, general = false) {
   const TABS = { chat: 'Chat', tasks: 'Tasks', plan: 'Plan', org: 'Organisation', files: 'Files', terminal: 'Terminal' };
   const drawTabs = () => el.tabs.replaceChildren(...(general ? (S.orgDone ? ['chat', 'tasks', 'org'] : ['chat']) : Object.keys(TABS)).map((t) => h('button', { role: 'tab', 'aria-selected': String(S.tab === t), onclick: () => { S.tab = t; drawTabs(); drawBody(); } }, TABS[t])));
   if (general && !S.orgDone) el.tabs.style.display = 'none';
+  // The right-hand side of every chat: the team, and the tasks this chat is about, so the conversation can take the middle.
+  let sideTasks = [];
+  const loadSide = () => api('/api/tasks').then(({ tasks }) => { sideTasks = tasks.filter((t) => (general ? !t.project : t.project === leadId) && t.status !== 'done').slice(0, 10); drawTeam(); }).catch(() => {});
   const drawTeam = () => {
-    if (general && !kidsOf(leadId).length) { el.team.style.display = 'none'; return; }
+    const hasTeam = !(general && !kidsOf(leadId).length);
+    if (!hasTeam && !sideTasks.length) { el.team.style.display = 'none'; return; }
     el.team.style.display = '';
     const node = (a, d) => h('button', { class: 'node', style: `padding-left:${10 + d * 18}px`, 'aria-current': String(a.id === S.sel), onclick: () => { S.sel = a.id; drawAll(); } },
       h('span', { class: 'dot ' + ({ working: 'work pulse', waiting: 'info pulse', error: 'err' }[a.status] || 'ok') }),
       h('span', { class: 'n', title: `${a.name}: ${S.activity[a.id] || `${PNAME[a.provider] || a.provider}${a.role ? ' · ' + a.role : ''}`}` }, h('b', {}, a.name), h('small', {}, S.activity[a.id] || `${PNAME[a.provider] || a.provider}${a.role ? ' · ' + a.role : ''}`)));
     const walk = (a, d) => [node(a, d), ...kidsOf(a.id).flatMap((k) => walk(k, d + 1))];
-    el.team.replaceChildren(h('h3', {}, 'Team'), ...walk(S.agents.find((x) => x.id === leadId) || lead, 0));
+    const tasks = sideTasks.length ? [h('h3', { style: 'margin-top:14px' }, 'Tasks'), ...sideTasks.map((t) => {
+      const wait = (t.dependsOn || []).filter((x) => x.status !== 'done');
+      return h('a', { class: 'side-task st-' + t.status, href: `#/task/${t.id}` }, h('b', {}, t.code), ' ', clip(t.title, 38), h('small', {}, [(TASK_COLS.find((c) => c[0] === t.status) || [0, t.status])[1], wait.length ? `waiting for ${wait.map((x) => x.code).join(', ')}` : ''].filter(Boolean).join(' · ')));
+    }), h('a', { class: 'hint', href: '#/dependencies', style: 'margin-top:6px' }, 'What waits for what')] : [];
+    el.team.replaceChildren(...(hasTeam ? [h('h3', {}, 'Team'), ...walk(S.agents.find((x) => x.id === leadId) || lead, 0)] : []), ...tasks);
   };
   let forceBottom = false; // after you send something, always show it (and the answer coming in) without scrolling
   const drawMsgs = () => {
@@ -766,13 +807,14 @@ function pageProject(leadId, general = false) {
   };
   const drawAll = () => { drawHead(); drawTabs(); drawTeam(); drawBody(); };
   const load = guard(async () => { await Promise.all(S.agents.filter((a) => rootOf(a).id === leadId).map((a) => ensureMsgs(a.id))); drawAll(); });
-  drawAll(); load();
+  drawAll(); load(); loadSide();
   page = {
     redrawHead: () => drawHead(),
     update(ev) {
       if (ev.type === 'agent' || ev.type === 'removed') { if (!S.agents.find((a) => a.id === leadId)) { location.hash = '#/projects'; return; } drawHead(); drawTeam(); if (ev.agent && !S.msgs[ev.agent.id]) ensureMsgs(ev.agent.id).then(drawAll).catch(() => {}); }
       if (['message', 'delta', 'activity', 'agent'].includes(ev.type)) { drawMsgs(); if (ev.type === 'activity') drawTeam(); }
       if (ev.type === 'log') drawTerm();
+      if (['task', 'approval'].includes(ev.type)) { clearTimeout(loadSide.t); loadSide.t = setTimeout(loadSide, 400); }
       if (ev.type === 'approval') { drawMsgs(); drawHead(); }
       if (['org', 'plan'].includes(S.tab) && ['agent', 'approval', 'removed'].includes(ev.type)) drawBody();
     },
@@ -1815,7 +1857,7 @@ function pageTasks() {
   };
   const card = (t) => h('div', { class: 'tcard' }, h('b', { class: 'ttl' }, h('span', { class: 'chip mono', title: 'Task ID', style: 'margin-right:6px' }, t.code || ''), h('a', { href: `#/task/${t.id}`, title: 'Open this task' }, t.title)),
     t.parentCode ? h('small', { class: 'hint', style: 'display:block' }, `Subtask of ${t.parentCode}`) : null,
-    t.subtasks?.length ? h('small', { class: 'hint tsub', style: 'display:block' }, (t.waitingFor.length ? `Waiting for ${t.waitingFor.join(', ')}. ` : 'All subtasks closed. '), t.subtasks.map((k) => `${k.code} ${k.assignee} (${k.status === 'done' ? 'closed' : k.status})`).join(' · ')) : null,
+    t.subtasks?.length ? h('small', { class: 'hint tsub', style: 'display:block' }, (t.dependsOn.length ? `Waiting for ${t.dependsOn.join(', ')}. ` : 'All subtasks closed. '), t.subtasks.map((k) => `${k.code} ${k.assignee} (${k.status === 'done' ? 'closed' : k.status})`).join(' · ')) : null,
     t.status === 'blocked' && t.help ? h('details', {}, h('summary', {}, 'Why is it stuck?'), stuckBox(t.help)) : null,
     t.closure ? h('small', { style: 'display:block;color:var(--ok-text);font-weight:600' }, t.closure) : null, t.notes ? rich(t.notes, 'hint tnote') : null, picStrip(t.images),
     t.labels.length ? h('div', { class: 'chips' }, t.labels.map((l) => h('span', { class: 'chip' }, l))) : null,
@@ -1845,10 +1887,68 @@ function pageTasks() {
 }
 
 // ---------- one task: read it, see its conversation, and carry on working on it ----------
+const clip = (t, n) => (String(t).length > n ? String(t).slice(0, n - 1) + '…' : String(t));
+// ---------- what waits for what: a picture of blocked and waiting tasks ----------
+async function pageDependencies() {
+  crumbs('Workspace', 'What waits for what');
+  const ns = 'http://www.w3.org/2000/svg';
+  const el = (tag, attrs = {}, text) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text !== undefined) e.textContent = text; return e; };
+  const holder = h('div', { class: 'dep-wrap', tabindex: '0', 'aria-label': 'Diagram of tasks that wait for other tasks. A list in words follows below.' }), words = h('div'), summary = h('p', { class: 'hint' });
+  let data = { nodes: [], edges: [] }, onlyStuck = false;
+  const draw = () => {
+    let { nodes, edges } = data;
+    if (onlyStuck) {   // only the tasks that are held up or stuck, and what holds them up
+      const L0 = layout(nodes, edges), keep = new Set();
+      for (const n of L0.byId.values()) if (n.state === 'waiting' || n.state === 'blocked') { keep.add(n.id); for (const b of n.waitingOn) keep.add(b.id); }
+      nodes = nodes.filter((n) => keep.has(n.id)); edges = edges.filter((e) => keep.has(e.from) && keep.has(e.to));
+    }
+    if (!nodes.length) {
+      holder.replaceChildren(h('div', { class: 'card empty' }, onlyStuck ? 'Nothing is blocked or waiting right now.' : 'Nothing is waiting for anything yet. When a task has to wait for another one, or is stuck, it shows up here. On any task, use "Waiting for" to say which tasks must finish first.'));
+      words.replaceChildren(); summary.textContent = ''; return;
+    }
+    const L = layout(nodes, edges), crit = new Set(L.critical), critEdge = (e) => crit.has(e.from) && crit.has(e.to) && L.critical.indexOf(e.to) === L.critical.indexOf(e.from) + 1;
+    const svg = el('svg', { width: L.width, height: L.height, viewBox: `0 0 ${L.width} ${L.height}`, class: 'dep-svg', 'aria-hidden': 'true', style: `width:100%;height:auto;max-width:${L.width}px;min-width:${Math.min(L.width, 680)}px` });
+    const defs = el('defs'); for (const [id, cls] of [['dep-a', 'dep-head'], ['dep-c', 'dep-head crit']]) { const m = el('marker', { id, viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '8', markerHeight: '8', orient: 'auto-start-reverse' }); m.append(el('path', { d: 'M0 0L10 5L0 10z', class: cls })); defs.append(m); }
+    svg.append(defs);
+    const arrows = [], boxes = new Map();
+    for (const e of edges) {
+      const a = L.pos.get(e.from), b = L.pos.get(e.to); if (!a || !b) continue;
+      const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x - 2, y2 = b.y + b.h / 2, mx = (x1 + x2) / 2, c = critEdge(e);
+      const path = el('path', { d: `M${x1} ${y1} C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`, class: 'dep-edge' + (c ? ' crit' : '') + (e.kind === 'subtask' ? ' sub' : ''), 'marker-end': `url(#${c ? 'dep-c' : 'dep-a'})`, 'data-from': e.from, 'data-to': e.to });
+      arrows.push(path); svg.append(path);
+    }
+    for (const n of L.byId.values()) {
+      const p = L.pos.get(n.id);
+      const g = el('a', { href: `#/task/${n.id}`, class: `dep-node st-${n.state}` + (n.holdingUp >= 2 ? ' hot' : ''), 'data-id': n.id });
+      g.append(el('title', {}, `${n.code} ${n.title}`), el('rect', { x: p.x, y: p.y, width: p.w, height: p.h, rx: 12, class: 'dep-box' }),
+        el('text', { x: p.x + 12, y: p.y + 22, class: 'dep-code' }, `${n.code} · ${n.state === 'waiting' ? 'Waiting' : n.state === 'blocked' ? 'Blocked' : DEP_LABEL[n.status] || n.status}`),
+        el('text', { x: p.x + 12, y: p.y + 43, class: 'dep-title' }, clip(n.title, 30)),
+        el('text', { x: p.x + 12, y: p.y + 62, class: 'dep-who' }, [n.assignee, n.holdingUp ? `holding up ${n.holdingUp}` : ''].filter(Boolean).join(' · ')));
+      const focus = (on) => { svg.classList.toggle('dim', on); if (!on) { svg.querySelectorAll('.lit').forEach((x) => x.classList.remove('lit')); return; }
+        const up = new Set([n.id]), walk = (id, dir) => { for (const e of edges) { const [a, b] = dir === 'up' ? [e.to, e.from] : [e.from, e.to]; if (a === id && !up.has(b)) { up.add(b); walk(b, dir); } } }; walk(n.id, 'up'); walk(n.id, 'down');
+        svg.querySelectorAll('.dep-node').forEach((x) => x.classList.toggle('lit', up.has(x.getAttribute('data-id')))); arrows.forEach((x) => x.classList.toggle('lit', up.has(x.getAttribute('data-from')) && up.has(x.getAttribute('data-to')))); };
+      g.addEventListener('mouseenter', () => focus(true)); g.addEventListener('mouseleave', () => focus(false)); g.addEventListener('focus', () => focus(true)); g.addEventListener('blur', () => focus(false));
+      boxes.set(n.id, g); svg.append(g);
+    }
+    holder.replaceChildren(svg);
+    const s = sentences(nodes, edges), stuck = L.byId.size && [...L.byId.values()].filter((n) => n.state === 'blocked').length, wait = [...L.byId.values()].filter((n) => n.state === 'waiting').length;
+    summary.textContent = `${wait} waiting for another task, ${stuck} stuck.${L.critical.length ? ` The longest chain is ${L.critical.length} tasks long (drawn in orange): it decides when everything is finished.` : ''}`;
+    words.replaceChildren(s.length ? h('div', {}, h('h3', {}, 'In words'), h('ul', { class: 'dep-words' }, s.map((x) => h('li', {}, h('a', { href: `#/task/${x.id}` }, x.text), x.steps.length ? h('ol', { class: 'hint' }, x.steps.map((y) => h('li', {}, y))) : null)))) : h('p', { class: 'hint' }, 'Nothing is held up.'));
+  };
+  const load = async () => { data = await api('/api/dependencies'); draw(); };
+  const only = h('input', { type: 'checkbox', 'aria-label': 'Only show what is blocked or waiting', onchange: (e) => { onlyStuck = e.target.checked; draw(); } });
+  view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'What waits for what'), h('p', { class: 'sub-title' }, 'An arrow goes from the task that must finish first to the task waiting for it. Click a task to open it.'))),
+    h('div', { class: 'kv', style: 'gap:16px;margin:6px 0 10px;flex-wrap:wrap' }, h('label', { class: 'kv', style: 'gap:6px' }, only, 'Only blocked or waiting'),
+      h('span', { class: 'dep-legend' }, h('i', { class: 'lg ready' }), 'Ready ', h('i', { class: 'lg working' }), 'Working ', h('i', { class: 'lg waiting' }), 'Waiting ', h('i', { class: 'lg blocked' }), 'Blocked ', h('i', { class: 'lg done' }), 'Done')),
+    summary, holder, words);
+  try { await load(); } catch (e) { holder.replaceChildren(h('div', { class: 'card empty' }, e.message)); }
+  page = { shows: () => true, update: debounce((ev) => { if (['task', 'agent', 'approval'].includes(ev.type)) load().catch(() => {}); }, 600) };
+}
+
 async function pageTask(id) {
   crumbs('Workspace', 'Tasks', 'Task');
   // Built once: live updates redraw only the task and the conversation, never the message box.
-  const info = h('div');
+  const info = h('div'), side = h('aside', { class: 'task-side', 'aria-label': 'About this task' });
   const convo = h('div', { class: 'tk-chat cb-convo', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation, newest message at the bottom', tabindex: '0' });
   const live = h('div', { class: 'live-line', style: 'padding:0 2px 6px' }), needSlot = h('div', { class: 'need-slot' });
   const text = h('textarea', { rows: '3', 'aria-label': 'What to tell the agent next', placeholder: 'Tell the agent what to do next, or answer a question…  (Enter sends, Shift+Enter adds a line)' });
@@ -1889,8 +1989,19 @@ async function pageTask(id) {
   const send = h('button', { class: 'btn primary', onclick: sendMsg }, 'Send');
   const start = h('button', { class: 'btn', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST'); toast(`${r.agent} is working on it`); load().catch(() => {}); }) }, 'Start work on this task');
   view.replaceChildren(h('p', {}, h('a', { href: '#/tasks' }, '← Back to Tasks')), info,
-    h('div', { style: 'max-width:760px' }, h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;margin:0 0 8px' }, h('h3', { style: 'margin:0' }, 'Conversation'), orderBtn), convo, live, needSlot,
-      h('div', { class: 'card', style: 'margin:6px 0 12px' }, h('div', { class: 'formrow', style: 'flex-direction:column;align-items:stretch' }, text), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, send, start))));
+    h('div', { class: 'task-grid' }, h('div', { class: 'task-main' }, h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;margin:0 0 8px' }, h('h3', { style: 'margin:0' }, 'Conversation'), orderBtn), convo, live, needSlot,
+      h('div', { class: 'card', style: 'margin:6px 0 12px' }, h('div', { class: 'formrow', style: 'flex-direction:column;align-items:stretch' }, text), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, send, start))), side));
+  // "Waiting for": which tasks must be finished before this one can continue
+  const waitBox = () => {
+    const mine = new Set((t.dependsOn || []).map((x) => x.id)), pick = h('select', { 'aria-label': 'Add a task this one waits for' }, h('option', { value: '' }, 'Add a task it waits for…'));
+    api('/api/tasks').then(({ tasks }) => { for (const x of tasks.filter((x) => x.id !== t.id && !mine.has(x.id) && x.status !== 'done')) pick.append(h('option', { value: x.id }, `${x.code} ${clip(x.title, 50)}`)); }).catch(() => {});
+    const save = (ids) => guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { blockedBy: ids }); toast('Saved'); load().catch(() => {}); });
+    pick.onchange = () => { if (pick.value) save([...mine, pick.value])(); };
+    return h('div', { style: 'margin-top:12px' }, h('b', {}, 'Waiting for'), h('p', { class: 'hint', style: 'margin:2px 0 6px' }, 'This task cannot continue until these are done.'),
+      (t.dependsOn || []).length ? h('ul', { style: 'list-style:none;padding:0;margin:0 0 6px' }, t.dependsOn.map((x) => h('li', { class: 'kv', style: 'gap:8px;margin:3px 0' }, h('a', { href: `#/task/${x.id}` }, `${x.code} ${x.title}`), h('span', { class: 'chip' }, (TASK_COLS.find((c) => c[0] === x.status) || [0, x.status])[1]), h('button', { class: 'btn', 'aria-label': `Stop waiting for ${x.code}`, onclick: save([...mine].filter((i) => i !== x.id)) }, 'Remove')))) : null,
+      pick,
+      (t.blocks || []).length ? h('p', { class: 'hint', style: 'margin:8px 0 0' }, `Holding up: ${t.blocks.map((x) => x.code).join(', ')}. `, h('a', { href: '#/dependencies' }, 'See the picture')) : (t.dependsOn || []).length ? h('p', { class: 'hint', style: 'margin:8px 0 0' }, h('a', { href: '#/dependencies' }, 'See the picture')) : null);
+  };
   const load = async () => {
     try { t = await api('/api/tasks/' + id); } catch (e) { info.replaceChildren(h('div', { class: 'card empty' }, e.message)); convo.replaceChildren(); return; }
     who = (t.assignee && S.agents.find((a) => a.id === t.assignee.id)) || null;
@@ -1902,13 +2013,14 @@ async function pageTask(id) {
     info.replaceChildren(
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
       h('div', { class: 'chips' }, h('span', { class: `chip s-${t.status}` }, statusLabel), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
+      h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')));
+    side.replaceChildren(
       t.status === 'blocked' ? stuckBox(t.help) : null,
-      h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')),
-      h('div', { class: 'card', style: 'max-width:760px;margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
+      h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
         t.closure ? h('p', { style: 'color:var(--ok-text);font-weight:600' }, t.closure) : null,
-        h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel)),
-      t.subtasks?.length ? h('div', { class: 'card', style: 'max-width:760px;margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, t.subtasks.map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`)))) : null,
-      t.log?.length ? h('details', { style: 'max-width:760px' }, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null);
+        h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel), waitBox()),
+      t.subtasks?.length ? h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, t.subtasks.map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`)))) : null,
+      t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null);
     msgs = (await api(`/api/tasks/${t.id}/messages`).catch(() => [])) || [];
     drawConvo();
   };
@@ -3310,7 +3422,7 @@ async function checkWhatsNew() { try { const d = await api('/api/whatsnew'); if 
 // ---------- boot ----------
 (async () => {
   try { await loadState(); } catch (e) { toast(e.message, true); }
-  connectEvents(); route(); refreshConns(); loadUsage(); if (S.update?.state === 'installing') updateOverlay(S.version);
+  connectEvents(); drawWip(); route(); refreshConns(); loadUsage(); if (S.update?.state === 'installing') updateOverlay(S.version);
   api('/api/tools').then((t) => { if (t.install.state === 'running') installOverlay(t.install.tools); }).catch(() => {});
   if (!S.onboardingDone && cur() !== '#/setup') openSetup();
   checkWhatsNew();

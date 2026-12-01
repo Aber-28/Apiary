@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.96.0
+
+- New: "What waits for what", a picture of tasks that are blocked or waiting, with arrows from the task that must finish first to the one waiting. The longest chain is highlighted, tasks that hold up others stand out, and a list in plain words explains each one. Tasks have a new "Waiting for" field; loops are refused; finished tasks drop out.
+- New: a "Work in progress" button in the top bar. Hover to see which agent is doing which task; click to go straight to the chat or the task. The "Running on this machine" label is gone (the warning for plain http connections remains).
+- Improved: the task page puts the conversation in the middle and the rest (why it is stuck, details, waiting for, subtasks, history) on the right. Chats show the open tasks next to the team.
+
 ## 0.95.0
 
 - Improved: the Conversation on a task page now looks and behaves like the chat. Your messages on the right, each agent on the left in its own colour, newest at the bottom and already scrolled down, handoffs as thin event lines, code on black, your paragraphs kept. The reply box sits right under it, Enter sends and your message appears instantly. A live "is working on this" line and any waiting approvals show below the conversation. The whole conversation is shown (it is no longer cut to the last 14 messages); "Show newest on top" is still there for anyone who prefers it.

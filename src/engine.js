@@ -70,6 +70,9 @@ const PLAN_RE = /```apiary-plan\s*([\s\S]*?)```/g;
 const PROGRESS_RE = /```apiary-progress\s*([\s\S]*?)```/g;
 const INFRA_RE = /```apiary-infra\s*([\s\S]*?)```/g;
 const RUNBOOK_RE = /```apiary-runbook\s*([\s\S]*?)```/g;
+const clean4000 = (t) => String(t ?? '').trim().slice(0, 4000);
+// A reply that says the work is stuck is not a finished job.
+export const looksBlocked = (text) => /^\W*(blocked|stuck|not started|failed|cannot|can't|can not|unable to|waiting (?:for|on))\b/i.test(String(text || ''));
 const TASK_RE = /```apiary-task\s*([\s\S]*?)```/g;
 const ASSIGN_RE = /```apiary-assign\s*([\s\S]*?)```/g;
 // Shortens a name to a maximum length, at a word boundary where possible. Reports whether it changed.
@@ -1274,7 +1277,7 @@ export class Engine extends EventEmitter {
       if (lead && !this._planOwner(agent).plan) s += '\nBIG PROJECTS: this is a project, so the work is usually large and long. Do not start building straight away. First propose a phased plan the human can approve: ```apiary-plan\n{"goal":"What done looks like","phases":[{"title":"Short phase name","goal":"What this phase achieves","steps":["Concrete step",{"text":"Another step","owner":"Name of the teammate who does it"}]}]}\n```. A step may name its owner (a teammate on your team); steps without one are yours. Every step becomes a task with its own ID once the human approves. Use 3 to 7 phases (for example research and requirements, design, build, test, launch), each with concrete steps. Small one-off questions do not need a plan.\n';
       s += '\nProgress: when you finish a step (or get stuck), tell Apiary so the human can see where the project stands: ```apiary-progress\n{"phase":1,"step":2,"status":"done","note":"Optional short note"}\n```. "phase" and "step" are numbers or exact names; status is done, active or blocked. Omit "step" to update the whole phase.' + (lead ? ' If the plan needs to change, send a new apiary-plan block; finished work is kept.' : '') + '\n';
     }
-    s += '\nTasks: you can add to the human\'s task board, or move a task, with ```apiary-task\n{"title":"Short task title","notes":"Optional detail","status":"todo|backburner|inprogress|blocked|done"}\n```. Use the same title to update a task. "backburner" is for ideas that are not ready yet.\n';
+    s += '\nTasks: you can add to the human\'s task board, or move a task, with ```apiary-task\n{"title":"Short task title","notes":"Optional detail","status":"todo|backburner|inprogress|blocked|done"}\n```. To update a task you already have, include its code, for example "code":"T-0012" (the task you are working on is named at the top of your instructions); the same title also works. Never open a second task for work that already has one. "backburner" is for ideas that are not ready yet.\n';
     if ((agent.member || !agent.parentId) && this.vault.exists) s += '\nSecrets: you never see passwords or keys. If a task needs one, ask with a block like ```apiary-secret\n{"name":"Name of the secret","why":"what you need it for"}\n```. If it is not assigned to you yet, the human is asked right then whether to allow it. The human approves each use unless they chose always. If approved, it is available to your shell commands as an environment variable named in the reply; use it there and never print or save it.\n';
     if ((agent.member || !agent.parentId) && this.vault.exists) s += this._secretsNote(agent);
     if ((agent.member || !agent.parentId) && this.vault.exists) s += '\nSECRETS YOU MAKE: if you create a password, key or token that must be kept, do not print it. Ask to save it with ```apiary-newsecret\n{"name":"Short name","type":"login|token|ssh","username":"","host":"","why":"What it is for"}\n```. Never include the value; the person types it on the Approvals page.\n';
@@ -1758,11 +1761,23 @@ export class Engine extends EventEmitter {
     this.emit('event', { type: 'agent', agent: a }); this.store.save();
     return a;
   }
+  // Finds the task an agent means. A code or ID is exact. Otherwise a title matches within the agent's project:
+  // the task it is working on wins, then open tasks over finished ones, then the one assigned to it, then the newest.
+  _matchTask(agent, t, project) {
+    const byCode = t.code && (this.tasks.byCode(t.code) || this.tasks.all[t.code]);
+    if (byCode) return byCode;
+    const title = t.title.trim().toLowerCase(), cur = this.curTask.get(agent.id);
+    const hits = this.tasks.list.filter((x) => x.title.toLowerCase() === title && (x.project === project || x.project == null));
+    if (hits.length <= 1) return hits[0] || null;
+    const mine = hits.find((x) => x.id === cur); if (mine) return mine;
+    const open = hits.filter((x) => x.status !== 'done'), pool = open.length ? open : hits;
+    return pool.find((x) => x.assignee?.id === agent.id) || pool[0];   // list is newest first
+  }
   _agentTasks(agent, list) {
     const project = this.rootOf(agent).id;
     for (const t of list.slice(0, 10)) {
       const status = TASK_STATUSES.includes(t.status) ? t.status : null;
-      const same = this.tasks.list.find((x) => x.title.toLowerCase() === t.title.trim().toLowerCase() && (x.project === project || x.project == null));
+      const same = this._matchTask(agent, t, project);
       try {
         if (same) this.tasks.update(same.id, { ...(status ? { status } : {}), ...(t.notes ? { notes: t.notes } : {}) }, agent.name);
         else this.tasks.add({ title: t.title, notes: t.notes, status: status || 'todo', assignee: { id: agent.id, name: agent.name }, project, source: agent.name });
@@ -1795,8 +1810,8 @@ export class Engine extends EventEmitter {
     if (!who) throw httpErr(409, 'There is no agent to do this yet. Set up your CEO first.');
     if (t.status === 'done') throw httpErr(409, 'This task is already done. Move it back to To do first.');
     if (t.status !== 'inprogress') this.tasks.update(id, { status: 'inprogress', assignee: { id: who.id, name: who.name } }, 'you');
-    const prompt = `Task from the board: ${t.title}\n\n${t.notes || '(no more detail given)'}\n\nDo it, or hand it to the right teammate. Keep the task's status up to date with an apiary-task block.${t.images?.length ? `\n\n(${t.images.length === 1 ? 'A picture is' : `${t.images.length} pictures are`} attached to this task.)` : ''}`;
-    this.send(who.id, prompt, null, t.images?.length ? { images: t.images } : {}).catch(() => {});
+    const prompt = `Task from the board: ${t.title}\n\nTask code: ${t.code}\n\n${t.notes || '(no more detail given)'}\n\nDo it, or hand it to the right teammate. Keep ${t.code} up to date with an apiary-task block that includes \"code\":\"${t.code}\".${t.images?.length ? `\n\n(${t.images.length === 1 ? 'A picture is' : `${t.images.length} pictures are`} attached to this task.)` : ''}`;
+    this.send(who.id, prompt, null, { taskId: t.id, ...(t.images?.length ? { images: t.images } : {}) }).catch(() => {});
     return { started: true, agent: who.name };
   }
   // Everything that has a short ID, so the page can show each one as a small status chip. Secrets give their name only, never a value.
@@ -1877,7 +1892,9 @@ export class Engine extends EventEmitter {
   // sender carries on with the result.
   _openWork(agent, text, from, opts) {
     if (opts.taskId && this.tasks.all[opts.taskId]) {
-      const t = this.tasks.all[opts.taskId]; this.curTask.set(agent.id, t.id); opts.onTask?.(t); return { task: t, own: false };
+      const t = this.tasks.all[opts.taskId]; this.curTask.set(agent.id, t.id); opts.onTask?.(t);
+      if (t.status === 'todo' || t.status === 'blocked') this.tasks.update(t.id, { status: 'inprogress' }, 'you');   // a follow-up carries the same task on; it never opens another
+      return { task: t, own: false };
     }
     if (opts.noTask || (from && from.id === 'meeting')) return null;
     const sender = from && this.agents[from.id] ? this.agents[from.id] : null, root = this.rootOf(agent);
@@ -1888,19 +1905,27 @@ export class Engine extends EventEmitter {
     this.audit.add('task', { actor: sender ? sender.name : 'You', project: this._pname(agent), action: `opened ${task.code} for ${agent.name}`, detail: clipText(line, 100) });
     return { task, own: true };
   }
-  _closeWork(w, agent, ok, e) {
+  // How a piece of work ends. A chat request or delegated job closes its own task when the agent finishes, unless the
+  // reply says it is stuck or the task still has unfinished subtasks. A task that already existed (Start, carry on,
+  // a message on the task page, a reply) is never closed just because the agent answered: the agent or you do that.
+  _closeWork(w, agent, ok, e, text = '') {
     if (!w) return;
     if (this.curTask.get(agent.id) === w.task.id) this.curTask.delete(agent.id);
     if (!w.own) return;
     const t = this.tasks.all[w.task.id]; if (!t || t.status === 'done' || t.status === 'blocked') return;
     const stopped = this.stopped.has(agent.id);
-    if (ok && !stopped) { this.tasks.update(t.id, { status: 'done' }, agent.name); this.audit.add('task', { actor: agent.name, project: this._pname(agent), action: `closed ${t.code}`, detail: this.tasks.all[t.id].closure }); }
+    if (ok && !stopped) {
+      const open = this.tasks.children(t).filter((k) => k.status !== 'done');
+      if (looksBlocked(text)) { this.tasks.update(t.id, { status: 'blocked', reason: clipText(String(text).replace(/\s+/g, ' ').trim(), 160) }, agent.name); return; }
+      if (open.length) { t.log.push({ at: Date.now(), text: `${agent.name} replied, but ${open.map((k) => k.code).join(', ')} ${open.length > 1 ? 'are' : 'is'} not finished yet, so this stays open` }); this.store.save(); return; }
+      this.tasks.update(t.id, { status: 'done' }, agent.name); this.audit.add('task', { actor: agent.name, project: this._pname(agent), action: `closed ${t.code}`, detail: this.tasks.all[t.id].closure });
+    }
     else this.tasks.update(t.id, { status: 'blocked', reason: stopped ? 'Stopped' : clipText(e?.message || 'It did not finish', 160) }, 'Apiary');
   }
   async _converse(agent, userText, from, opts = {}) {
     const w = this._openWork(agent, userText, from, opts);
     if (opts.replyTo) this.replyTurns.add(agent.id);
-    try { const r = await this._converseRun(agent, userText, from, opts.images); this._closeWork(w, agent, true); return r; }
+    try { const r = await this._converseRun(agent, userText, from, opts.images); this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
     finally { this.replyTurns.delete(agent.id); }
   }
@@ -2031,12 +2056,12 @@ export class Engine extends EventEmitter {
 
   // The person's message in a chat. With no @tag it goes to this chat's agent as usual.
   // With tags, the tagged agents get it (in their own chats) and each answer is also shown here.
-  tag(agentId, text, images = []) {
+  tag(agentId, text, images = [], opts = {}) {
     const me = this.agents[agentId];
     if (!me) throw httpErr(404, 'No such agent');
     const { found, problems, clean, rest } = this.findMentions(String(text), this.mentionables(agentId));
     if (problems.length) throw httpErr(400, problems[0]);
-    if (!found.length) { this.send(agentId, text, null, images.length ? { images } : {}).catch(() => {}); return { tagged: [] }; }
+    if (!found.length) { const tk = opts.taskId && this.tasks.all[opts.taskId] ? opts.taskId : undefined; this.send(agentId, text, null, { ...(images.length ? { images } : {}), ...(tk ? { taskId: tk } : {}) }).catch(() => {}); return { tagged: [] }; }
     if (!rest.replace(/[\s,;:.!?-]/g, '')) throw httpErr(400, `Say what ${found.map((f) => f.name).join(' and ')} should do, for example "@${found[0].name} please look at this".`);
     for (const t of found) {
       const peer = this.agents[t.id], rt = this.rootOf(peer);
@@ -2106,20 +2131,23 @@ export class Engine extends EventEmitter {
     this._msg(agent, { role: 'system', text: `${m.wait ? 'Asked' : 'Told'} ${peer.name}: ${m.text.slice(0, 160)}${m.text.length > 160 ? '…' : ''}`, agentId: peer.id });
     const proj = this._isProject(this.rootOf(agent)) && this.rootOf(peer).id !== this.rootOf(agent).id ? this.rootOf(agent) : null;
     // A reply cannot start another reply: a turn that began with a teammate's reply sends without waiting for an answer.
+    const asked = this.curTask.get(agent.id) || null;
     const wait = m.wait && !this.replyTurns.has(agent.id);
     if (m.wait && !wait) notes.push(`Sent to ${peer.name} without waiting: a reply from a teammate cannot start another reply. Ask the person if you need an answer.`);
     const sent = this._onProject(peer.id, proj, () => this.send(peer.id, m.text, agent)).then((text) => text || '(no reply)', (e) => `(no reply: ${e.message})`);
     if (wait) {
       notes.push(`Sent to ${peer.name}. Their reply will come to you as a new message, so carry on with other work meanwhile.`);
-      sent.then((text) => this._replyBack(agent, peer, text));
+      sent.then((text) => this._replyBack(agent, peer, text, asked));
     } else {
       notes.push(`Message delivered to ${peer.name} (no reply awaited).`);
     }
     return null;
   }
   // Puts a teammate's reply into the asker's chat as a new message, so the asker picks it up on its next turn.
-  _replyBack(asker, peer, text) {
-    return this.send(asker.id, `Reply from ${peer.name} to your message:\n\n${text}`, peer, { replyTo: true }).catch(() => {});
+  _replyBack(asker, peer, text, taskId = null) {
+    // The reply belongs to the task the asker was on when it asked. With no such task it opens none.
+    const opts = taskId && this.tasks.all[taskId] ? { replyTo: true, taskId } : { replyTo: true, noTask: true };
+    return this.send(asker.id, `Reply from ${peer.name} to your message:\n\n${text}`, peer, opts).catch(() => {});
   }
   _codeNote(code) { if (!code) return ''; const t = this.tasks.byCode(code); return ` (${code}${t?.status === 'done' ? ', closed' : t?.status === 'blocked' ? ', blocked' : ''})`; }
   _edge(a, b) { (this.waitingOn.get(a) || this.waitingOn.set(a, new Set()).get(a)).add(b); }
@@ -2175,11 +2203,19 @@ export class Engine extends EventEmitter {
     if (!worker) { notes.push(roster.length ? `No team member called "${a.to}". Your team: ${roster.map((m) => `${m.name} (${m.title || m.role})`).join(', ')}.` : 'You have no team members to assign work to.'); return null; }
     this._edge(lead.id, worker.id);
     this._msg(lead, { role: 'system', text: `Assigned to ${worker.name}: ${a.task.slice(0, 160)}${a.task.length > 160 ? '…' : ''}`, agentId: worker.id });
-    const task = this.tasks.add({ title: clipText(a.task, 100), notes: a.task, status: 'inprogress', assignee: { id: worker.id, name: worker.name }, project: this.rootOf(lead).id, source: 'system', labels: [worker.department || 'team', 'handover'], parent: this.curTask.get(lead.id) || null });
-    this.audit.add('task', { actor: lead.name, project: this._pname(lead), action: `handed ${task.code} to ${worker.name}`, detail: clipText(a.task, 100) });
+    // The same job given again to the same person under the same task (a retry, a repeated delivery) carries on its task.
+    // A finished task is not reused: asking again after it closed is a new job.
+    const parentId = this.curTask.get(lead.id) || null, sameText = String(a.task).trim();
+    const prior = this.tasks.list.find((x) => x.parent === parentId && x.assignee?.id === worker.id && x.project === this.rootOf(lead).id && x.status !== 'done' && x.status !== 'backburner' && x.notes === clean4000(sameText) && (x.labels || []).includes('handover'));
+    let task = prior;
+    if (prior) { if (prior.status !== 'inprogress') this.tasks.update(prior.id, { status: 'inprogress' }, 'Apiary'); this.audit.add('task', { actor: lead.name, project: this._pname(lead), action: `gave ${prior.code} to ${worker.name} again`, detail: 'same job, so the same task' }); }
+    else {
+      task = this.tasks.add({ title: clipText(a.task, 100), notes: a.task, status: 'inprogress', assignee: { id: worker.id, name: worker.name }, project: this.rootOf(lead).id, source: 'system', labels: [worker.department || 'team', 'handover'], parent: parentId });
+      this.audit.add('task', { actor: lead.name, project: this._pname(lead), action: `handed ${task.code} to ${worker.name}`, detail: clipText(a.task, 100) });
+    }
     const finish = (text) => {
       this.waitingOn.get(lead.id)?.delete(worker.id);
-      const ok = !/^\W*(NOT STARTED|FAILED)/i.test(text || '');
+      const ok = !looksBlocked(text);
       try { this.tasks.update(task.id, { status: ok ? 'done' : 'blocked', reason: ok ? '' : clipText(text, 160) }, ok ? worker.name : 'Apiary'); if (ok) this.audit.add('task', { actor: worker.name, project: this._pname(lead), action: `closed ${task.code}`, detail: this.tasks.all[task.id]?.closure || '' }); } catch { /* task removed meanwhile */ }
       return { kind: 'report', name: worker.name, code: task.code, text };
     };
@@ -2370,7 +2406,7 @@ export function parseSpawns(reply) {
     return '';
   });
   reply = reply.replace(TASK_RE, (_, body) => {
-    try { for (const x of [].concat(JSON.parse(body.trim()))) { if (!x || !String(x.title || '').trim()) { errors.push('An apiary-task block needs a "title".'); continue; } tasks.push({ title: String(x.title), notes: String(x.notes || ''), status: x.status }); } }
+    try { for (const x of [].concat(JSON.parse(body.trim()))) { if (!x || !String(x.title || '').trim()) { errors.push('An apiary-task block needs a "title".'); continue; } tasks.push({ title: String(x.title), notes: String(x.notes || ''), status: x.status, code: String(x.code || x.id || '').trim() }); } }
     catch (err) { errors.push(`An apiary-task block was not valid JSON (${err.message}).`); }
     return '';
   });

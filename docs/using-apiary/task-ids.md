@@ -39,3 +39,9 @@ Wherever an ID is quoted (chat, task messages, reports) it becomes a small chip:
 | Grey 🔑 | A secret |
 
 Every kind of item has its own prefix: **T-** tasks, **TK-** support tickets, **AP-** approvals, **SC-** secrets. Chips update by themselves, so an ID quoted last week turns green when the task is finished. An ID that does not exist stays plain text.
+
+## One task stays one task
+
+Starting a task, asking the agent to carry on, and sending a message from the task page all continue the same task, with the same code. A new chat request still opens a new task. A teammate's reply stays with the task the question came from. Giving the same job to the same person again, for example after a failure, reuses its task, but a job given again after the task was finished is new work.
+
+A task is only closed when the agent says it is done or you close it. If the agent's reply says the work is stuck, the task becomes Blocked with the reason. A task with unfinished subtasks stays open.

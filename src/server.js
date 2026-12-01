@@ -615,7 +615,7 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
           const b = await readBody(req);
           if (!b.text?.trim() && !b.images?.length) throw Object.assign(new Error('Empty message'), { status: 400 });
           if (!b.text?.trim()) b.text = 'Please look at the attached picture.';
-          return json(res, 202, { ok: true, ...engine.tag(id, b.text, engine.images.resolve(b.images)) });
+          return json(res, 202, { ok: true, ...engine.tag(id, b.text, engine.images.resolve(b.images), { taskId: typeof b.taskId === 'string' ? b.taskId : undefined }) });
         }
       }
       if ((r = m(/^\/api\/agents\/([\w-]+)\/(logs|resume|takeover|pr|diff)$/))) {

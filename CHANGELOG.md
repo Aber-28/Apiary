@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.73.0
+
+- Fixed: one task now stays one task. Starting a task, asking the agent to carry on, and writing to it from the task page all continue the same task and keep its code. Before, each of these opened a copy (for example T-0439 became T-0441).
+- Fixed: a teammate's reply no longer opens a "Reply from ..." task. It stays with the task the question came from.
+- Fixed: giving the same job to the same person again (a retry, or a repeat after a failure) reuses its task. A job given again after the task was finished is still a new task.
+- Changed: agents can update a task by its code, so two tasks with the same title can no longer be mixed up. Title-only updates still work, and prefer the task that is still open.
+- Changed: a task is no longer marked Done just because the agent answered. A reply that says the work is stuck makes it Blocked with the reason, and a task with unfinished subtasks stays open. A task that already existed is only closed by the agent's own update or by you.
+- Changed: a message on a Blocked task moves it back to In progress, on the same task.
+
 ## 0.72.1
 
 - Fixed: Codex agents stopped with "unexpected argument '--sandbox'" when continuing an earlier conversation. The safety setting is now passed in a way Codex accepts for resumed runs.

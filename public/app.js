@@ -1784,7 +1784,7 @@ async function pageTask(id) {
   const send = h('button', { class: 'btn primary', onclick: guard(async () => {
     if (!who) { toast('Assign someone to this task first', true); return; }
     if (!text.value.trim()) { toast('Write a message first', true); return; }
-    await api(`/api/agents/${who.id}/messages`, 'POST', { text: `About task ${t.code} "${t.title}": ${text.value.trim()}` });
+    await api(`/api/agents/${who.id}/messages`, 'POST', { taskId: t.id, text: `About task ${t.code} "${t.title}": ${text.value.trim()}` });
     text.value = ''; toast(`Sent to ${who.name}`);
   }) }, 'Send');
   const start = h('button', { class: 'btn', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST'); toast(`${r.agent} is working on it`); load().catch(() => {}); }) }, 'Start work on this task');

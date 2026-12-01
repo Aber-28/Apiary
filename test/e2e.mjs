@@ -3077,5 +3077,70 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.ok(src.includes("agent.sessionId ? [] : ['--sandbox', mode]") && src.includes('sandbox_mode='), 'a resumed Codex run sets the sandbox by config, not by --sandbox');
 }
 
+// ---- one task stays one task: Start, carry on, follow-ups, replies, repeated assignments ----
+{
+  const ceo = Object.values(engine.agents).find((a) => a.kind === 'general');
+  const count = () => engine.tasks.list.length;
+  // the mock CEO may ask to hire help and wait for an answer; stopping it lets the run end
+  const idle = async (id) => { await new Promise((r) => setTimeout(r, 250)); engine.stop(id); await until(() => engine.agents[id].status === 'idle'); };
+  await idle(ceo.id);   // leave anything an earlier test left waiting
+  const t = engine.createTask({ title: 'Employ an SEO Agent', notes: 'Look into it.', assignee: ceo.id });
+  let n = count();
+  await call('/api/tasks/' + t.id + '/start', 'POST', {}); await until(() => engine.messages(ceo.id).some((m) => m.role === 'user' && /Employ an SEO Agent/.test(m.text)), 3000); await idle(ceo.id);
+  assert.equal(count(), n, 'Start does not open a second task'); assert.ok(['inprogress', 'done'].includes(engine.tasks.get(t.id).status));
+  assert.notEqual(engine.tasks.get(t.id).status, 'done', 'an agent answering does not close a task that already existed');
+  for (let i = 0; i < 2; i++) { await call('/api/tasks/' + t.id + '/start', 'POST', {}); await new Promise((r) => setTimeout(r, 150)); await idle(ceo.id); }
+  assert.equal(count(), n, 'carrying on repeatedly keeps the same task');
+  // a message from the task page carries the task ID
+  const m0 = engine.messages(ceo.id).length;
+  await call(`/api/agents/${ceo.id}/messages`, 'POST', { taskId: t.id, text: `About task ${t.code} "${t.title}": any news?` }); await until(() => engine.messages(ceo.id).length > m0 + 1); await idle(ceo.id);
+  assert.equal(count(), n, 'a task-page message opens no new task');
+  // a blocked task a person writes to goes back to In progress, still the same task
+  engine.tasks.update(t.id, { status: 'blocked', reason: 'waiting' });
+  await call(`/api/agents/${ceo.id}/messages`, 'POST', { taskId: t.id, text: 'It is unblocked now' }); await until(() => engine.tasks.get(t.id).status === 'inprogress'); await idle(ceo.id);
+  assert.equal(count(), n);
+  // a plain chat message still makes a task
+  await call(`/api/agents/${ceo.id}/messages`, 'POST', { text: 'a brand new request about something' }); await until(() => count() === n + 1); await idle(ceo.id); n = count();
+  // replies do not open tasks of their own
+  engine._replyBack(ceo, ceo, 'here is the answer', t.id); await new Promise((r) => setTimeout(r, 200)); await idle(ceo.id);
+  assert.equal(count(), n, 'a reply with a task keeps to it');
+  engine._replyBack(ceo, ceo, 'another answer', null); await new Promise((r) => setTimeout(r, 200)); await idle(ceo.id);
+  assert.equal(count(), n, 'a reply with no task opens none');
+  assert.ok(!engine.tasks.list.some((x) => /^Reply from/.test(x.title)), 'no "Reply from" tasks');
+  // agents update by code, and an ambiguous title never makes another copy
+  const a1 = engine.tasks.add({ title: 'hermes agents', status: 'todo', assignee: { id: ceo.id, name: ceo.name } }), a2 = engine.tasks.add({ title: 'hermes agents', status: 'done', assignee: { id: ceo.id, name: ceo.name } });
+  n = count();
+  engine._agentTasks(ceo, [{ title: 'hermes agents', notes: '', status: 'inprogress', code: a2.code }]); assert.equal(engine.tasks.get(a2.id).status, 'inprogress', 'the code wins over the title'); assert.equal(engine.tasks.get(a1.id).status, 'todo');
+  engine.tasks.update(a2.id, { status: 'done' });
+  engine._agentTasks(ceo, [{ title: 'hermes agents', notes: 'x', status: 'blocked' }]); assert.equal(count(), n, 'no copy of an existing title'); assert.equal(engine.tasks.get(a1.id).status, 'blocked', 'the open one is updated, not the finished one'); assert.equal(engine.tasks.get(a2.id).status, 'done');
+  // completion: stuck replies and unfinished subtasks do not read as done
+  const { looksBlocked } = await import('../src/engine.js');
+  assert.ok(looksBlocked('BLOCKED: waiting for the DNS key') && looksBlocked("Cannot continue without the token") && looksBlocked('NOT STARTED. Pre-check failed') && !looksBlocked('Done. All the work is finished.'));
+  const own = engine.tasks.add({ title: 'chat request', status: 'inprogress', assignee: { id: ceo.id, name: ceo.name }, labels: ['chat'] }), kid = engine.tasks.add({ title: 'sub job', status: 'inprogress', assignee: { id: ceo.id, name: ceo.name }, parent: own.id });
+  engine.stopped.delete(ceo.id); engine._closeWork({ task: own, own: true }, ceo, true, null, 'All done!'); assert.equal(engine.tasks.get(own.id).status, 'inprogress', 'an open subtask keeps the parent open');
+  engine.tasks.update(kid.id, { status: 'done' });
+  engine._closeWork({ task: own, own: true }, ceo, true, null, 'BLOCKED: I need the vault password'); assert.equal(engine.tasks.get(own.id).status, 'blocked', 'a stuck reply is blocked, with the reason');
+  assert.match(engine.tasks.get(own.id).log.at(-1).text, /vault password/);
+  engine.tasks.update(own.id, { status: 'inprogress' }); engine._closeWork({ task: own, own: true }, ceo, true, null, 'Finished the work.'); assert.equal(engine.tasks.get(own.id).status, 'done');
+  engine._closeWork({ task: a1, own: false }, ceo, true, null, 'ok'); assert.equal(engine.tasks.get(a1.id).status, 'blocked', 'an existing task is left as the agent set it');
+  // the same job given again under the same task reuses it; after it closed, or for another parent, it is a new job
+  {
+    const ne = Object.values(engine.agents).find((a) => a.name === 'Rex Router');
+    if (ne) {
+      const par = engine.tasks.add({ title: 'parent job', status: 'inprogress', assignee: { id: ceo.id, name: ceo.name } });
+      engine.curTask.set(ceo.id, par.id); engine.stopped.delete(ceo.id);
+      const kids = () => engine.tasks.children(par).filter((k) => k.assignee?.name === 'Rex Router');   // the reviewer's own subtask is separate and legitimate
+      await engine._assignJob(ceo, { to: 'Rex Router', task: 'repeat me exactly' }, []);
+      assert.equal(kids().length, 1, JSON.stringify(kids().map((k) => [k.code, k.title, k.labels, k.assignee?.name]))); const first = kids()[0];
+      engine.tasks.update(first.id, { status: 'blocked' });   // the first attempt failed
+      await engine._assignJob(ceo, { to: 'Rex Router', task: 'repeat me exactly' }, []);
+      assert.equal(kids().length, 1, 'a retried assignment reuses its task'); assert.equal(kids()[0].id, first.id);
+      engine.tasks.update(first.id, { status: 'done' });
+      await engine._assignJob(ceo, { to: 'Rex Router', task: 'repeat me exactly' }, []);
+      assert.equal(kids().length, 2, 'asking again after it closed is a new job');
+    }
+  }
+}
+
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

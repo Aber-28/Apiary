@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.81.0
+
+- New: move boxes on the infrastructure map. Drag any box with the mouse and the arrows follow as you go, so overlapping boxes can be pulled apart. A box that runs on another box stays inside it, and moving the outer box takes everything inside with it. Your layout is remembered in this browser, and "Reset boxes" puts everything back.
+
 ## 0.80.0
 
 - New: an internal IP address in a chat message (10.x, 192.168.x, 172.16-31.x) that belongs to a device on your map now shows that device's name beside it. Click the name and the map opens with that box lit up and in view.

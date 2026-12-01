@@ -50,3 +50,7 @@ You are not asked again while the problem lasts. Once the device has been back u
 ## IP addresses in chat
 
 When an agent writes an internal IP address that belongs to a device on the map, the device's name appears beside it, for example `192.168.1.20 (nas)`. Click the name to open the map with that box highlighted. An address that is not on the map is shown as it is.
+
+## Moving boxes on the map
+
+Drag a box with the mouse to move it; the arrows re-route as you drag. A box that runs on another one cannot leave it, and the outer box takes everything inside it along. Drag the empty background to move around. The layout is remembered in this browser only. **Reset boxes** puts everything back where Apiary placed it. On a touch screen the map scrolls instead of dragging boxes.

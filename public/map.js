@@ -92,6 +92,19 @@ function sides(a, c, nested) {
 }
 const SIDE_DIR = { right: 0, bottom: 1, left: 2, top: 3 };
 
+// Boxes the person moved: each offset is relative to where the layout put the box, a box inside another stays inside it,
+// and moving a box moves everything inside it. Pure, so it can be tested.
+export function applyOffsets(L, items, offs) {
+  const box = L.box;
+  const shift = (id, dx, dy) => { const b = box.get(id); b.x += dx; b.y += dy; (L.kids.get(id) || []).forEach((c) => shift(c.id, dx, dy)); };
+  for (const i of [...items].sort((x, y) => box.get(x.id).depth - box.get(y.id).depth)) {
+    const o = offs[i.id], b = box.get(i.id); if (!o || !b) continue;
+    const par = i.parentId && box.get(i.parentId) && L.kids.get(i.parentId)?.includes(i) ? box.get(i.parentId) : null;
+    const lo = par ? [par.x + PAD, par.y + HEAD] : [8, 8], hi = par ? [par.x + par.w - PAD - b.w, par.y + par.h - PAD - b.h] : [Infinity, Infinity];
+    const nx = Math.max(lo[0], Math.min(hi[0], b.x + o.dx)), ny = Math.max(lo[1], Math.min(hi[1], b.y + o.dy));
+    shift(i.id, nx - b.x, ny - b.y);
+  }
+}
 export function routeLinks(items, boxes, W, H) {
   const links = [];
   for (const i of items) for (const l of i.links || []) { const a = boxes.get(i.id), c = boxes.get(l.to); if (a && c && a !== c) links.push({ from: i.id, to: l.to, label: l.label || '', a, c }); }
@@ -240,11 +253,19 @@ const TYPE_GLYPH = { router: 'net', switch: 'net', proxmox: 'server', server: 's
 export function infraMap(items, types, onOpen, deps) {
   const { h, iconIdOf, colors } = deps;
   const NS = 'http://www.w3.org/2000/svg', mk = (t, a = {}, ...k) => { const e = document.createElementNS(NS, t); for (const [x, v] of Object.entries(a)) e.setAttribute(x, v); for (const c of k) if (c != null) e.append(c); return e; };
-  const L = layoutMap(items), box = L.box;
-  const links = routeLinks(items, box, L.W, L.H);
+  // boxes you moved by hand: remembered in this browser, relative to where the layout puts them. A box inside another stays inside it.
+  const OFFKEY = 'apiary.map.offsets';
+  let offs = {}; try { offs = JSON.parse(localStorage.getItem(OFFKEY) || '{}') || {}; } catch { offs = {}; }
+  const saveOffs = () => { try { if (Object.keys(offs).length) localStorage.setItem(OFFKEY, JSON.stringify(offs)); else localStorage.removeItem(OFFKEY); } catch { /* storage may be off */ } };
+  let L, box, links, W, H, svgEl, nodes, edges, light, unlight, scroller, zoom = 1, apply;
+  const moveBoxes = () => applyOffsets(L, items, offs);
+  const build = () => {
+  L = layoutMap(items); box = L.box; moveBoxes();
+  W = Math.max(L.W, ...[...box.values()].map((b) => b.x + b.w + MARGIN)); H = Math.max(L.H, ...[...box.values()].map((b) => b.y + b.h + MARGIN));
+  links = routeLinks(items, box, W, H);
   // the drawing may need a little more room than the boxes, for arrows that go around them
-  let W = L.W, H = L.H; for (const e of links) for (const p of e.points) { W = Math.max(W, p[0] + 24); H = Math.max(H, p[1] + 24); }
-  const svgEl = mk('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img', 'aria-label': 'Map of your infrastructure', class: 'mapsvg', style: `max-width:${W}px;height:auto` });
+  for (const e of links) for (const p of e.points) { W = Math.max(W, p[0] + 24); H = Math.max(H, p[1] + 24); }
+  svgEl = mk('svg', { viewBox: `0 0 ${W} ${H}`, width: '100%', role: 'img', 'aria-label': 'Map of your infrastructure', class: 'mapsvg', style: `max-width:${W}px;height:auto` });
   const head = (id, fill) => mk('marker', { id, viewBox: '0 0 10 10', refX: '9', refY: '5', markerWidth: '9', markerHeight: '9', markerUnits: 'userSpaceOnUse', orient: 'auto' }, mk('path', { d: 'M0 0L10 5L0 10z', style: `fill:${fill}` }));
   svgEl.append(mk('defs', {}, head('arr', 'var(--muted)'), head('arrOn', 'var(--accent)')));
   const stroke = (i) => (i.status ? (i.status.ok ? colors.ok : colors.bad) : colors.none);
@@ -259,7 +280,7 @@ export function infraMap(items, types, onOpen, deps) {
 
   // arrows go under the boxes' text but over the group backgrounds: groups first, then arrows, then the boxes you can click
   const order = [...items].sort((a, b) => box.get(a.id).depth - box.get(b.id).depth);
-  const nodes = new Map(), edges = [];
+  nodes = new Map(); edges = [];
   const drawBox = (i) => {
     const b = box.get(i.id), g = mk('g', { class: 'node' + (b.leaf ? '' : ' group'), tabindex: '0', role: 'button', 'aria-label': `${i.name}, ${types[i.type] || i.type}${i.state === 'proposed' ? ', waiting for your confirmation' : ''}`, style: 'cursor:pointer' });
     const tested = !!i.status;
@@ -294,20 +315,21 @@ export function infraMap(items, types, onOpen, deps) {
     layer.append(g); edges.push({ g, from: e.from, to: e.to, label });
   });
   // hover or focus a box and its arrows light up while the rest fade
-  const light = (id) => {
+  light = (id) => {
     const on = new Set([id]); edges.forEach((e) => { const hit = e.from === id || e.to === id; e.g.classList.toggle('on', hit); if (e.label) e.label.style.opacity = hit ? '1' : '0.1'; if (hit) { on.add(e.from); on.add(e.to); } });
     nodes.forEach((g, k) => g.classList.toggle('dim', !on.has(k))); svgEl.classList.add('hl');
   };
-  const unlight = () => { svgEl.classList.remove('hl'); edges.forEach((e) => { e.g.classList.remove('on'); if (e.label) e.label.style.opacity = ''; }); nodes.forEach((g) => g.classList.remove('dim')); };
-  nodes.forEach((g, id) => { g.addEventListener('mouseenter', () => light(id)); g.addEventListener('mouseleave', unlight); g.addEventListener('focus', () => light(id)); g.addEventListener('blur', unlight); });
+  unlight = () => { svgEl.classList.remove('hl'); edges.forEach((e) => { e.g.classList.remove('on'); if (e.label) e.label.style.opacity = ''; }); nodes.forEach((g) => g.classList.remove('dim')); };
+  nodes.forEach((g, id) => { g.addEventListener('pointerdown', (ev) => startDrag(ev, id)); g.addEventListener('mouseenter', () => light(id)); g.addEventListener('mouseleave', unlight); g.addEventListener('focus', () => light(id)); g.addEventListener('blur', unlight); });
 
+  };
+  build();
   // move and zoom: the map sits in a scrollable window. Drag to move, slider or Ctrl + scroll to zoom
   const MIN = 0.3, MAX = 2, clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  let zoom = 1;
-  const scroller = h('div', { class: 'mapscroll', tabindex: '0', role: 'region', 'aria-label': 'Infrastructure map. Drag to move around, use the slider to zoom.' }, svgEl);
+  scroller = h('div', { class: 'mapscroll', tabindex: '0', role: 'region', 'aria-label': 'Infrastructure map. Drag to move around, use the slider to zoom.' }, svgEl);
   const pct = h('span', { class: 'mono', style: 'min-width:3.2em;text-align:right' }, '100%');
   const slider = h('input', { type: 'range', min: String(MIN * 100), max: String(MAX * 100), step: '5', value: '100', 'aria-label': 'Zoom' });
-  const apply = (z, fx = 0, fy = 0) => {
+  apply = (z, fx = 0, fy = 0) => {
     z = clamp(z, MIN, MAX); const r = z / zoom, px = scroller.scrollLeft + fx, py = scroller.scrollTop + fy; zoom = z;
     svgEl.setAttribute('width', String(W * z)); svgEl.setAttribute('height', String(H * z)); svgEl.style.maxWidth = 'none';
     scroller.scrollLeft = px * r - fx; scroller.scrollTop = py * r - fy;
@@ -328,10 +350,25 @@ export function infraMap(items, types, onOpen, deps) {
     };
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
   });
+  // drag a box (mouse or pen): it and everything inside it move, and the arrows follow as you go
+  let raf = 0;
+  const rebuild = () => { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; build(); scroller.replaceChildren(svgEl); apply(zoom); }); };
+  function startDrag(e, id) {
+    if (e.pointerType === 'touch' || e.button !== 0) return;
+    e.stopPropagation();
+    const sx = e.clientX, sy = e.clientY, base = { ...(offs[id] || { dx: 0, dy: 0 }) }; let moved = false;
+    const mv = (ev) => { const dx = (ev.clientX - sx) / zoom, dy = (ev.clientY - sy) / zoom; if (!moved && Math.hypot(dx, dy) * zoom < 5) return; moved = true; offs[id] = { dx: base.dx + dx, dy: base.dy + dy }; rebuild(); };
+    const up = () => {
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+      if (moved) { saveOffs(); const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; scroller.addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => scroller.removeEventListener('click', stop, true), 0); }
+    };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
+  }
+  const resetLayout = () => { offs = {}; saveOffs(); build(); scroller.replaceChildren(svgEl); apply(zoom); };
   const step = (d) => () => apply(zoom + d, ...mid());
   const bar = h('div', { class: 'mapbar' }, h('button', { class: 'btn', type: 'button', 'aria-label': 'Zoom out', onclick: step(-0.1) }, '−'), slider, h('button', { class: 'btn', type: 'button', 'aria-label': 'Zoom in', onclick: step(0.1) }, '+'), pct,
     h('button', { class: 'btn', type: 'button', onclick: fitAll }, 'Fit all'), h('button', { class: 'btn', type: 'button', onclick: () => apply(1, ...mid()) }, '100%'),
-    h('span', { class: 'hint' }, 'Drag to move · Ctrl + scroll to zoom · Hover a box to follow its arrows'));
+    h('button', { class: 'btn', type: 'button', title: 'Put every box back where Apiary placed it', onclick: resetLayout }, 'Reset boxes'), h('span', { class: 'hint' }, 'Drag a box to move it · drag the background to move around · Ctrl + scroll to zoom'));
   requestAnimationFrame(() => { if (scroller.clientWidth) apply(clamp((scroller.clientWidth - 4) / W, 0.5, 1)); });
   // used when a chat message links an IP address to its box: light it up and bring it into view for a moment
   const focus = (id) => { const g = nodes.get(id); if (!g) return false; light(id); g.classList.add('found'); try { g.scrollIntoView({ block: 'center', inline: 'center' }); } catch { /* old browser */ } setTimeout(() => { g.classList.remove('found'); unlight(); }, 3500); return true; };

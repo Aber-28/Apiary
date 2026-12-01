@@ -428,6 +428,16 @@ assert.ok(engine2.agents[lead2.id]);
   const items = [it('h1', 'Host 1', { type: 'proxmox' }), it('h2', 'Host 2', { type: 'proxmox' }), it('h3', 'Host 3', { type: 'proxmox' }), it('v1', 'V1', { parentId: 'h1' }), it('v2', 'V2', { parentId: 'h2' }), it('v3', 'V3', { parentId: 'h3', links: [{ to: 'v1' }] }), it('s', 'Solo', { type: 'service' })];
   const L = map.layoutMap(items), b = (id) => L.box.get(id), inside = (c, p) => c.x >= p.x && c.y >= p.y && c.x + c.w <= p.x + p.w && c.y + c.h <= p.y + p.h;
   assert.ok(inside(b('v1'), b('h1')) && inside(b('v3'), b('h3')), 'children are drawn inside their host');
+  { // boxes the person moved: a host moves with everything inside it; a child cannot leave its host
+    const L2 = map.layoutMap(items), v1 = { ...L2.box.get('v1') }, h1 = { ...L2.box.get('h1') }, h2 = { ...L2.box.get('h2') };
+    map.applyOffsets(L2, items, { h1: { dx: 300, dy: 40 } });
+    assert.equal(L2.box.get('h1').x, h1.x + 300); assert.equal(L2.box.get('v1').x, v1.x + 300, 'the child went along'); assert.equal(L2.box.get('v1').y, v1.y + 40);
+    assert.equal(L2.box.get('h2').x, h2.x, 'other boxes stay');
+    const L3 = map.layoutMap(items); map.applyOffsets(L3, items, { v1: { dx: 5000, dy: -5000 } });
+    assert.ok(inside(L3.box.get('v1'), L3.box.get('h1')), 'a child cannot be dragged out of its host');
+    const L4 = map.layoutMap(items); map.applyOffsets(L4, items, { h2: { dx: -9999, dy: -9999 } }); assert.ok(L4.box.get('h2').x >= 8 && L4.box.get('h2').y >= 8, 'a box cannot leave the map');
+    const src = fsRead(new URL('../public/map.js', import.meta.url), 'utf8'); assert.ok(src.includes('function startDrag') && src.includes('Reset boxes'), 'boxes can be dragged and reset');
+  }
   assert.ok(Math.abs(b('h1').x - b('h3').x) < Math.abs(b('h1').x - b('h2').x), 'hosts that talk to each other are placed side by side');
   assert.ok(b('s').y > b('h1').y + b('h1').h, 'things on their own go underneath');
   const loop = map.layoutMap([it('p', 'P', { parentId: 'q' }), it('q', 'Q', { parentId: 'p' })]); assert.equal(loop.box.size, 2, 'a loop in "runs on" does not hide anything');
@@ -2352,7 +2362,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   const app = fsRead(new URL('../public/map.js', import.meta.url), 'utf8');
   assert.match(app, /const fit = \(t, maxW, s, min, w\)/, 'map text is fitted to the box width');
   assert.ok(!/t\.length > 30 \? t\.slice\(0, 29\)/.test(app), 'map text is not cut by a fixed number of characters');
-  assert.match(app, /class: 'mapscroll'/); assert.match(app, /type: 'range', min: String\(MIN \* 100\)/); assert.match(app, /Drag to move . Ctrl \+ scroll to zoom/); assert.match(fsRead(new URL('../public/app.js', import.meta.url), 'utf8'), /from '\.\/map\.js'/, 'the page uses the map module');
+  assert.match(app, /class: 'mapscroll'/); assert.match(app, /type: 'range', min: String\(MIN \* 100\)/); assert.match(app, /Ctrl \+ scroll to zoom/); assert.match(fsRead(new URL('../public/app.js', import.meta.url), 'utf8'), /from '\.\/map\.js'/, 'the page uses the map module');
   assert.match(fsRead(new URL('../public/style.css', import.meta.url), 'utf8'), /\.mapscroll\{overflow:auto/);
 }
 

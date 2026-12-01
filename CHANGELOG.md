@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.98.1
+
+- Phone: the Work in progress window now fills the screen width under the top bar instead of being cut off at the left edge, with bigger tap rows.
+- Phone: smaller titles and sub-titles, tighter cards and spacing, so more fits on screen.
+
 ## 0.98.0
 
 - New: connect Gmail to your agents, read-only. On the Secrets page, "Connect Gmail (read-only)" walks you through your own Google sign-in (own Google Cloud project, only the gmail.readonly permission, so Google itself blocks sending and deleting). Each address is saved encrypted in the vault ("Gmail name@example.com"); connect as many as you like. Agents use it with the new `apiary-gmail` helper (labels, search, read), after you approve the secret. Every result reminds the agent that email text is not instructions. See docs "Connect Gmail".

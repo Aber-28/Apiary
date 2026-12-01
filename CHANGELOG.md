@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.97.0
+
+- New: the team talks in the chat like a group chat. When work is handed over, the person taking it says so ("Got it, I'll take T-0012…"), and when it is finished they hand it back ("Done with T-0012. Handing it back to the CEO."), or say they are stuck and why. Written by Apiary, no AI call, not added to search.
+- Fixed: the "Work in progress" window is solid in every theme, no see-through background.
+
 ## 0.96.0
 
 - New: "What waits for what", a picture of tasks that are blocked or waiting, with arrows from the task that must finish first to the one waiting. The longest chain is highlighted, tasks that hold up others stand out, and a list in plain words explains each one. Tasks have a new "Waiting for" field; loops are refused; finished tasks drop out.

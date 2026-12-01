@@ -70,7 +70,18 @@ await check('the top bar has a Work in progress button with who does what, and t
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(!html.includes('Running on this machine') && html.includes('id="wip"') && html.includes('aria-haspopup'));
   assert.ok(ui.includes("addEventListener('mouseenter', show)") && ui.includes("'/api/work'") && ui.includes("href: `#/task/${it.task.id}`"), 'hover opens it, each task links to itself');
+  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8'), menuCss = /\.wipmenu\{[^}]*\}/.exec(css)[0];
+  assert.ok(menuCss.includes('background-color:var(--bg)') && !/background:var\(--surface\)/.test(menuCss), 'the hover window has a solid background, never see-through');
   assert.ok(html.includes('class="live" hidden') && ui.includes('live.hidden = false'), 'the plain-http warning still shows when needed');
+});
+await check('the team talks in plain words in the chat: who takes a job and who hands it back, without any AI call', async () => {
+  const lead = { id: 'w-lead', name: 'Lead', role: 'CEO', provider: 'mock', status: 'idle', parentId: null, kind: 'worker', cwd: '/tmp', log: [] }, w = { id: 'w-ned', name: 'Ned', role: 'Dev', provider: 'mock', status: 'idle', parentId: lead.id, kind: 'worker', cwd: '/tmp', log: [] };
+  engine.agents[lead.id] = lead; engine.agents[w.id] = w;
+  engine._say(lead, w, 'Done with T-0009. Handing it back to Lead.');
+  const m = engine.messages(lead.id).at(-1);
+  assert.equal(m.role, 'agent'); assert.equal(m.by.name, 'Ned'); assert.equal(m.narration, true);
+  const src = readFileSync(new URL('../src/engine.js', import.meta.url), 'utf8');
+  assert.ok(src.includes("Handing it back to ${lead.name}") && src.includes("Handing it back to ${parent.name}") && src.includes("I'll take"), 'both ways of handing a job over are narrated');
 });
 console.log('deps checks passed');
 done();

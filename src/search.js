@@ -21,6 +21,7 @@ export function search(engine, q, { limit = 8 } = {}) {
   const chats = [];
   for (const a of agents) for (const m of engine.messages(a.id)) {
     if (m.role !== 'user' && m.role !== 'agent') continue;
+    if (m.narration) continue;   // team chatter ("Handing it back") is not worth finding
     if (!hit(m.text)) continue;
     const r = engine.rootOf(a);
     chats.push({ title: snip(m.text, words), sub: `${m.role === 'user' ? 'You' : a.name}${r.kind === 'general' ? '' : ' · ' + r.name} · ${new Date(m.ts || 0).toLocaleDateString()}`, href: r.kind === 'general' ? '#/chat' : `#/project/${r.id}`, ts: m.ts || 0 });

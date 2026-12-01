@@ -50,6 +50,10 @@ When an agent gives you a command to paste into SSH or a terminal, it appears in
 
 A plain question or conversation with your CEO stays in the chat and opens no task. A task is opened only when the message is work: the CEO marks it as a job, or hands it to someone. The chat then says "Opened T-0012 for this", and your follow-ups stay in that task. The same goes for Telegram. If your CEO treats real work as a chat, ask it to make it a task.
 
+## The team talks like a group chat
+
+When your CEO or a lead hands work to someone, the chat reads like a group conversation in plain words. The lead says who it is for (for example "@Neo: check the tests"), Neo answers "Got it, I'll take T-0012…", and when the work is finished Neo says "Done with T-0012. Handing it back to the CEO.", followed by Neo's real report. If someone gets stuck they say so, with the reason. These short lines are written by Apiary itself, so they cost no tokens and are not added to search.
+
 ## Questions for you
 
 When an agent is waiting for your answer, a "Waiting for you" bar with large buttons sits above the message box, outside the scrolling conversation. See [Approvals](approvals.md).

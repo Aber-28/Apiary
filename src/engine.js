@@ -2142,14 +2142,17 @@ export class Engine extends EventEmitter {
     return this._add(fields);
   }
 
+  // The team talks in plain words in the chat, like a group chat: who takes the job, and who hands it back. No AI call, so no tokens.
+  _say(host, speaker, text) { this._msg(host, { role: 'agent', by: { id: speaker.id, name: speaker.name }, text, narration: true }); }
   async _runChild(parent, spec) {
     const child = await this._makeChild(parent, spec);
     this._edge(parent.id, child.id);
     this._msg(parent, { role: 'system', text: `Created sub-agent ${child.name} (${child.provider})`, agentId: child.id });
+    this._say(parent, child, `Hi ${parent.name}, I'll take this: ${clipText(spec.task, 140)}`);
     try {
       let code = '';
-      try { const text = await this.send(child.id, spec.task, parent, { onTask: (t) => { code = t.code; } }); return { name: child.name, code, text: text || '(no output)', child }; }
-      catch (e) { return { name: child.name, code, text: `FAILED: ${e.message}`, child }; }
+      try { const text = await this.send(child.id, spec.task, parent, { onTask: (t) => { code = t.code; } }); this._say(parent, child, `Done${code ? ` with ${code}` : ''}. Handing it back to ${parent.name}.`); return { name: child.name, code, text: text || '(no output)', child }; }
+      catch (e) { this._say(parent, child, `I could not finish this, ${parent.name}: ${clipText(e.message, 120)}`); return { name: child.name, code, text: `FAILED: ${e.message}`, child }; }
     } catch (e) {
       return { name: child.name, text: `FAILED: ${e.message}`, child };
     } finally { this.waitingOn.get(parent.id)?.delete(child.id); }
@@ -2174,9 +2177,11 @@ export class Engine extends EventEmitter {
       task = this.tasks.add({ title: clipText(a.task, 100), notes: a.task, status: 'inprogress', assignee: { id: worker.id, name: worker.name }, project: this.rootOf(lead).id, source: 'system', labels: [worker.department || 'team', 'handover'], parent: parentId });
       this.audit.add('task', { actor: lead.name, project: this._pname(lead), action: `handed ${task.code} to ${worker.name}`, detail: clipText(a.task, 100) });
     }
+    this._say(lead, worker, `Got it, ${lead.name}. I'll take ${task.code}: ${clipText(a.task, 120)}`);
     const finish = (text) => {
       this.waitingOn.get(lead.id)?.delete(worker.id);
       const ok = !looksBlocked(text);
+      this._say(lead, worker, ok ? `Done with ${task.code}. Handing it back to ${lead.name}.` : `I am stuck on ${task.code}, ${lead.name}: ${clipText(String(text || '').replace(/\s+/g, ' '), 140)}`);
       try { this.tasks.update(task.id, { status: ok ? 'done' : 'blocked', reason: ok ? '' : clipText(text, 160) }, ok ? worker.name : 'Apiary'); if (ok) this.audit.add('task', { actor: worker.name, project: this._pname(lead), action: `closed ${task.code}`, detail: this.tasks.all[task.id]?.closure || '' }); } catch { /* task removed meanwhile */ }
       return { kind: 'report', name: worker.name, code: task.code, text };
     };

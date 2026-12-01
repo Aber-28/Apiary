@@ -324,6 +324,28 @@ async function loadState() {
   S.health = st.health; S.runbookDrafts = st.runbookDrafts || 0; renderUpdateChip(); renderSignOut();
   updateBadge();
 }
+// A live update redraws the page. Where a person is in the middle of typing in a form, wait until they leave the field, so nothing they wrote is wiped.
+// Pages built to keep what is typed (the chats, tickets and the task conversation) say so with keepsInput and get every update at once.
+let heldEvent = null;
+function typingInForm() {
+  const a = document.activeElement;
+  return !!a && view.contains(a) && ((a.tagName === 'TEXTAREA' || a.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'file', 'range'].includes(a.type)) && String(a.value || '').length > 0);
+}
+function armRelease() {
+  view.addEventListener('focusout', () => setTimeout(() => {
+    if (!heldEvent) return;
+    if (typingInForm()) { armRelease(); return; }   // moved to another field they are still writing in
+    const e = heldEvent; heldEvent = null; page?.update?.(e);
+  }, 150), { once: true });
+}
+function deliverToPage(ev) {
+  if (!page?.update) return;
+  if (!page.keepsInput && typingInForm()) {
+    if (!heldEvent) armRelease();
+    heldEvent = ev; return;
+  }
+  page.update(ev);
+}
 function connectEvents() {
   const es = new EventSource('/api/events');
   es.onmessage = (e) => {
@@ -351,7 +373,7 @@ function connectEvents() {
     if (['agent', 'removed', 'activity', 'task'].includes(ev.type)) wipSoon();
     if (['agent', 'removed'].includes(ev.type)) renderSide(); else if (ev.type === 'activity') updateWorking();
     if (ev.type === 'approval') toastIfPending(ev.approval);
-    page?.update?.(ev);
+    deliverToPage(ev);
   };
 }
 
@@ -809,6 +831,7 @@ function pageProject(leadId, general = false) {
   const load = guard(async () => { await Promise.all(S.agents.filter((a) => rootOf(a).id === leadId).map((a) => ensureMsgs(a.id))); drawAll(); });
   drawAll(); load(); loadSide();
   page = {
+    keepsInput: true,
     redrawHead: () => drawHead(),
     update(ev) {
       if (ev.type === 'agent' || ev.type === 'removed') { if (!S.agents.find((a) => a.id === leadId)) { location.hash = '#/projects'; return; } drawHead(); drawTeam(); if (ev.agent && !S.msgs[ev.agent.id]) ensureMsgs(ev.agent.id).then(drawAll).catch(() => {}); }
@@ -1842,7 +1865,7 @@ async function pageHome() {
 const stuckBox = (help) => help ? h('div', { class: 'card stuck', style: 'margin:8px 0;border-left:4px solid var(--err)' }, h('b', {}, 'Why it is stuck'), h('p', { style: 'margin:4px 0' }, help.why), h('b', {}, 'What to do'), h('ol', { style: 'margin:4px 0 0;padding-left:20px' }, help.steps.map((x) => h('li', {}, x)))) : null;
 function pageTasks() {
   crumbs('Workspace', 'Tasks');
-  let tasks = [], showAllDone = false, agents = [];
+  let tasks = [], showAllDone = false, agents = [], form = null, board = null;
   const load = async () => { [tasks, agents] = [(await api('/api/tasks')).tasks, await api('/api/tasks/agents').catch(() => [])]; draw(); };
   const agentSel = (value, label) => h('select', { 'aria-label': label }, agents.map((a) => h('option', { value: a.id, selected: a.id === value }, a.label + (a.ceo ? ' (default)' : ''))));
   const edit = (t) => {
@@ -1871,17 +1894,21 @@ function pageTasks() {
     h('label', { class: 'tresp', title: 'Responsible' }, (() => { const x = agentSel(t.assignee?.id, `Who does "${t.title}"`); x.onchange = guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { assignee: x.value }); load(); }); return x; })()),
     h('div', { class: 'kv tctl' }, h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, TASK_COLS.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit')));
   const draw = () => {
+    // The new-task form is built once. Live updates (a ticket opening, an agent moving) redraw only the board, so what you are typing is never lost.
+    if (!form) {
     const title = h('input', { type: 'text', placeholder: 'Task title', 'aria-label': 'New task title', onkeydown: (e) => { if (e.key === 'Enter') add.click(); } }), notes = h('textarea', { rows: '5', placeholder: 'More detail (optional). Write as much as you need; new lines and paragraphs are kept.', 'aria-label': 'Details', style: 'width:100%;resize:vertical;min-height:110px' }), labels = h('input', { type: 'text', placeholder: 'Labels, e.g. website, money', 'aria-label': 'Labels' });
     const st = h('select', { 'aria-label': 'Where does it go' }, h('option', { value: 'backburner' }, 'Back burner (unfinished idea)'), h('option', { value: 'todo' }, 'To do (ready to start)'));
     const who = agentSel(agents.find((a) => a.ceo)?.id, 'Who does it');
     const att = attacher(); notes.onpaste = att.onPaste; title.onpaste = att.onPaste; ACTIVE_ATTACH = att;
-    const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items() }); load(); }) }, 'Add');
-    view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Tasks'), h('p', { class: 'sub-title' }, 'Everything in one place. Agents add and move tasks as they work. Add your own: "Back burner" is an unfinished idea you will fill in later; "To do" is ready, so work on it can start.'))),
-      (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })(),
-      h('div', { class: 'board' }, TASK_COLS.map(([k, name, sub]) => {
+    const clearForm = () => { title.value = ''; notes.value = ''; labels.value = ''; att.clear(); title.focus(); };
+    const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items() }); clearForm(); load(); }) }, 'Add');
+      form = (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })();
+    }
+    if (!board) { board = h('div', { class: 'board' }); view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Tasks'), h('p', { class: 'sub-title' }, 'Everything in one place. Agents add and move tasks as they work. Add your own: "Back burner" is an unfinished idea you will fill in later; "To do" is ready, so work on it can start.'))), form, board); }
+    board.replaceChildren(...TASK_COLS.map(([k, name, sub]) => {
         let list = tasks.filter((t) => t.status === k); const more = k === 'done' && !showAllDone && list.length > 12; if (more) list = list.slice(0, 12);
         return h('section', { class: 'col', 'aria-label': name }, h('h3', {}, name, h('span', { class: 'count' }, String(tasks.filter((t) => t.status === k).length))), h('small', { class: 'hint' }, sub), list.length ? list.map(card) : h('p', { class: 'hint empty-col' }, 'Nothing here'), more ? h('button', { class: 'btn', onclick: () => { showAllDone = true; draw(); } }, 'Show all') : null);
-      })));
+      }));
   };
   load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message'].includes(ev.type)) load().catch(() => {}); else if (ev.type === 'activity') draw(); }) };
 }
@@ -2024,7 +2051,7 @@ async function pageTask(id) {
     drawConvo();
   };
   await load();
-  page = { shows: () => true, update: debounce((ev) => { if (['message', 'agent', 'activity', 'approval'].includes(ev.type)) load().catch(() => {}); }, 300) };
+  page = { keepsInput: true, shows: () => true, update: debounce((ev) => { if (['message', 'agent', 'activity', 'approval'].includes(ev.type)) load().catch(() => {}); }, 300) };
 }
 
 // ---------- repositories ----------
@@ -2372,7 +2399,7 @@ function pageTickets(focus = null) {
     view.scrollTop = scrollY; view.querySelectorAll('.tk-chat').forEach((c) => { c.scrollTop = c.scrollHeight; });
     if (typing) { const r = view.querySelector('textarea[aria-label="Your reply"]'); if (r) { r.focus({ preventScroll: true }); if (caret != null && !keepFocus) r.setSelectionRange(caret, caret); } keepFocus = false; }
   };
-  load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message', 'approval', 'task', 'infra'].includes(ev.type)) load().catch(() => {}); }, 1000) };
+  load().catch((e) => toast(e.message, true)); page = { keepsInput: true, shows: () => true, update: debounce((ev) => { if (['agent', 'message', 'approval', 'task', 'infra'].includes(ev.type)) load().catch(() => {}); }, 1000) };
 }
 
 // Settings: choose the best AI (Claude or Codex) and model for every agent from its role, after showing the person each change.

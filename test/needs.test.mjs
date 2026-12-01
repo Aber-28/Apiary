@@ -44,4 +44,12 @@ await check('the task conversation reads like the chat: bubbles, events as lines
   assert.ok(fn.includes('is working on this…') && fn.includes('needBar('), 'live line and approvals under the conversation');
   assert.ok(!fn.includes('slice(-14)') && !srv.includes('roomMessages(room).slice(-300)'), 'no fixed cut-off of the conversation');
 });
+await check('live updates never wipe what someone is typing (new task form, other forms), and the pages that keep their own input say so', async () => {
+  const ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const tasks = ui.slice(ui.indexOf('function pageTasks()'), ui.indexOf('// ---------- one task'));
+  assert.ok(tasks.includes('if (!form) {') && tasks.includes('board.replaceChildren('), 'the new-task form is built once; only the board is redrawn');
+  assert.ok(tasks.includes('clearForm(); load();'), 'it empties only after the task was added');
+  assert.ok(ui.includes('function deliverToPage(ev)') && ui.includes('!page.keepsInput && typingInForm()') && ui.includes('deliverToPage(ev);'), 'other pages hold the update while someone is typing in a form');
+  assert.equal((ui.match(/keepsInput: true/g) || []).length, 3, 'chat, task conversation and tickets keep their own input');
+});
 console.log('needs checks passed');

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.97.3
+
+- Fixed: writing a new task and having the page refresh when something else happened (a support ticket opening, an agent starting) no longer wipes what you typed. The new-task form stays as it is and only the board updates. On every other page, live updates now wait while you are typing in a form and apply when you leave the field.
+
 ## 0.97.2
 
 - Fixed: the "Work in progress" window could be partly covered by the page below it, most visibly in the glass themes. The top bar now sits above the page, so the window is always fully visible.

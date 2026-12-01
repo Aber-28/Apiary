@@ -60,18 +60,18 @@ export async function gatherFacts(infra, it, { lookup = (h) => dns.lookup(h), pr
 
 // Plain-words reasoning that needs no AI, so the button always helps.
 export function basicAdvice(f) {
-  const checks = []; let summary;
+  const checks = []; let summary, kind = 'other';   // kind: what sort of problem it is, so a saved fix is only replayed for the same sort
   const d = f.lastTest?.detail || '';
-  if (f.dns && f.dns.ok === false) { summary = `The name "${f.address || f.url}" cannot be found.`; checks.push('Check the address is spelled right and that your DNS (router or Pi-hole) knows this name.', 'Try the IP address instead of the name.'); }
-  else if (f.runsOn && f.runsOn.ok === false) { summary = `${f.name} runs on ${f.runsOn.name}, and ${f.runsOn.name} is not reachable either. That is the most likely cause.`; checks.push(`Fix ${f.runsOn.name} first (power, network cable, is it switched on?).`, `Then test ${f.name} again.`); }
-  else if (/refused/i.test(d) || Object.values(f.ports).some((p) => p.why === 'refused')) { summary = `${f.name} answers, but nothing is listening on that port ("connection refused"). The machine is up; the service is not.`; checks.push('Is the service or app running? Try restarting it.', 'Check the port number is the one the service really uses.', 'Look at the machine\'s firewall.'); }
+  if (f.dns && f.dns.ok === false) { kind = 'name'; summary = `The name "${f.address || f.url}" cannot be found.`; checks.push('Check the address is spelled right and that your DNS (router or Pi-hole) knows this name.', 'Try the IP address instead of the name.'); }
+  else if (f.runsOn && f.runsOn.ok === false) { kind = 'host'; summary = `${f.name} runs on ${f.runsOn.name}, and ${f.runsOn.name} is not reachable either. That is the most likely cause.`; checks.push(`Fix ${f.runsOn.name} first (power, network cable, is it switched on?).`, `Then test ${f.name} again.`); }
+  else if (/refused/i.test(d) || Object.values(f.ports).some((p) => p.why === 'refused')) { kind = 'refused'; summary = `${f.name} answers, but nothing is listening on that port ("connection refused"). The machine is up; the service is not.`; checks.push('Is the service or app running? Try restarting it.', 'Check the port number is the one the service really uses.', 'Look at the machine\'s firewall.'); }
   else if (/timed out|no answer/i.test(d) || (Object.values(f.ports).length && Object.values(f.ports).every((p) => !p.open))) {
-    summary = `${f.name} gives no answer at all. It is probably off, asleep, disconnected from the network, or blocked by a firewall.`;
+    kind = 'silent'; summary = `${f.name} gives no answer at all. It is probably off, asleep, disconnected from the network, or blocked by a firewall.`;
     checks.push('Is it powered on? Look for lights, or check its power plug.', 'Is its network cable or Wi-Fi connected? Try another cable or port.', 'Can another device on the same network reach it?', 'If it is a virtual machine, check it is started on its host.');
     if (f.neighbours.length && f.neighbours.every((n) => n.ok === false)) checks.unshift('Everything near it is down too, so check the switch, router or power for that whole area first.');
-  } else if (f.lastTest?.ok) summary = `${f.name} is reachable now.`;
+  } else if (f.lastTest?.ok) { kind = 'up'; summary = `${f.name} is reachable now.`; }
   else { summary = d ? `The test says: ${d}.` : `${f.name} could not be tested.`; checks.push('Press Test connection again in a minute.'); }
-  return { summary, checks };
+  return { summary, checks, kind };
 }
 
 export const SYSTEM = 'You are the troubleshooter inside Apiary, a home and small-office infrastructure app. Explain to a non-expert, in plain words, what is probably happening to a device that is down or unreachable, and what to check, most likely cause first. Be short: a few sentences, then a numbered list of at most 5 checks. Use only the facts given; say when you are guessing. If a safe repair could help (restarting a service, starting a VM, rebooting), end with ONE fenced block named apiary-fix like ```apiary-fix\n{"on":"device","commands":["systemctl restart nginx"],"why":"The web server is not answering"}\n``` using plain single commands only (systemctl, docker, qm, pct, reboot, journalctl, ping, uptime, df -h). Use "on":"host" when the command must run on the machine the device runs on (for example qm start 101 on the Proxmox host). Never ask for passwords or keys and never suggest deleting anything.';

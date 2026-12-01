@@ -49,6 +49,9 @@ import { Limits } from './limits.js';
 import { GhLogin } from './ghlogin.js';
 import { AiLogin } from './aiLogin.js';
 import { ToolInstaller } from './tools.js';
+import { SupportMethods } from './engine/support.js';
+import { MeetingMethods } from './engine/meetings.js';
+import { SecretMethods } from './engine/secrets.js';
 
 const ENV_LIMITS = {
   maxDepth: Number(process.env.APIARY_MAX_DEPTH || 2),     // lead = depth 0
@@ -63,13 +66,15 @@ const LIMIT_RANGE = { maxDepth: [0, 4], maxAgents: [1, 40], maxRounds: [0, 10], 
 const SPAWN_RE = /```apiary-spawn\s*([\s\S]*?)```/g;
 const SEND_RE = /```apiary-send\s*([\s\S]*?)```/g;
 const HIRE_RE = /```apiary-hire\s*([\s\S]*?)```/g;
-const TYPE_LABEL = { login: 'login', ssh: 'SSH login', token: 'API key or token' };
+export const TYPE_LABEL = { login: 'login', ssh: 'SSH login', token: 'API key or token' };
 const SECRET_RE = /```apiary-secret\s*([\s\S]*?)```/g;
 const NEWSECRET_RE = /```apiary-newsecret\s*([\s\S]*?)```/g;
 const PLAN_RE = /```apiary-plan\s*([\s\S]*?)```/g;
 const PROGRESS_RE = /```apiary-progress\s*([\s\S]*?)```/g;
 const INFRA_RE = /```apiary-infra\s*([\s\S]*?)```/g;
 const RUNBOOK_RE = /```apiary-runbook\s*([\s\S]*?)```/g;
+const STATUS_RE = /```apiary-status\s*([\s\S]*?)```/g;
+export const STATUS_STATES = ['done', 'working', 'blocked', 'needs-you'];
 // The AI telling us the model itself is unknown, retired or not allowed for this account.
 export const MODEL_GONE_RE = /(?:unknown|invalid|unsupported|unrecognized|retired|deprecated|discontinued) model|model[^.\n]{0,60}(?:not found|does not exist|doesn't exist|is not available|not supported|no longer (?:available|supported)|has been (?:retired|deprecated)|does not have access|not allowed)|model_not_found|you do not have access to (?:the )?model/i;
 const clean4000 = (t) => String(t ?? '').trim().slice(0, 4000);
@@ -89,7 +94,7 @@ function fitName(raw, max) {
 const MAX_LOG = 1000;
 const MSG_KEEP = 1000, MSG_ARCHIVE_ABOVE = 1500;   // per chat: above 1500 messages, all but the newest 1000 move to the archive
 const id8 = () => randomUUID().slice(0, 8);
-const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'agent';
+export const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'agent';
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 export const STAGES = { building: { label: 'Building', hint: 'Being made for the first time' }, maintenance: { label: 'Maintenance', hint: 'Finished. Fixes, security updates and small changes' }, closed: { label: 'Closed', hint: 'Finished for good. Kept, but not worked on' } };
@@ -136,6 +141,7 @@ export class Engine extends EventEmitter {
     this.tickets = new Tickets(store);
     this.repos = new Repos(store, () => this.connections.get('github'), path.join(path.dirname(store.file), 'repos'));
     this.userLeases = new Map(); // agentId -> Map(secret name -> username), same lifetime as leases
+    this.turnStatus = new Map(); // agentId -> the apiary-status the agent gave in its current turn
     this.msgRoom = new Map();  // agentId -> 'task:<id>' or 'ticket:<id>' while it works in that room
     this.projectFor = new Map(); // agentId -> project id, while a specialist is working on a project from another folder
     this.metaLeases = new Map(); // agentId -> { ENV_NAME: value } for the non-secret details of a lease (host, port, how to log in)
@@ -606,209 +612,6 @@ export class Engine extends EventEmitter {
     }
     return it;
   }
-  // ---- troubleshooting a device that is down ----
-  // One "case" per outage. You approve repairs once for the case; it closes after the device has been back up for 15 minutes.
-  _sshTarget(it) {
-    if (!this.vault.unlocked) return null;
-    for (const x of [it, it.parentId && this.infra.get(it.parentId)]) {
-      if (!x?.secret) continue;
-      const sec = this.vault.byName(x.secret), meta = sec && this.vault.list().find((m) => m.id === sec.id);
-      if (meta?.type === 'ssh') { const EV = envName(sec.name); return { item: x, name: sec.name, env: { [EV]: this.vault.value(sec.id), [`${EV}_USER`]: this.vault.user(sec.id), [`${EV}_HOST`]: meta.host || x.address, [`${EV}_PORT`]: String(meta.port || 22), [`${EV}_AUTH`]: meta.auth || 'password' } }; }
-    }
-    return null;
-  }
-  // ---- a support ticket for every outage you press Troubleshoot on: all the work is logged in it, and when it is solved it is kept as reference ----
-  // Work that was cut off by a restart is put back to a state you can act on, and the ticket says what happened.
-  _afterRestart() {
-    for (const tk of Object.values(this.store.data.tickets || {})) if (tk.status === 'working') {
-      tk.status = 'open'; tk.updatedAt = Date.now();
-      (tk.comments ||= []).push({ id: Math.random().toString(36).slice(2, 10), who: 'Apiary', text: 'Apiary restarted while this was being worked on, so the work stopped. Reply to carry on, or press Troubleshoot on the device again.', kind: 'note', at: Date.now() });
-    }
-    let changed = false;
-    for (const it of this.infra.items) if (it.trouble?.state === 'working') {
-      it.trouble.state = 'done'; changed = true;
-      const r = (it.trouble.report ||= { at: Date.now(), basic: { summary: '', checks: [] }, ai: '', manual: [], tried: [], couldnt: [], needYou: [] });
-      (r.couldnt ||= []).push('Apiary restarted in the middle of this, so it stopped. Press Troubleshoot to start again.');
-    }
-    if (changed) this.infra._save();
-  }
-  // The support ticket for this device while it is still being worked on, so the page can link to it instead of offering Troubleshoot again.
-  openTicket(it) { const tk = it?.trouble?.ticketId && this.tickets.all[it.trouble.ticketId]; return tk && (tk.status === 'open' || tk.status === 'working') ? { id: tk.id, num: tk.num } : null; }
-  _ticketOpen(it) {
-    const t = it.trouble; if (!t) return null;
-    let tk = t.ticketId && this.tickets.all[t.ticketId];
-    if (!tk) {
-      const refs = this._referenceFor(it);
-      tk = this.tickets.add({ title: `${it.name} is not reachable`, priority: 'high', description: `Opened automatically when you pressed Troubleshoot on ${it.name} (${it.type}${it.address ? ', ' + it.address : ''}). It was not answering${it.status?.detail ? `: ${it.status.detail}` : ''}. Everything the troubleshooter checks and does is logged below.${refs.length ? `\n\nSimilar problems solved before: ${refs.map((r) => `TK-${String(r.num).padStart(4, '0')}`).join(', ')}. They are tried first, to save time.` : ''}` });
-      t.ticketId = tk.id; t.ticketNum = tk.num; t.tlog = { tried: 0, couldnt: 0, cmds: 0, ai: false, need: false, outcome: false };
-      this.audit.add('ticket', { actor: 'Troubleshooter', action: `opened ticket TK-${String(tk.num).padStart(4, '0')} for ${it.name}` });
-    }
-    if (['resolved', 'closed'].includes(tk.status)) this.tickets.setStatus(tk.id, 'working');
-    else if (tk.status === 'open') this.tickets.setStatus(tk.id, 'working');
-    return tk;
-  }
-  // Writes whatever is new in the case into its ticket, so the ticket is the full record.
-  _ticketSync(it) {
-    const t = it.trouble, tk = t?.ticketId && this.tickets.all[t.ticketId]; if (!tk) return;
-    const L = (t.tlog ||= { tried: 0, couldnt: 0, cmds: 0, ai: false, need: false, outcome: false }), r = t.report || {}, post = (txt, kind = 'note') => this.tickets.comment(tk.id, r.by || 'Troubleshooter', this.vault.redact(txt), kind);
-    const tried = (r.tried || []).slice(L.tried); if (tried.length) { post(`Checked and tried:\n${tried.map((x) => '• ' + x).join('\n')}`); L.tried = r.tried.length; }
-    const cmds = (t.log || []).slice(L.cmds); if (cmds.length) { post(cmds.map((l) => `Ran: ${l.cmd} → ${l.code === 0 ? 'worked' : `failed (code ${l.code})`}${l.out ? `\n${l.out}` : ''}`).join('\n\n')); L.cmds = t.log.length; }
-    const couldnt = (r.couldnt || []).slice(L.couldnt); if (couldnt.length) { post(`Could not do:\n${couldnt.map((x) => '• ' + x).join('\n')}`); L.couldnt = r.couldnt.length; }
-    if (r.ai && !L.ai) { post(`Findings: ${r.ai}`); L.ai = true; }
-    if (r.needYou?.length && !L.need) { post(`Needs you:\n${r.needYou.map((x, i) => `${i + 1}. ${x}`).join('\n')}`); L.need = true; }
-    if (r.outcome && !L.outcome) { post(`Result: ${r.outcome}`); L.outcome = true; }
-  }
-  // Solved: the ticket is resolved and what worked is kept on it, so the same problem next time starts from the answer.
-  _ticketResolve(it, how) {
-    const t = it.trouble, tk = t?.ticketId && this.tickets.all[t.ticketId]; if (!tk || tk.status === 'resolved' || tk.status === 'closed') return;
-    this._ticketSync(it);
-    const r = t.report || {}, ran = (t.log || []).filter((l) => l.code === 0 && l.cmd).map((l) => l.cmd);
-    tk.reference = { deviceId: it.id, deviceName: it.name, type: it.type, symptom: String(r.basic?.summary || tk.title).slice(0, 300), found: String(r.ai || '').slice(0, 800), how: String(how).slice(0, 300), commands: ran.slice(0, 8), on: t.fixOn || 'device', at: Date.now() };
-    this.tickets.comment(tk.id, 'Troubleshooter', this.vault.redact(`Solved. ${how}${ran.length ? ` What worked: ${ran.join('; ')}.` : ''} Kept as reference, so if this happens again the fix is tried first.`), 'note');
-    this.tickets.setStatus(tk.id, 'resolved');
-  }
-  // Solved tickets about this device (or the same kind of device) with what worked, newest first.
-  _referenceFor(it) {
-    return Object.values(this.tickets.all).filter((x) => x.reference && x.status !== 'closed-ignore' && (x.reference.deviceId === it.id || x.reference.type === it.type)).sort((a, b) => b.reference.at - a.reference.at).slice(0, 3).map((x) => ({ num: x.num, ...x.reference }));
-  }
-  _knownFix(it) {
-    const r = this._referenceFor(it).find((x) => x.deviceId === it.id && x.commands?.length && x.commands.every(isSafeFix));
-    return r ? { commands: r.commands, why: `This fixed the same problem on ${new Date(r.at).toLocaleDateString()} (ticket TK-${String(r.num).padStart(4, '0')}).`, on: r.on === 'host' ? 'host' : 'device', num: r.num } : null;
-  }
-  async troubleshoot(id) {
-    const it = this.infra.get(id), bad = (status, message) => Object.assign(new Error(message), { status });
-    if (!it) throw bad(404, 'No such device');
-    if (this.troubling?.has(id)) return it;
-    await this.testDevice(id);
-    const now = Date.now(), up = !!it.status?.ok;
-    if (it.trouble && up && now - (it.status.since || now) >= UP_MS) { try { this._ticketResolve(it, `${it.name} has been reachable again for ${Math.round(UP_MS / 60000)} minutes.`); } catch { /* the ticket is only a record */ } delete it.trouble; }   // stable again: the case is over
-    if (up && !it.trouble) { it.trouble = { openedAt: now, state: 'done', healthy: true, report: { basic: { summary: `${it.name} is reachable and has been for ${Math.max(1, Math.round((now - (it.status.since || now)) / 60000))} minute(s). Nothing to fix.`, checks: [] } }, log: [] }; this.infra._save(); this.emit('event', { type: 'infra' }); return it; }
-    const t = (it.trouble ||= { openedAt: now, approved: false, log: [] });
-    t.healthy = false; t.state = 'working'; t.report = null;
-    if (!up) { try { this._ticketOpen(it); } catch { /* a ticket problem must not stop the repair */ } }
-    this.infra._save(); this.emit('event', { type: 'infra' });
-    (this.troubling ||= new Set()).add(id);
-    this._troubleRun(it).catch((e) => { t.state = 'done'; t.report = { ...(t.report || {}), error: this.vault.redact(String(e.message)) }; }).finally(() => { this.troubling.delete(id); try { this._troubleClose(it); } catch { /* record only */ } this.infra._save(); this.emit('event', { type: 'infra' }); });
-    return it;
-  }
-  // The case run is over: log the rest, then resolve the ticket when the device is back, or leave it open for you with what is needed.
-  _troubleClose(it) {
-    const t = it.trouble; if (!t?.ticketId) return;
-    this._ticketSync(it);
-    const tk = this.tickets.all[t.ticketId]; if (!tk) return;
-    if (it.status?.ok) this._ticketResolve(it, t.report?.outcome || t.report?.basic?.summary || `${it.name} is reachable again.`);
-    else if (tk.status === 'working') this.tickets.setStatus(tk.id, 'open');
-  }
-  // Wipes the steps and report so the device is clean again. Not while it is being looked at.
-  clearTrouble(id) {
-    const it = this.infra.get(id); if (!it) throw Object.assign(new Error('No such device'), { status: 404 });
-    if (this.troubling?.has(id)) throw Object.assign(new Error('It is still being looked at. Clear it when it has finished.'), { status: 409 });
-    delete it.trouble; this.infra._save(); this.emit('event', { type: 'infra' }); return it;
-  }
-  // Asks the machine this one runs on (the hypervisor or Docker host) what state it is in, using its saved login, and starts it if it is simply stopped.
-  async _hostCheck(it, report, t) {
-    const red = (x) => this.vault.redact(String(x)), ref = String(it.found?.key || ''), [tag, id] = [ref.split(':')[0], ref.slice(ref.indexOf(':') + 1)];
-    const cmds = { 'proxmox-vm': [`qm status ${id}`, `qm start ${id}`], 'proxmox-ct': [`pct status ${id}`, `pct start ${id}`], docker: [`docker ps -a`, `docker start ${id}`] }[tag];
-    const parent = it.parentId && this.infra.get(it.parentId);
-    if (!parent) { report.couldnt.push('This device is not placed inside a host on the map, so I could only check it from the network.'); return false; }
-    if (!cmds || !isSafeFix(cmds[0]) || !isSafeFix(cmds[1])) { report.couldnt.push(`I do not know how to ask ${parent.name} about this kind of machine, so I could only check it from the network.`); return false; }
-    const target = this._sshTarget(parent);
-    if (!target) { report.couldnt.push(this.vault.unlocked ? `I have no saved login for ${parent.name}, so I could not ask it what state ${it.name} is in.` : `The secrets vault is locked, so I could not use the saved login for ${parent.name}. Unlock it and press Troubleshoot again.`); return false; }
-    const run = (cmd) => (this.discoveryRun || sshRun)({ name: target.name, env: target.env, shell: 'sh', script: cmd + '\n', timeoutMs: 60000 });
-    const r = await run(cmds[0]), out = red((r.stdout || r.stderr || '').trim());
-    t.log.push({ at: Date.now(), cmd: cmds[0], code: r.code, out: out.slice(0, 600) });
-    const mine = tag === 'docker' ? out.split('\n').find((l) => new RegExp(`\\b${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(l)) || '' : out;
-    report.tried.push(`Asked ${parent.name} what state ${it.name} is in ("${cmds[0]}"): ${r.code === 0 ? (mine.split('\n')[0].slice(0, 120) || 'no answer') : 'that did not work'}.`);
-    if (r.code !== 0) { report.couldnt.push(`${parent.name} would not answer: ${out.split('\n')[0].slice(0, 140) || 'no reason given'}.`); return false; }
-    if (!/\b(stopped|exited|created|shut ?off)\b/i.test(mine)) return false;
-    // A machine that is simply stopped is started again straight away: starting never takes anything away.
-    this.audit.add('infra', { actor: 'Troubleshooter', action: `started ${it.name} (it was stopped)`, detail: cmds[1] });
-    const s = await run(cmds[1]);
-    t.log.push({ at: Date.now(), cmd: cmds[1], code: s.code, out: red((s.stdout || s.stderr || '').trim().slice(0, 600)) });
-    report.tried.push(`It was stopped, so I started it ("${cmds[1]}"): ${s.code === 0 ? 'done' : 'that did not work'}.`);
-    if (s.code !== 0) { report.couldnt.push(`Starting it failed: ${red((s.stderr || s.stdout || '').trim().split('\n')[0].slice(0, 140))}.`); return false; }
-    await new Promise((x) => setTimeout(x, Number(process.env.APIARY_FIX_WAIT_MS ?? 20000)));
-    await this.testDevice(it.id);
-    return !!it.status?.ok;
-  }
-  // Who investigates: the agent that mapped the device (it knows it best), else an infrastructure specialist, else the CEO.
-  async _troubleAgent(it) {
-    const live = Object.values(this.agents).filter((a) => !this._isProject(a) && !a.removed && a.provider && a.id !== 'interview');
-    const proposer = it.by && live.find((a) => a.name.toLowerCase() === String(it.by).toLowerCase());
-    if (proposer) return { agent: proposer, why: `${proposer.name} mapped this device and knows it best.` };
-    const re = /infra|devops|sysadmin|sre\b|network|systems|platform|server|home ?lab|operations|\bops\b/i;
-    const word = `${it.name} ${it.type} ${it.lib || ''}`.toLowerCase();
-    const spec = live.filter((a) => re.test(`${a.title || ''} ${a.role || ''}`)).sort((a, b) => (word.includes('network') || ['router', 'switch'].includes(it.type) ? /network/i.test(`${b.title} ${b.role}`) - /network/i.test(`${a.title} ${a.role}`) : 0))[0];
-    if (spec) return { agent: spec, why: `${spec.name} is the infrastructure specialist.` };
-    try { const g = await this.general(); return g ? { agent: g, why: 'No infrastructure specialist yet, so the CEO took it.' } : null; } catch { return null; }
-  }
-  async _troubleRun(it) {
-    const t = it.trouble, red = (x) => this.vault.redact(String(x));
-    const facts = await gatherFacts(this.infra, it, this.troubleProbe || {});
-    const report = t.report = { at: Date.now(), basic: basicAdvice(facts), ai: '', manual: [], tried: triedFromFacts(facts), couldnt: [], needYou: [] };
-    this.infra._save(); this.emit('event', { type: 'infra' });
-    try {
-      if (await this._hostCheck(it, report, t)) { report.outcome = `${it.name} is reachable again after I started it.`; report.basic = { summary: `${it.name} had simply stopped. I started it and it is back.`, checks: [] }; t.state = 'done'; return; }
-    } catch (e) { report.couldnt.push(`Checking the host failed: ${red(e.message).slice(0, 140)}.`); }
-    this.infra._save(); this.emit('event', { type: 'infra' });
-    const sync = () => { try { this._ticketSync(it); } catch { /* the ticket is only a record */ } };
-    sync();
-    const tryFix = async (fix) => {
-      const safe = fix.commands.filter(isSafeFix); report.manual = fix.commands.filter((c) => !isSafeFix(c)).map(red);
-      const target = fix.on === 'host' && it.parentId ? this._sshTarget(this.infra.get(it.parentId)) : this._sshTarget(it);
-      if (!safe.length || !target) { if (safe.length) report.manual.push(...safe.map(red)); report.note = safe.length ? 'Apiary has no SSH login it can use for these, so they are listed for you to run.' : ''; return 'skipped'; }
-      if (t.approved === undefined || t.approved === false) {
-        if (t.denied) { report.manual.push(...safe.map(red)); report.note = 'You declined repairs for this problem, so they are listed for you to run.'; return 'skipped'; }
-        const d = await this._ask(await this.general(), { kind: 'troubleshoot', ticketId: t.ticketId || undefined, title: `Let the troubleshooter try to fix ${it.name}`, detail: `It would run on ${target.item.name} (through its saved login):\n${safe.map((c) => '• ' + c).join('\n')}\n\nWhy: ${fix.why || 'to bring it back'}.\nOnly restarting or starting things, rebooting and read-only checks are ever allowed. You are asked once for this problem; it ends after ${it.name} has been back up for 15 minutes.` });
-        if (d.decision === 'deny') { t.denied = true; report.manual.push(...safe.map(red)); report.note = 'You declined, so the repairs are listed for you to run.'; return 'skipped'; }
-        t.approved = true; t.approvedAt = Date.now();
-      }
-      if (fix.on === 'host') t.fixOn = 'host';
-      this.audit.add('infra', { actor: 'Troubleshooter', action: `tried to repair ${it.name}`, detail: safe.join('; ') });
-      for (const cmd of safe) {
-        const r = await (this.discoveryRun || sshRun)({ name: target.name, env: target.env, shell: 'sh', script: cmd + '\n', timeoutMs: 60000 });
-        t.log.push({ at: Date.now(), cmd, code: r.code, out: red((r.stdout || r.stderr || '').trim().slice(0, 600)) });
-        this.infra._save(); this.emit('event', { type: 'infra' }); sync();
-      }
-      await new Promise((r) => setTimeout(r, Number(process.env.APIARY_FIX_WAIT_MS ?? 20000)));
-      await this.testDevice(it.id);
-      report.outcome = it.status?.ok ? `${it.name} is reachable again.` : `${it.name} is still not reachable after the repair. Follow the checks above.`;
-      return it.status?.ok ? 'up' : 'down';
-    };
-    // A fix that already worked for this device is tried first, with no AI call at all.
-    const known = this._knownFix(it);
-    if (known) {
-      report.tried.push(`Found a fix from an earlier ticket (TK-${String(known.num).padStart(4, '0')}) and tried it first, without asking the AI.`); sync();
-      const r = await tryFix(known); sync();
-      if (r === 'up') { report.outcome = `${it.name} is reachable again, using the fix from ticket TK-${String(known.num).padStart(4, '0')}.`; report.basic = { summary: `${it.name} had the same problem as before and the earlier fix worked.`, checks: [] }; return finish(); }
-      report.tried.push('That earlier fix did not work this time, so I looked into it from scratch.'); report.manual = []; report.note = ''; delete report.outcome; if (t.tlog) t.tlog.outcome = false; sync();
-    }
-    let fix = null;
-    try {
-      // The agent that knows this device investigates it: it has the device's notes, login and what it runs on.
-      const who = await this._troubleAgent(it);
-      report.by = who ? who.agent.name : ''; report.byWhy = who?.why || ''; this.infra._save(); this.emit('event', { type: 'infra' });
-      const facts2 = `Facts (read-only checks made from the Apiary computer just now):\n${JSON.stringify(facts)}`;
-      let text;
-      if (who && this.troubleViaAgent !== false) {
-        const refList = this._referenceFor(it).length ? `PAST SOLUTIONS (from earlier support tickets, so you do not start from zero):\n${this._referenceFor(it).map((r) => `- TK-${String(r.num).padStart(4, '0')} on ${r.deviceName}: ${r.symptom} Fix: ${r.how}${r.commands?.length ? ` (ran: ${r.commands.join('; ')})` : ''}`).join('\n')}\n\n` : '';
-        const brief = refList + `TROUBLESHOOTING REQUEST. The person pressed Troubleshoot on "${it.name}" (${it.type}${it.address ? ', ' + it.address : ''}) because it is ${it.status?.ok ? 'reported healthy but they want it checked' : 'not reachable or has a problem'}.\n\nYou know this device best, so investigate it properly like an engineer would, then report back. Look at: the service or VM itself (status, recent logs, disk, memory), the machine it runs on if it is a VM, container or service, and neighbouring devices on the Infrastructure map it depends on (network, DNS, storage). Use your saved logins for READ-ONLY checks only (status, logs, listings); change nothing yourself. Do the checking yourself: never ask the person to look at something you can look at with a login you have. Only list a step for the person when you genuinely cannot do it (no login, physical access, a power cable).\n\n${facts2}\n\n${TROUBLE_SYSTEM}\n\nAnswer in plain words for a non-expert, under exactly these four headings, each on its own line:\nTRIED: what you checked, one line each, with what you saw.\nFOUND: what is wrong and the evidence, plain explanation first.\nCOULD NOT: what you could not check and why (for example, no login for it). Write None if nothing.\nYOU NEED TO: only the steps a person must do. Write None if nothing.`;
-        text = await this.send(who.agent.id, brief, null, {});
-        if (!text || /^\(stopped\)/.test(text)) throw new Error('The agent gave no answer');
-      } else {
-        text = await this._oneShot(TROUBLE_SYSTEM, `${facts2}\n\nExplain what is probably wrong and what to check.`);
-      }
-      const pr = parseReport(stripFix(text));
-      if (pr) { report.tried.push(...pr.tried.map(red)); report.couldnt.push(...pr.couldnt.map(red)); report.needYou = pr.needYou.map(red); report.ai = red(pr.found); report.structured = true; } else report.ai = red(stripFix(text));
-      fix = parseFix(text);
-    } catch (e) { report.aiNote = 'No agent could investigate, so this is the built-in analysis only.'; }
-    this.infra._save(); this.emit('event', { type: 'infra' });
-    this.infra._save(); this.emit('event', { type: 'infra' }); sync();
-    if (!fix) return finish();
-    await tryFix(fix); sync();
-    return finish();
-    function finish() { t.state = 'done'; }
-  }
   async discover(id) {
     const host = this.infra.get(id), bad = (status, message) => Object.assign(new Error(message), { status });
     if (!host) throw bad(404, 'No such device');
@@ -1011,140 +814,7 @@ export class Engine extends EventEmitter {
     return this.profile(agentId);
   }
 
-  // ---------- team meetings ----------
-  // Everyone reports what they did, then everyone hears everyone else's report. Minutes are saved as Markdown.
-  async runMeeting(rootId, { since } = {}) {
-    const root = this.agents[rootId];
-    if (!root) throw httpErr(404, 'No such project');
-    const people = [root, ...this._roster(root)];
-    if (people.length < 2) throw httpErr(409, 'A meeting needs at least two people on the team');
-    const from = { id: 'meeting', name: 'Team meeting' };
-    const now = new Date(), date = now.toLocaleDateString('en-CA');
-    since = since || Math.max(this.meeting.last || 0, Date.now() - 7 * 86400000);
-    const label = (a) => `${a.name}${a.title ? ` (${a.title})` : ''}`;
-    const ask = (a, text) => this.send(a.id, text, from).then((t) => (t || '').trim() || '(no update)', (e) => `(no update: ${e.message})`);
-    const upd = await Promise.all(people.map((a) => {
-      const mine = this.memory.items.filter((m) => m.kind === 'episode' && m.agent === this._mkey(a) && m.ts >= since).slice(-8).map((m) => `- ${new Date(m.ts).toLocaleString()}: ${m.text.slice(0, 220)}`).join('\n');
-      return ask(a, `TEAM MEETING, update round (${date}). Tell the team in 3 to 6 short lines: what you did since ${new Date(since).toLocaleString()}, anything others must know (changes you made, decisions, risks), and anything you are blocked on or need from someone. Do not start new work and do not use apiary-send, apiary-assign or apiary-spawn.\n\nWhat Apiary recorded for you in that time:\n${mine || '(nothing recorded)'}`);
-    }));
-    const report = people.map((a, i) => `### ${label(a)}\n${upd[i]}`).join('\n\n');
-    const replies = await Promise.all(people.map((a) => ask(a, `TEAM MEETING, everyone's updates (${date}):\n\n${report}\n\nIn 1 to 3 lines: what affects your work, any conflict or gap you can see, and any follow-up you will take. If nothing, say "Noted."`)));
-    const follow = people.map((a, i) => `- **${label(a)}**: ${replies[i].replace(/\s+/g, ' ')}`).join('\n');
-    const md = `# Team meeting, ${date}\n\n${root.kind === 'general' ? 'Organisation' : `Project: ${root.name}`}\n\n## Updates\n\n${report}\n\n## Reactions and follow-ups\n\n${follow}\n`;
-    const file = orgfiles.writeMinutes(this._scope(root), date, this._redact(md));
-    this.memory.add({ kind: 'episode', agent: null, project: this._pkey(root), who: 'Team meeting', text: this._redact(`Team meeting ${date}. ${people.map((a, i) => `${a.name}: ${upd[i].replace(/\s+/g, ' ').slice(0, 160)}`).join(' | ')}`).slice(0, 1500) });
-    return { file, date, scope: this._scope(root) };
-  }
-  // Called every minute by the server: holds the meeting when the chosen time has passed.
-  async tickMeetings(now = new Date()) {
-    const m = this.meeting;
-    if (m.frequency === 'off') return null;
-    const [hh, mm] = m.time.split(':').map(Number);
-    const due = new Date(now); due.setHours(hh, mm, 0, 0);
-    if (m.frequency === 'weekly') { due.setDate(due.getDate() - ((due.getDay() - m.weekday + 7) % 7)); }
-    if (due > now) { if (m.frequency === 'daily') due.setDate(due.getDate() - 1); else due.setDate(due.getDate() - 7); }
-    if ((m.last || 0) >= due.getTime()) return null;
-    const since = m.last || due.getTime() - 86400000;
-    this.store.data.settings.meeting = { ...m, last: now.getTime() }; this.store.save();
-    const ran = [];
-    for (const root of Object.values(this.agents).filter((a) => !a.parentId && this.stageOf(a) !== 'closed')) {
-      if (this._roster(root).length < 1 || (root.kind !== 'general' && !this.memory.items.some((e) => e.project === this._pkey(root) && e.ts >= since))) continue;
-      try { ran.push(await this.runMeeting(root.id, { since })); } catch (e) { this._log(root, `! team meeting failed: ${e.message}`); }
-    }
-    return ran;
-  }
 
-  // ---------- secrets ----------
-  // MCP connectors this agent may use right now: a connected service whose login the person approved for this turn.
-  _connectorsFor(agent) {
-    const mp = this.leases.get(agent.id), out = {};
-    if (!mp) return out;
-    for (const it of this.infra.items) {
-      const lib = it.lib && libraryEntry(it.lib);
-      if (lib?.mcp && it.secret && mp.has(it.secret) && !out[lib.mcp.name]) out[lib.mcp.name] = { url: lib.mcp.url, envVar: envName(it.secret) };
-    }
-    return out;
-  }
-  _leaseEnv(agent) {
-    const mp = this.leases.get(agent.id);
-    const us = this.userLeases.get(agent.id);
-    return { ...(this.metaLeases.get(agent.id) || {}), ...(mp ? Object.fromEntries([...mp].map(([name, v]) => [envName(name), v])) : {}), ...(us ? Object.fromEntries([...us].map(([name, v]) => [envName(name) + '_USER', v])) : {}) };
-  }
-  // An agent asked for secrets with apiary-secret. Needs: vault unlocked, secret assigned to this agent, and the human's yes.
-  // An agent asks to save a secret it made. The person types the value on the approval card; the agent never sees it.
-  async _newSecret(agent, reqs, notes) {
-    for (const r of reqs.slice(0, 3)) {
-      if (this.vault.exists && this.vault.byName(r.name)) { notes.push(`There is already a secret called "${r.name}". Use it by name, or ask to save this one under another name.`); continue; }
-      const d = await this._ask(agent, { kind: 'newsecret', title: `${agent.name} wants to save a secret "${r.name}"`, detail: r.why || `A ${r.type} for ${agent.name}.`, secretName: r.name, secretType: r.type, username: r.username, host: r.host, port: r.port, auth: r.auth });
-      if (d.decision === 'deny') notes.push(`The person did not save "${r.name}"${d.note ? ': ' + d.note : ''}.`);
-      else notes.push(`The person saved "${r.name}" in the vault. Ask to use it by name when you need it.`);
-    }
-  }
-  async _secrets(agent, reqs, notes) {
-    for (const r of reqs) {
-      let it = this.vault.byName(r.name), picked = false;
-      if (!this.vault.unlocked) { notes.push(`The secrets vault is locked, so "${r.name}" is not available. Ask the human to unlock it (Secrets page).`); continue; }
-      if (!it && (agent.member || !agent.parentId) && this.vault.list().length) {
-        // No secret has that name: the person picks the right one from a list, once or always, instead of looking up names.
-        this._setStatus(agent, 'waiting');
-        this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for you to choose a secret' });
-        const d = await this._ask(agent, { kind: 'pickSecret', title: `${agent.name} needs a secret called "${r.name}"`, detail: `${r.why ? `Reason given: ${r.why}. ` : ''}No secret has that exact name. Choose the one it means, and whether it may use it once or always. Only names are shown here, never values.`, secret: r.name, choices: this.vault.list().map((x) => ({ id: x.id, name: x.name })) });
-        if (d.decision === 'deny') { this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `denied a secret for "${r.name}"` }); notes.push(`The human did not give you a secret for "${r.name}"${d.note ? ': ' + d.note : ''}. Do not look for it elsewhere.`); continue; }
-        it = Object.values(this.vault.data?.items || {}).find((x) => x.id === d.pick);
-        if (!it) { notes.push(`There is no secret called "${r.name}" that you can use.`); continue; }
-        picked = true;
-        notes.push(`The human chose the secret "${it.name}" for what you called "${r.name}". Ask for it by the name "${it.name}" from now on.`);
-        if (d.mode === 'always') this.vault.assign(it.id, this._mkey(agent), this._agentLabel(agent), 'always');
-      }
-      if (!it || !(agent.member || !agent.parentId)) { notes.push(`There is no secret called "${r.name}" that you can use.`); continue; }
-      const key = this._mkey(agent), asg = it.assigned?.[key] || it.assigned?.[agent.memKey || slug(agent.name)];   // the second is how it was assigned before projects were led by the CEO
-      // The CEO (and a project led by the CEO) may use any secret in the vault without a per-secret assignment. A secret you
-      // explicitly set to "ask" still asks. Everyone else is asked on the spot, and you give the final yes.
-      const ceoDefault = !asg && !picked && !agent.parentId && this._persona(agent).kind === 'general';
-      let asgd = asg || (picked ? { grant: 'ask' } : ceoDefault ? { grant: 'ceo' } : asg);
-      if (!asg && !picked && !ceoDefault) {
-        // Not assigned to this agent yet (for example you gave it to the CEO and the project's lead is asking). Ask the human on the spot.
-        this._setStatus(agent, 'waiting');
-        this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for your approval to use a secret' });
-        const d = await this._ask(agent, { kind: 'secret', title: `${agent.name} wants to use the secret "${it.name}"`, detail: `${it.name} is NOT assigned to ${agent.name} yet. "Allow once" lets it use the secret this one time. "Always allow" also gives it permanent access (you can take it away on the Secrets page).${r.why ? ` Reason given: ${r.why}` : ''}`, secret: it.name, unassigned: true });
-        if (d.decision === 'deny') { notes.push(`The human did not give you access to "${it.name}"${d.note ? ': ' + d.note : ''}. Do not look for it elsewhere.`); continue; }
-        if (d.mode === 'always') this.vault.assign(it.id, key, this._agentLabel(agent), 'always');
-        asgd = { grant: d.mode === 'always' ? 'always' : 'ask' };
-      }
-      let allowed = !asg || asg.grant === 'always';   // not assigned: the human just approved it above
-      if (!allowed) {
-        this._setStatus(agent, 'waiting');
-        this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for your approval to use a secret' });
-        const d = await this._ask(agent, { kind: 'secret', title: `${agent.name} wants to use the secret "${it.name}"`, detail: r.why ? `Reason given: ${r.why}` : 'No reason was given.', secret: it.name });
-        if (d.decision === 'deny') { this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `denied secret "${it.name}"` }); notes.push(`The human did not allow use of "${it.name}"${d.note ? ': ' + d.note : ''}.`); continue; }
-        allowed = true;
-        if (d.mode === 'always') this.vault.setGrant(it.id, key, 'always');
-      }
-      const val = this.vault.value(it.id);
-      if (val === null) { notes.push(`"${it.name}" could not be read.`); continue; }
-      (this.leases.get(agent.id) || this.leases.set(agent.id, new Map()).get(agent.id)).set(it.name, val);
-      const uname = this.vault.user(it.id);
-      if (uname) (this.userLeases.get(agent.id) || this.userLeases.set(agent.id, new Map()).get(agent.id)).set(it.name, uname);
-      this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `used secret "${it.name}"`, detail: asgd.grant === 'always' ? 'always allowed' : asgd.grant === 'ceo' ? 'CEO has access to every secret by default' : 'approved' });
-      this._log(agent, `🔑 using secret "${it.name}"${asgd.grant === 'always' ? ' (always allowed)' : asgd.grant === 'ceo' ? ' (CEO default access)' : ''}`);
-      const type = typeOf(it), EV = envName(it.name), meta = this.vault.list().find((x) => x.id === it.id) || {};
-      if (type === 'ssh') { const mm = this.metaLeases.get(agent.id) || this.metaLeases.set(agent.id, {}).get(agent.id); Object.assign(mm, { [`${EV}_HOST`]: meta.host, [`${EV}_PORT`]: String(meta.port || 22), [`${EV}_AUTH`]: meta.auth || 'password' }); }
-      if (type === 'ssh') notes.push(`"${it.name}" is an SSH login for ${uname}@${meta.host}:${meta.port || 22}. To use it run: apiary-ssh "${it.name}" -- <command on the server>   (leave out "-- <command>" for a shell). Add ssh options before the "--", for example -L 8080:localhost:80. The helper handles the ${meta.auth === 'key' ? 'private key' : 'password'} and the server's fingerprint for you. Do not call ssh, sshpass or ssh-keygen yourself, and never print the secret. It is available for this task only.`);
-      else if (type === 'token') notes.push(`The secret "${it.name}" (an API key or token) is available to your commands as the environment variable $${EV} for this task only. Use it in commands, for example in an Authorization header. Never print it, write it to a file or put it in your reply.`);
-      else notes.push(`The login "${it.name}" is available to your commands as the environment variable $${EV} (the password)${uname ? ` (the username is in $${EV}_USER)` : ''} for this task only. Use it in commands; never print it, write it to a file or put it in your reply.`);
-    }
-  }
-  // Tells an agent which secrets it may ask for (names only, never values) and, for a lead, who else holds which.
-  _secretsNote(agent) {
-    if (!this.vault.unlocked) return 'The secrets vault is locked right now. If a task needs a secret, tell the human to unlock it (Secrets page).\n';
-    const key = this._mkey(agent), items = this.vault.list(), holds = (x, k) => (x.assigned || []).some((a) => a.key === k), mine = items.filter((x) => holds(x, key));
-    let n = mine.length ? `Secrets assigned to you (ask for them by exactly this name): ${mine.map((x) => `"${x.name}" (${TYPE_LABEL[typeOf(x)]})`).join(', ')}.\n` : 'No secret is assigned to you yet.\n';
-    if (agent.kind === 'general' || !agent.parentId) {
-      const others = this.eligibleAgents().filter((e) => e.key !== key).map((e) => ({ e, names: items.filter((x) => holds(x, e.key)).map((x) => `"${x.name}"`) })).filter((o) => o.names.length);
-      if (others.length) n += `Secrets assigned to your teammates: ${others.map((o) => `${o.e.label}: ${o.names.join(', ')}`).join('; ')}. Hand the job to the teammate who holds the secret; they ask for it themselves.\n`;
-    }
-    return n;
-  }
   _clearLease(id) { this.leases.delete(id); this.userLeases.delete(id); this.metaLeases.delete(id); }
   // Who can be given a secret: the CEO, project leads and standing team members, by role (so renaming does not break access).
   _agentLabel(a) {
@@ -1425,6 +1095,7 @@ export class Engine extends EventEmitter {
       ? 'Your reply goes back to the agent that gave you this task, not to a human. Be concrete and concise: say what you did, what you found, and where any files are.\n'
       : 'Your replies go to the human you are working for. Be clear and concise.\n';
     s += 'If a message is marked "Message from teammate", your reply goes back to that teammate.\n';
+    s += '\nStatus: when a piece of work ends, say how it stands with ```apiary-status\n{"state":"done","reason":"one short line"}\n``` at the end of your reply. state is one of: done, working (more to do and you are carrying on), blocked (you cannot go on, say why), needs-you (you need the human to decide or do something; put the question in reason and up to 5 short answers in "choices"). Apiary uses it to move tasks and tickets, so the human does not have to guess.\n';
     if (this.memoryEnabled) s += 'You have a long-term memory, shown below as MEMORY when there is something to show. To keep something for next time, put ```apiary-remember\n{"text":"what to remember","scope":"agent"}\n``` in your reply (scope: "agent" for you alone, "project" for the whole team on this project, "global" for everyone). Save lasting facts, decisions and preferences, not chatter.\n';
     const roster = this._roster(this._teamRoot(agent));
     if (roster.length && !agent.parentId) {
@@ -2097,51 +1768,6 @@ export class Engine extends EventEmitter {
     return ask(reason ? `${name} stopped: ${reason}` : `${name} stopped and did not say why.`, ['Open this task and read the conversation to see what happened.', `Tell ${name} what to do next in the box on the task page, or press "Ask the agent to carry on".`, 'If the work is no longer needed, move the task to Done or delete it.']);
   }
 
-  // A ticket goes to the chosen agent, or to the CEO (who can pass it to the right specialist).
-  // Who is working on a ticket right now (by name) and which approvals are waiting for you because of it.
-  ticketLive(t) {
-    const ids = new Map(), add = (a, doing) => { if (a && !ids.has(a.id)) ids.set(a.id, { id: a.id, name: a.name, doing: doing || '' }); };
-    if (t.status === 'working') {
-      const root = this.tasks.byRef(`ticket:${t.id}`);
-      if (root) {
-        const walk = (task, depth) => { if (task.status === 'inprogress' && task.assignee) add(this.agents[task.assignee.id], task.title.replace(/^Ticket #\d+:\s*/, '').slice(0, 80)); if (depth < 6) this.tasks.list.filter((x) => x.parent === task.id).forEach((c) => walk(c, depth + 1)); };
-        walk(root, 0);
-      }
-      const dev = this.infra.items.find((i) => i.trouble?.ticketId === t.id && i.trouble.state === 'working');
-      if (dev) { const by = dev.trouble.report?.by, ag = by && Object.values(this.agents).find((a) => a.name.toLowerCase() === String(by).toLowerCase()); if (ag) add(ag, `checking ${dev.name}`); else ids.set('troubleshooter', { id: 'troubleshooter', name: 'The troubleshooter', doing: `checking ${dev.name}` }); }
-      if (!ids.size) add(this.ticketHandler(t), '');
-    }
-    const approvals = Object.values(this.store.data.approvals || {}).filter((a) => a.status === 'pending' && a.ticketId === t.id).map((a) => a.id);
-    return { workers: [...ids.values()], approvals };
-  }
-  ticketHandler(t) {
-    const given = t.assignee && this.agents[t.assignee];
-    if (given) return given;
-    return Object.values(this.agents).find((a) => a.kind === 'general');
-  }
-  async runTicket(id, extra = '') {
-    const t = this.tickets.get(id);
-    const agent = this.ticketHandler(t);
-    if (!agent) throw httpErr(409, 'There is no agent to handle this yet. Set up your CEO first.');
-    if (t.status === 'working') throw httpErr(409, 'An agent is already working on this ticket');
-    this.tickets.setStatus(id, 'working');
-    let task = this.tasks.byRef(`ticket:${id}`);
-    if (!task) task = this.tasks.add({ title: `Ticket #${t.num}: ${t.title}`, notes: t.description, status: 'inprogress', assignee: { id: agent.id, name: agent.name }, source: 'ticket', ref: `ticket:${id}`, labels: ['ticket'] });
-    else this.tasks.update(task.id, { status: 'inprogress' }, 'Apiary');
-    const thread = t.comments.map((c) => `${c.who}: ${c.text}`).join('\n\n');
-    const prompt = `Support ticket #${t.num} (priority ${t.priority}): ${t.title}\n\n${t.description || '(no more detail given)'}\n${thread ? `\nConversation so far:\n${thread}\n` : ''}${extra ? `\nNew message from the human:\n${extra}\n` : ''}\nWork on this now. Fix what you can yourself, or hand it to the right team member. Reply in plain, simple English. Begin your reply with RESOLVED: (what you did and what the human should check) or NEEDS HUMAN: (the one thing you need from the human).`;
-    const done = this.send(agent.id, prompt, null, { taskId: task.id }).then((text) => {
-      const resolved = /^\W*RESOLVED/i.test(text || '');
-      this.tickets.comment(id, agent.name, String(text || '(no reply)').replace(/^\W*(RESOLVED|NEEDS HUMAN):?\s*/i, ''), resolved ? 'resolution' : 'question');
-      this.tickets.setStatus(id, resolved ? 'resolved' : 'open');
-      this.tasks.update(task.id, { status: resolved ? 'done' : 'blocked', reason: resolved ? '' : 'Waiting for your answer' }, agent.name);
-    }).catch((e) => {
-      this.tickets.comment(id, 'Apiary', `The agent could not finish: ${e.message}`, 'error');
-      this.tickets.setStatus(id, 'open');
-      this.tasks.update(task.id, { status: 'blocked', reason: e.message }, 'Apiary');
-    });
-    return { started: true, agent: agent.name, done };
-  }
 
   async _commit(agent, label) {
     if (!agent.git && !agent.branch) return;
@@ -2180,7 +1806,9 @@ export class Engine extends EventEmitter {
     const stopped = this.stopped.has(agent.id);
     if (ok && !stopped) {
       const open = this.tasks.children(t).filter((k) => k.status !== 'done');
-      if (looksBlocked(text)) { this.tasks.update(t.id, { status: 'blocked', reason: clipText(String(text).replace(/\s+/g, ' ').trim(), 160) }, agent.name); return; }
+      const st = this.turnStatus.get(agent.id);
+      if (st ? st.state === 'blocked' || st.state === 'needs-you' : looksBlocked(text)) { this.tasks.update(t.id, { status: 'blocked', reason: clipText(st?.reason || String(text).replace(/\s+/g, ' ').trim(), 160) }, agent.name); return; }
+      if (st?.state === 'working') { t.log.push({ at: Date.now(), text: `${agent.name} is still working on it${st.reason ? ': ' + clipText(st.reason, 120) : ''}` }); this.store.save(); return; }
       if (open.length) { t.log.push({ at: Date.now(), text: `${agent.name} replied, but ${open.map((k) => k.code).join(', ')} ${open.length > 1 ? 'are' : 'is'} not finished yet, so this stays open` }); this.store.save(); return; }
       this.tasks.update(t.id, { status: 'done' }, agent.name); this.audit.add('task', { actor: agent.name, project: this._pname(agent), action: `closed ${t.code}`, detail: this.tasks.all[t.id].closure });
     }
@@ -2192,7 +1820,8 @@ export class Engine extends EventEmitter {
     // Work for a standalone task or a ticket is kept in that room: it does not show in the agent's chat (the general chat for the CEO).
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
     const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
-    try { const r = await this._converseRun(agent, userText, from, opts.images); this._closeWork(w, agent, true, null, r); return r; }
+    this.turnStatus.delete(agent.id);
+    try { const r = await this._converseRun(agent, userText, from, opts.images); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
     finally { this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
   }
@@ -2206,9 +1835,10 @@ export class Engine extends EventEmitter {
         const raw = await this._exec(agent, prompt, round === 0 ? images : []);
         const mem = parseRemember(raw);
         if (this.memoryEnabled) for (const n of mem.notes) this.memory.add({ kind: 'note', text: this._redact(n.text), who: agent.name, agent: n.scope === 'agent' ? this._mkey(agent) : null, project: n.scope === 'project' ? this._room(agent) : null });
-        const { clean, spawns, sends, assigns, hires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors } = parseSpawns(mem.clean);
+        const { clean, spawns, sends, assigns, hires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status } = parseSpawns(mem.clean);
         final = clean || final;
-        if (clean) this._msg(agent, { role: 'agent', text: clean });
+        if (status) this.turnStatus.set(agent.id, status);
+        if (clean) this._msg(agent, { role: 'agent', text: clean, ...(status ? { status } : {}) });
         if (tasks.length) this._agentTasks(agent, tasks);
         if (infra.length) this._infra(agent, infra);
         for (const rb of runbooks) { try { const r = this.runbooks.propose(agent.name, this._pname(agent), rb); this._msg(agent, { role: 'system', text: `Saved the runbook "${r.title}" as a draft for you to review (Runbooks page).` }); } catch (e) { this._msg(agent, { role: 'system', text: `Runbook not saved: ${e.message}`, error: true }); } }
@@ -2649,7 +2279,13 @@ export function cleanPhases(list) {
   return out;
 }
 export function parseSpawns(reply) {
-  const newSecrets = [], spawns = [], sends = [], assigns = [], hires = [], secrets = [], tasks = [], plans = [], progress = [], infra = [], runbooks = [], errors = [];
+  const newSecrets = [], spawns = [], sends = [], assigns = [], hires = [], secrets = [], tasks = [], plans = [], progress = [], infra = [], runbooks = [], errors = [], statuses = [];
+  // How the work stands, said plainly instead of guessed from the wording: {"state":"done|working|blocked|needs-you","reason":"...","choices":["..."]}
+  reply = reply.replace(STATUS_RE, (_, body) => {
+    try { const o = JSON.parse(body.trim()); const state = String(o.state || o.status || '').toLowerCase(); if (!STATUS_STATES.includes(state)) errors.push(`An apiary-status block needs "state": one of ${STATUS_STATES.join(', ')}.`); else statuses.push({ state, reason: String(o.reason || '').slice(0, 300), choices: [].concat(o.choices || []).map((c) => String(c).slice(0, 60)).filter(Boolean).slice(0, 5) }); }
+    catch (err) { errors.push(`An apiary-status block was not valid JSON (${err.message}).`); }
+    return '';
+  });
   reply = reply.replace(PLAN_RE, (_, body) => {
     try {
       const o = JSON.parse(body.trim()), ph = cleanPhases(o.phases);
@@ -2739,7 +2375,7 @@ export function parseSpawns(reply) {
     }
     return '';
   }).replace(/\n{3,}/g, '\n\n').trim();
-  return { clean, spawns, sends, assigns, hires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors };
+  return { clean, spawns, sends, assigns, hires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status: statuses.at(-1) || null };
 }
 
 const clipText = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
@@ -2787,3 +2423,13 @@ export function fallbackInterview(answers, force = false) {
   const overview = answers.map((a) => `**${a.q}** ${a.a}`).join('\n\n');
   return { done: true, overview, team: team.slice(0, 6) };
 }
+
+// Parts of the Engine that live in their own files (src/engine/*.js): their methods become Engine methods.
+function useMethods(target, ...sources) {
+  for (const src of sources) for (const k of Object.getOwnPropertyNames(src.prototype)) if (k !== 'constructor') {
+    if (Object.prototype.hasOwnProperty.call(target.prototype, k)) throw new Error(`Engine already has ${k}`);
+    Object.defineProperty(target.prototype, k, Object.getOwnPropertyDescriptor(src.prototype, k));
+  }
+}
+useMethods(Engine, SupportMethods, MeetingMethods, SecretMethods);
+

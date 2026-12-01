@@ -1,0 +1,53 @@
+// Real-browser checks of the pages that are easy to break with layout changes: the map, support tickets and chat.
+// Needs Playwright and a Chromium (CI installs them; Apiary itself has no dependencies). Skips itself when they are missing.
+//   node test/browser.smoke.mjs                         uses Playwright's own Chromium
+//   CHROME_PATH=/usr/bin/google-chrome node test/...     uses that browser instead
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { setup } from './harness.mjs';
+
+let chromium;
+try { ({ chromium } = await import('playwright')); } catch {
+  try { ({ chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || '/opt/npm-tools/node_modules/playwright')); } catch { console.log('browser smoke: Playwright is not installed, skipped'); process.exit(0); }
+}
+const { engine, call, base, done } = await setup('apiary-browser');
+engine.store.data.settings.onboardingDone = true;
+const browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), args: ['--no-sandbox'] });
+const page = await browser.newPage({ viewport: { width: 1300, height: 900 } });
+const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
+const open = async (hash) => { await page.goto(base + '/' + hash); await page.waitForTimeout(900); await page.keyboard.press('Escape'); await page.waitForTimeout(200); };
+const overlaps = (v) => { const out = []; for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) { const [a, b] = [v[i], v[j]]; if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) out.push([a.n, b.n]); } return out; };
+
+try {
+  // map: dragging one box onto another never leaves them on top of each other, and it is remembered
+  for (const n of ['Alpha', 'Bravo', 'Charlie']) await call('/api/infra', 'POST', { name: n, type: 'service' });
+  await open('#/infrastructure/map');
+  const boxes = () => page.evaluate(() => [...document.querySelectorAll('.mapsvg .node')].map((g) => { const r = g.getBoundingClientRect(); return { n: g.textContent.slice(0, 6), x: r.x, y: r.y, w: r.width, h: r.height }; }));
+  const before = await boxes(); assert.equal(before.length, 3, 'three boxes on the map');
+  const [a, b] = before;
+  await page.mouse.move(a.x + a.w / 2, a.y + a.h - 6); await page.mouse.down();
+  await page.mouse.move(b.x + b.w / 2 + 8, b.y + b.h - 4, { steps: 12 }); await page.mouse.up(); await page.waitForTimeout(400);
+  const after = await boxes();
+  assert.ok(Math.abs(after.find((x) => x.n === a.n).x - b.x) < 30, 'the dragged box stays where it was dropped');
+  assert.deepEqual(overlaps(after), [], 'no boxes overlap');
+  assert.ok(await page.evaluate(() => localStorage.getItem('apiary.map.offsets')), 'the move is remembered');
+
+  // support tickets: a chat, newest at the bottom, line breaks kept, code on black, one ticket opens alone
+  const tk = (await call('/api/tickets', 'POST', { title: 'Smoke ticket', description: 'SHA: abc123\n\n\nExpires Sunday\nsecond line\n\n```bash\nsystemctl restart nginx\n```', run: false })).body;
+  for (let i = 0; i < 12; i++) await call(`/api/tickets/${tk.id}/comment`, 'POST', { text: `Reply ${i} with enough words to wrap a little in the bubble.`, run: false });
+  await open(`#/tickets/${tk.id}`);
+  const t = await page.evaluate(() => {
+    const c = document.querySelector('.tk-chat'), first = document.querySelector('.tk-msg .rich');
+    return { form: !!document.querySelector('input[aria-label="Ticket title"]'), atBottom: c ? c.scrollHeight - c.scrollTop - c.clientHeight < 4 : false, html: first?.innerHTML || '', code: getComputedStyle(document.querySelector('.tk-msg .codeblock')).backgroundColor, mineRight: getComputedStyle(document.querySelector('.tk-msg.you')).alignSelf };
+  });
+  assert.equal(t.form, false, 'no new-ticket form when one ticket is opened');
+  assert.ok(t.atBottom, 'the chat shows the newest message');
+  assert.match(t.html, /<p><b>SHA:<\/b> abc123<\/p><p>Expires Sunday<br>second line<\/p>/, 'paragraphs and line breaks are kept');
+  assert.equal(t.code, 'rgb(13, 17, 23)', 'code is on black'); assert.equal(t.mineRight, 'flex-end', 'your messages are on the right');
+
+  // dashboard and devices load without errors
+  await open('#/'); await open('#/infrastructure');
+  assert.deepEqual(errors, [], 'no errors in the page');
+  console.log('browser smoke checks passed');
+} finally { await browser.close(); }
+done();

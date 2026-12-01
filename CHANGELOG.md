@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.89.0
+
+- Changed: agents now say how their work stands with an apiary-status block (done, still working, blocked, or needs you), instead of Apiary guessing from how a reply starts. Tasks and tickets close or wait correctly even when the wording is unusual, and when an agent needs you, its own answer choices appear as buttons in the chat. Replies without the block are read the old way.
+- Changed: a fix saved from an earlier ticket is replayed only for the same kind of problem (for example "nothing is listening" versus "no answer at all"). A different problem gets a fresh look.
+- Internal: the engine is split into smaller files (troubleshooting and tickets, secrets, team meetings), with a check that each part imports everything it uses.
+- Tests: a real-browser check of the map, support tickets and dashboard now runs in CI.
+
 ## 0.88.0
 
 - Fixed: a restart no longer leaves a support ticket stuck on "working" or a device stuck on "Troubleshooting…". The ticket goes back to open and says Apiary restarted; reply or press Troubleshoot to carry on.

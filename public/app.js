@@ -576,9 +576,11 @@ function pageProject(leadId, general = false) {
     if (S.stream[a.id]) list.push(bubble('them', a.name, colourOf(a.id), '', S.stream[a.id]));
     for (const ap of pending().filter((x) => x.projectId === leadId)) list.push(approvalCard(ap));
     { const msgs = S.msgs[a.id] || [], last = msgs[msgs.length - 1];
-      if (last && last.role === 'agent' && !S.stream[a.id] && a.status === 'idle' && !pending().some((x) => x.projectId === leadId) && asksForDecision(last.text)) {
+      if (last && last.role === 'agent' && !S.stream[a.id] && a.status === 'idle' && !pending().some((x) => x.projectId === leadId) && (last.status ? last.status.state === 'needs-you' : asksForDecision(last.text))) {
         const reply = guard(async (text) => { forceBottom = true; setTimeout(() => { forceBottom = false; }, 4000); await api(`/api/agents/${a.id}/messages`, 'POST', { text }); drawMsgs(); });
-        list.push(h('div', { class: 'quick-reply', role: 'group', 'aria-label': `Answer ${a.name}` },
+        const ch = last.status?.choices || [];
+        list.push(ch.length ? h('div', { class: 'quick-reply', role: 'group', 'aria-label': `Answer ${a.name}` }, ...ch.map((c, k) => h('button', { class: 'btn' + (k ? '' : ' primary'), onclick: () => reply(c) }, c)),
+          h('button', { class: 'btn', onclick: () => { if (input) { input.placeholder = 'Tell the agent what you want instead…'; input.focus(); } } }, 'Other…')) : h('div', { class: 'quick-reply', role: 'group', 'aria-label': `Answer ${a.name}` },
           h('button', { class: 'btn primary', onclick: () => reply('Approved. Please go ahead.') }, 'Approve'),
           h('button', { class: 'btn danger', onclick: () => reply('Denied. Please do not do this, and stop here.') }, 'Deny'),
           h('button', { class: 'btn', onclick: () => { if (input) { input.placeholder = 'Tell the agent what you want instead…'; input.focus(); } } }, 'Other…')));

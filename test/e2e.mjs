@@ -3231,5 +3231,12 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   delete engine.store.data.settings.goneModels;
 }
 
+// ---- glass themes: no blur on every small card (that made scrolling flicker) ----
+{
+  const css = fsRead(new URL('../public/themes.css', import.meta.url), 'utf8');
+  const blurred = css.split('\n').filter((l) => /backdrop-filter:blur\(22px\) saturate\(1\.7\)/.test(l) && !/thememenu/.test(l)).join('\n');
+  assert.ok(blurred.includes('.side') && !/\.card\b|\.cb-bub|\.tcard|\.approval|\.team\b/.test(blurred), 'only the big surfaces blur');
+}
+
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

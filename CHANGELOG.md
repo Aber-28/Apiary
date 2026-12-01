@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.79.1
+
+- Fixed: the page flickering while scrolling (the Team panel, the plan, the Approvals page). In the glass themes every card, message and panel blurred what was behind it, and Chrome repainted dozens of them on each scroll step. Only the sidebar, top bar and dialogs blur now; the rest are slightly more solid. If you still see flicker, tell me which theme and browser you use.
+
 ## 0.79.0
 
 - New: Claude Fable 5.2 is offered in the model list. Before, a Claude account without an API key only saw three built-in names.

@@ -19,3 +19,7 @@ The tests start a real server and exercise: the delegation and message parsers, 
 ## Documentation
 
 The `docs/` folder is the source of the GitBook site (`docs/SUMMARY.md` is the table of contents). Edit it here; GitBook Git Sync publishes it (`gitbook-docs.yaml` maps this folder to the site).
+
+## Tests
+
+`npm test` runs every test file, each in its own process, a few at a time (`test/run.mjs`). `npm test -- telegram` (or `node test/run.mjs telegram`) runs only the files whose name contains that word. New areas get their own `test/<area>.test.mjs` file built on `test/harness.mjs`, which gives each file a fresh data folder, an engine using the mock AI, and a server.

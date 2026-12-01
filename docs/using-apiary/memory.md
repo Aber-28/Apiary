@@ -35,3 +35,5 @@ The general chat is a conference room. Each project is its own room, and so is e
 An agent's own notes (things you told it to always remember) follow it everywhere. Notes saved for a project stay in that project.
 
 When an agent is asked about something that was worked on in another room, it is told only **who** worked on it and in which room. It can ask that agent directly, without needing your approval. It does not see the other room's chat or memory.
+
+The chat follows the same rule. When an agent works on a standalone task or a support ticket, the conversation is kept with that task (on its page) or in the ticket, not in the agent's own chat. The CEO's general chat only shows what you said to it there.

@@ -6,6 +6,7 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, chmodSync, mkdirSync, unlinkSync } from 'node:fs';
 import { randomBytes, randomUUID, scryptSync, createCipheriv, createDecipheriv, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
+import { loadJson } from './safefile.js';
 
 const PARAMS = { N: 1 << 15, r: 8, p: 1, maxmem: 128 * 1024 * 1024 };
 const CHECK = 'apiary-vault-ok';
@@ -60,7 +61,7 @@ export class Vault {
     this.file = file; this.keyFile = keyFile;
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     this.data = null; this.key = null; this.values = new Map(); this.users = new Map(); this._fails = 0;
-    if (existsSync(file)) { try { this.data = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { console.error('Could not read the vault file:', e.message); } }
+    this.data = loadJson(file, null);
     this.autoProblem = '';
     this._tryAuto();
   }

@@ -11,6 +11,7 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, chmodSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { loadJson } from './safefile.js';
 
 const DAY = 86400000;
 const KEEP_RAW_DAYS = 90;
@@ -28,9 +29,7 @@ export class Memory {
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     this.items = [];
     this._t = null;
-    if (existsSync(file)) {
-      try { this.items = JSON.parse(readFileSync(file, 'utf8')).items || []; } catch (e) { console.error('Could not read memory file, starting empty:', e.message); }
-    }
+    this.items = loadJson(file, { items: [] })?.items || [];
     this.compact();
   }
   save() { clearTimeout(this._t); this._t = setTimeout(() => this.flush(), 300); }

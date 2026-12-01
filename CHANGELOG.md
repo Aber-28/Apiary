@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.88.0
+
+- Fixed: a restart no longer leaves a support ticket stuck on "working" or a device stuck on "Troubleshooting…". The ticket goes back to open and says Apiary restarted; reply or press Troubleshoot to carry on.
+- Fixed: a damaged data file (for example after a power cut during a save) is never overwritten. It is kept aside as "<name>.damaged-<time>", the last good copy is used, and the Health page tells you. This covers the main data, memory, infrastructure and the secrets vault.
+- Fixed: approvals that expire because Apiary restarted now lose their buttons in Telegram too.
+- Fixed: an approval shows inside a support ticket only when it comes from the work for that ticket, not just from the same agent.
+- Fixed: a standalone task and a support ticket are now rooms for chat as well as memory. The conversation about them stays on the task's page (or in the ticket) and no longer shows in the CEO's general chat.
+- Changed: long chats stay fast. Above 1,500 messages, older ones move to an archive file. The chat shows the newest messages, and "Show earlier messages" loads older ones, including from the archive.
+- Tests: each new area now has its own test file, and the test runner runs the files side by side.
+
 ## 0.87.1
 
 - Fixed: the line breaks and paragraphs you type in a ticket reply stay as you typed them, instead of running together on one line.

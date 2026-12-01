@@ -11,7 +11,7 @@
 import { EventEmitter } from 'node:events';
 import { randomUUID, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { readFileSync, mkdirSync, realpathSync, existsSync, statSync, readdirSync, writeFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, mkdirSync, realpathSync, existsSync, statSync, readdirSync, writeFileSync, unlinkSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { providers, which } from './providers.js';
 import { HOME } from './store.js';
@@ -87,6 +87,7 @@ function fitName(raw, max) {
   return { name: cut.trim(), cut: true };
 }
 const MAX_LOG = 1000;
+const MSG_KEEP = 1000, MSG_ARCHIVE_ABOVE = 1500;   // per chat: above 1500 messages, all but the newest 1000 move to the archive
 const id8 = () => randomUUID().slice(0, 8);
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'agent';
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
@@ -135,18 +136,51 @@ export class Engine extends EventEmitter {
     this.tickets = new Tickets(store);
     this.repos = new Repos(store, () => this.connections.get('github'), path.join(path.dirname(store.file), 'repos'));
     this.userLeases = new Map(); // agentId -> Map(secret name -> username), same lifetime as leases
+    this.msgRoom = new Map();  // agentId -> 'task:<id>' or 'ticket:<id>' while it works in that room
     this.projectFor = new Map(); // agentId -> project id, while a specialist is working on a project from another folder
     this.metaLeases = new Map(); // agentId -> { ENV_NAME: value } for the non-secret details of a lease (host, port, how to log in)
     this.leases = new Map();   // agentId -> Map(secret name -> value), only for the turn that was approved
     for (const a of Object.values(store.data.agents)) if (a.status !== 'idle') a.status = 'idle'; // interrupted by a restart
     for (const a of Object.values(store.data.agents)) if (!a.parentId && a.role === 'Lead agent') a.role = `Leads the ${a.name} project`; // older projects get the clearer wording
     this.seedTeams();
-    for (const r of Object.values(store.data.approvals)) if (r.status === 'pending') r.status = 'expired'; // nobody is waiting any more
+    const expired = []; for (const r of Object.values(store.data.approvals)) if (r.status === 'pending') { r.status = 'expired'; expired.push(r); } // nobody is waiting any more
+    // ...so their Telegram messages lose the buttons too (shortly, once the vault and Telegram are ready)
+    if (expired.length) setTimeout(() => { for (const r of expired) this.telegram?._settled(r).catch(() => {}); }, Number(process.env.APIARY_SETTLE_MS ?? 8000)).unref?.();
+    this._afterRestart();
+    try { this.archiveMessages(); } catch { /* best effort */ }
+    setInterval(() => { try { this.archiveMessages(); } catch { /* best effort */ } }, 6 * 3600e3).unref?.();
   }
 
   get agents() { return this.store.data.agents; }
   get defs() { return this.store.data.defs; }
   messages(id) { return (this.store.data.messages[id] ||= []); }
+  // Chat history is kept forever, but only the recent part lives in the main data file (which is rewritten on every change).
+  // Older messages move to archive/<agent>.jsonl, one per line, and the page loads them when you scroll back.
+  archiveMessages(keep = MSG_KEEP, over = MSG_ARCHIVE_ABOVE) {
+    let moved = 0;
+    for (const [id, list] of Object.entries(this.store.data.messages)) {
+      if (list.length <= over) continue;
+      const old = list.splice(0, list.length - keep);
+      try { mkdirSync(path.join(HOME, 'archive'), { recursive: true, mode: 0o700 }); appendFileSync(path.join(HOME, 'archive', `${id.replace(/[^\w-]/g, '')}.jsonl`), old.map((m) => JSON.stringify(m)).join('\n') + '\n', { mode: 0o600 }); moved += old.length; }
+      catch (e) { list.unshift(...old); console.error('Could not archive old messages:', e.message); }
+    }
+    if (moved) this.store.save();
+    return moved;
+  }
+  // A page of chat: the newest `limit` messages (outside any task or ticket room), or the ones before `before` (a timestamp), reaching into the archive.
+  messagePage(id, { before = 0, limit = 300, room = null } = {}) {
+    const keepIt = (m) => (room ? m.room === room : !m.room);
+    let list = this.messages(id).filter(keepIt);
+    if (before) list = list.filter((m) => m.ts < before);
+    if (list.length < limit && (before || !this.messages(id).length || list.length === this.messages(id).filter(keepIt).length)) {
+      try {
+        const f = path.join(HOME, 'archive', `${id.replace(/[^\w-]/g, '')}.jsonl`);
+        if (existsSync(f)) { const arch = readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((m) => m && keepIt(m) && (!before || m.ts < before)); list = [...arch, ...list]; }
+      } catch { /* archive is best effort */ }
+    }
+    const page = list.slice(-limit);
+    return { messages: page, more: list.length > page.length };
+  }
   logs(id) { return (this.store.data.logs[id] ||= []); }
   tree(rootId) {
     const out = [];
@@ -188,9 +222,16 @@ export class Engine extends EventEmitter {
     return Object.values(this.store.data.approvals).sort((a, b) => b.createdAt - a.createdAt).map((r) => ({ ...r, archived: r.status !== 'pending' && (r.decidedAt || r.createdAt) < cut }));
   }
   _needsApproval(agent) { return this.rootOf(agent).approvals !== false; }
+  // The support ticket an agent's current work belongs to, if any: its task, or a task above it, came from a ticket.
+  _ticketOfWork(agent) {
+    let t = this.tasks.list.find((x) => x.id === this.curTask.get(agent.id));
+    for (let n = 0; t && n < 8; n++) { if (String(t.ref || '').startsWith('ticket:')) return t.ref.slice(7); t = t.parent ? this.tasks.list.find((x) => x.id === t.parent) : null; }
+    return null;
+  }
   _ask(agent, fields, ctx = {}) {
     const id = id8();
-    const rec = this._approvalNo({ id, agentId: agent.id, agentName: agent.name, projectId: this.rootOf(agent).id, status: 'pending', createdAt: Date.now(), ...fields });
+    const tkt = fields.ticketId ? null : this._ticketOfWork(agent);
+    const rec = this._approvalNo({ id, agentId: agent.id, agentName: agent.name, projectId: this.rootOf(agent).id, status: 'pending', createdAt: Date.now(), ...(tkt ? { ticketId: tkt } : {}), ...fields });
     const rule = this.policy.match({ kind: fields.kind, title: fields.title, secret: fields.secret, project: rec.projectId, agent: agent.id, command: ctx.command });
     if (rule) {   // one of your rules decides, so nobody is asked
       const allow = rule.action === 'allow';
@@ -314,9 +355,19 @@ export class Engine extends EventEmitter {
   // The room an agent is working in: the general chat, one project, or one standalone task. Each room has its own memory.
   _room(a) {
     const r = this.rootOf(a); if (r.kind !== 'general') return this._pkey(a);
-    const tid = this.curTask.get(a.id), t = tid && this.tasks.list.find((x) => x.id === tid);
-    return t && !t.project && t.source === 'human' ? `task:${t.id}` : this._pkey(a);
+    return this.msgRoom.get(a.id) || this._roomOfTask(this.tasks.all[this.curTask.get(a.id)]) || this._pkey(a);
   }
+  // A standalone task (made by you, not in a project) and a support ticket are rooms of their own. Subtasks belong to the room of the task above them.
+  _roomOfTask(t) {
+    for (let n = 0; t && n < 10; n++) {
+      if (String(t.ref || '').startsWith('ticket:')) return `ticket:${t.ref.slice(7)}`;
+      if (!t.parent) return !t.project && t.source === 'human' ? `task:${t.id}` : null;
+      t = this.tasks.all[t.parent];
+    }
+    return null;
+  }
+  // The chat for one room: every message any agent wrote while working in it, oldest first.
+  roomMessages(room) { const out = []; for (const list of Object.values(this.store.data.messages)) for (const m of list) if (m.room === room) out.push(m); return out.sort((a, b) => a.ts - b.ts); }
   _roomName(key) {
     if (String(key).startsWith('task:')) return this.tasks.list.find((x) => x.id === key.slice(5))?.title || 'a task';
     const r = Object.values(this.agents).find((x) => !x.parentId && x.kind !== 'general' && this._pkey(x) === key); return r ? `project ${r.name}` : 'another room';
@@ -567,6 +618,20 @@ export class Engine extends EventEmitter {
     return null;
   }
   // ---- a support ticket for every outage you press Troubleshoot on: all the work is logged in it, and when it is solved it is kept as reference ----
+  // Work that was cut off by a restart is put back to a state you can act on, and the ticket says what happened.
+  _afterRestart() {
+    for (const tk of Object.values(this.store.data.tickets || {})) if (tk.status === 'working') {
+      tk.status = 'open'; tk.updatedAt = Date.now();
+      (tk.comments ||= []).push({ id: Math.random().toString(36).slice(2, 10), who: 'Apiary', text: 'Apiary restarted while this was being worked on, so the work stopped. Reply to carry on, or press Troubleshoot on the device again.', kind: 'note', at: Date.now() });
+    }
+    let changed = false;
+    for (const it of this.infra.items) if (it.trouble?.state === 'working') {
+      it.trouble.state = 'done'; changed = true;
+      const r = (it.trouble.report ||= { at: Date.now(), basic: { summary: '', checks: [] }, ai: '', manual: [], tried: [], couldnt: [], needYou: [] });
+      (r.couldnt ||= []).push('Apiary restarted in the middle of this, so it stopped. Press Troubleshoot to start again.');
+    }
+    if (changed) this.infra._save();
+  }
   // The support ticket for this device while it is still being worked on, so the page can link to it instead of offering Troubleshoot again.
   openTicket(it) { const tk = it?.trouble?.ticketId && this.tickets.all[it.trouble.ticketId]; return tk && (tk.status === 'open' || tk.status === 'working') ? { id: tk.id, num: tk.num } : null; }
   _ticketOpen(it) {
@@ -1320,7 +1385,8 @@ export class Engine extends EventEmitter {
   }
   _msg(agent, m) {
     if (typeof m.text === 'string') m = { ...m, text: this._redact(m.text) };
-    const msg = { id: id8(), ts: Date.now(), ...m };
+    const room = m.room === undefined ? this.msgRoom.get(agent.id) : m.room;
+    const msg = { id: id8(), ts: Date.now(), ...m, ...(room ? { room } : {}) };
     this.messages(agent.id).push(msg);
     this.emit('event', { type: 'message', agentId: agent.id, message: msg });
     this.store.save();
@@ -1589,7 +1655,7 @@ export class Engine extends EventEmitter {
         const res = await run.run({
           agent: cur, prompt, system: cur.switchedFrom && this.handoverOn ? system + this.handover.switchNote(agent.id, label(cur.switchedFrom)) : system, images, dirs: [...this.repos.dirsFor(agent), ...this._projectDirs(agent), ...(this.handoverOn ? [this.handover.dir] : []), ...(images.length ? [this.images.dir] : [])], signal: rctl.signal, approval: bridge, connectors: this._connectorsFor(agent),
           history: agent.history || [], conn: cur.method === 'api' ? this.connections.get(cur.provider) : null,
-          onText: (text) => { ping(); this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text) }); },
+          onText: (text) => { ping(); const room = this.msgRoom.get(agent.id); this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text), ...(room ? { room } : {}) }); },
           onActivity: (text) => { ping(); this.emit('event', { type: 'activity', agentId: agent.id, text }); },
           onLog: (line) => { ping(); this._log(agent, line); }, env: this._leaseEnv(agent),
         });
@@ -2045,7 +2111,7 @@ export class Engine extends EventEmitter {
       if (dev) { const by = dev.trouble.report?.by, ag = by && Object.values(this.agents).find((a) => a.name.toLowerCase() === String(by).toLowerCase()); if (ag) add(ag, `checking ${dev.name}`); else ids.set('troubleshooter', { id: 'troubleshooter', name: 'The troubleshooter', doing: `checking ${dev.name}` }); }
       if (!ids.size) add(this.ticketHandler(t), '');
     }
-    const approvals = Object.values(this.store.data.approvals || {}).filter((a) => a.status === 'pending' && (a.ticketId === t.id || ids.has(a.agentId))).map((a) => a.id);
+    const approvals = Object.values(this.store.data.approvals || {}).filter((a) => a.status === 'pending' && a.ticketId === t.id).map((a) => a.id);
     return { workers: [...ids.values()], approvals };
   }
   ticketHandler(t) {
@@ -2064,7 +2130,7 @@ export class Engine extends EventEmitter {
     else this.tasks.update(task.id, { status: 'inprogress' }, 'Apiary');
     const thread = t.comments.map((c) => `${c.who}: ${c.text}`).join('\n\n');
     const prompt = `Support ticket #${t.num} (priority ${t.priority}): ${t.title}\n\n${t.description || '(no more detail given)'}\n${thread ? `\nConversation so far:\n${thread}\n` : ''}${extra ? `\nNew message from the human:\n${extra}\n` : ''}\nWork on this now. Fix what you can yourself, or hand it to the right team member. Reply in plain, simple English. Begin your reply with RESOLVED: (what you did and what the human should check) or NEEDS HUMAN: (the one thing you need from the human).`;
-    const done = this.send(agent.id, prompt, null).then((text) => {
+    const done = this.send(agent.id, prompt, null, { taskId: task.id }).then((text) => {
       const resolved = /^\W*RESOLVED/i.test(text || '');
       this.tickets.comment(id, agent.name, String(text || '(no reply)').replace(/^\W*(RESOLVED|NEEDS HUMAN):?\s*/i, ''), resolved ? 'resolution' : 'question');
       this.tickets.setStatus(id, resolved ? 'resolved' : 'open');
@@ -2123,9 +2189,12 @@ export class Engine extends EventEmitter {
   async _converse(agent, userText, from, opts = {}) {
     const w = this._openWork(agent, userText, from, opts);
     if (opts.replyTo) this.replyTurns.add(agent.id);
+    // Work for a standalone task or a ticket is kept in that room: it does not show in the agent's chat (the general chat for the CEO).
+    const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
+    const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
     try { const r = await this._converseRun(agent, userText, from, opts.images); this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
-    finally { this.replyTurns.delete(agent.id); }
+    finally { this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
   }
   async _converseRun(agent, userText, from, images = []) {
     this.stopped.delete(agent.id);

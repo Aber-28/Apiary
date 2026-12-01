@@ -1,7 +1,7 @@
 import { infraMap as buildInfraMap } from './map.js';
 // Apiary web UI: vanilla JS, no build step. All text is inserted with textContent (never innerHTML),
 // so agent output can never inject markup.
-const S = { agents: [], providers: [], limits: {}, defs: [], approvals: [], approvalsDefault: true, onboardingDone: true, defaultProvider: '', conns: null, msgs: {}, logs: {}, stream: {}, activity: {}, sel: null, tab: 'chat', open: {}, version: '' };
+const S = { agents: [], providers: [], limits: {}, defs: [], approvals: [], approvalsDefault: true, onboardingDone: true, defaultProvider: '', conns: null, msgs: {}, msgsMore: {}, logs: {}, stream: {}, activity: {}, sel: null, tab: 'chat', open: {}, version: '' };
 const $ = (s) => document.querySelector(s);
 const view = $('#view');
 let page = null; // { update?() } for the current route
@@ -301,14 +301,14 @@ function connectEvents() {
       S.agents = S.agents.filter((a) => a.id !== ev.id);
       if (S.sel === ev.id) S.sel = null;
     } else if (ev.type === 'message') {
-      (S.msgs[ev.agentId] ||= []).push(ev.message);
+      if (!ev.message.room) (S.msgs[ev.agentId] ||= []).push(ev.message);   // work in a task or ticket room is not part of the agent's chat
       if (ev.message.role === 'agent') delete S.stream[ev.agentId];
     } else if (ev.type === 'approval') {
       const i = S.approvals.findIndex((a) => a.id === ev.approval.id);
       if (i >= 0) S.approvals[i] = ev.approval; else S.approvals.unshift(ev.approval);
       updateBadge(); renderSide();
       if (ev.approval.status === 'pending' && document.hidden) try { new Notification('Apiary needs your approval', { body: ev.approval.title }); } catch { /* not allowed */ }
-    } else if (ev.type === 'delta') S.stream[ev.agentId] = (S.stream[ev.agentId] || '') + ev.text;
+    } else if (ev.type === 'delta') { if (!ev.room) S.stream[ev.agentId] = (S.stream[ev.agentId] || '') + ev.text; }
     else if (ev.type === 'runbook') { S.runbookDrafts = ev.drafts; renderSide(); }
     else if (ev.type === 'health') { S.health = { level: ev.level, count: ev.count }; renderSide(); }
     else if (ev.type === 'activity') S.activity[ev.agentId] = ev.text;
@@ -503,7 +503,7 @@ function providerPicker(a) {
 }
 
 async function ensureMsgs(id) {
-  if (!S.msgs[id]) S.msgs[id] = await api(`/api/agents/${id}/messages`);
+  if (!S.msgs[id]) { const p = await api(`/api/agents/${id}/messages?page=1`); S.msgs[id] = p.messages; S.msgsMore[id] = p.more; }
   if (!S.logs[id]) S.logs[id] = await api(`/api/agents/${id}/logs`);
 }
 
@@ -584,6 +584,11 @@ function pageProject(leadId, general = false) {
           h('button', { class: 'btn', onclick: () => { if (input) { input.placeholder = 'Tell the agent what you want instead…'; input.focus(); } } }, 'Other…')));
       } }
     if (!list.length) list.push(h('div', { class: 'empty' }, 'Nothing here yet.'));
+    if (S.msgsMore[a.id] && S.msgs[a.id]?.length) list.unshift(h('div', { style: 'text-align:center;margin:6px 0 12px' }, h('button', { class: 'btn', onclick: guard(async () => {
+      const first = S.msgs[a.id][0], h0 = msgsEl.scrollHeight, top0 = msgsEl.scrollTop;
+      const p = await api(`/api/agents/${a.id}/messages?page=1&before=${first.ts}`); S.msgs[a.id] = [...p.messages, ...S.msgs[a.id]]; S.msgsMore[a.id] = p.more; drawMsgs();
+      msgsEl.scrollTop = msgsEl.scrollHeight - h0 + top0;   // stay where you were reading
+    }) }, 'Show earlier messages')));
     msgsEl.replaceChildren(...list);
     if (near) msgsEl.scrollTop = msgsEl.scrollHeight;
     if (liveEl) liveEl.replaceChildren(...(a.status === 'working' || a.status === 'waiting' ? [h('span', { class: 'dot work pulse' }), S.activity[a.id] || (a.status === 'waiting' ? 'Waiting for sub-agents…' : 'Working…')] : []));
@@ -1853,7 +1858,7 @@ async function pageTask(id) {
         h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel)),
       t.subtasks?.length ? h('div', { class: 'card', style: 'max-width:760px;margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, t.subtasks.map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`)))) : null,
       t.log?.length ? h('details', { style: 'max-width:760px' }, h('summary', {}, 'History'), h('ul', { class: 'hint' }, (order.newest ? t.log.slice().reverse() : t.log.slice()).map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null);
-    const msgs = who ? ((await api(`/api/agents/${who.id}/messages`).catch(() => [])) || []) : [];
+    const msgs = (await api(`/api/tasks/${t.id}/messages`).catch(() => [])) || [];
     const latest = msgs.filter((m) => m.role !== 'system' || !/^Stopped|^Created sub-agent/.test(m.text || '')).slice(-14);
     const shown = order.newest ? latest.slice().reverse() : latest;
     convo.replaceChildren(shown.length ? h('ol', { class: 'hint', style: 'list-style:none;padding:0;margin:0' }, shown.map((m) => h('li', { style: 'margin:8px 0' }, h('small', { class: 'hint', style: 'display:block' }, m.ts ? new Date(m.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''), h('b', {}, m.role === 'user' ? 'You' : (who?.name || 'Agent')), rich((m.text || '').slice(0, 4000))))) : h('p', { class: 'hint' }, who ? 'No conversation with this agent yet.' : 'Assign someone to this task to see their conversation here.'));

@@ -251,6 +251,11 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
       if (url.pathname === '/api/tasks' && req.method === 'POST') return json(res, 201, engine.createTask(await readBody(req)));
       if (req.method === 'GET' && url.pathname === '/api/tasks/agents') return json(res, 200, engine.assignable());
       if (req.method === 'POST' && (r = m(/^\/api\/tasks\/([\w-]+)\/start$/))) return json(res, 202, engine.startTask(r[1]));
+      if (req.method === 'GET' && (r = m(/^\/api\/tasks\/([\w-]+)\/messages$/))) {
+        const t = engine.tasks.get(r[1]), room = engine._roomOfTask(t);
+        if (room) return json(res, 200, engine.roomMessages(room).slice(-300));
+        const who = t.assignee && engine.agents[t.assignee.id]; return json(res, 200, who ? engine.messagePage(who.id).messages : []);
+      }
       if ((r = m(/^\/api\/tasks\/([\w-]+)$/))) {
         if (req.method === 'GET') { const t = engine.tasksView().find((x) => x.id === r[1]); if (!t) throw Object.assign(new Error('No such task'), { status: 404 }); return json(res, 200, t); }
         if (req.method === 'PUT') return json(res, 200, engine.updateTask(r[1], await readBody(req)));
@@ -610,7 +615,7 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
       if ((r = m(/^\/api\/agents\/([\w-]+)\/messages$/))) {
         const id = r[1];
         if (!engine.agents[id]) throw Object.assign(new Error('No such agent'), { status: 404 });
-        if (req.method === 'GET') return json(res, 200, engine.messages(id));
+        if (req.method === 'GET') { const p = engine.messagePage(id, { before: Number(url.searchParams.get('before')) || 0, limit: Math.min(1000, Number(url.searchParams.get('limit')) || 300) }); return url.searchParams.get('page') ? json(res, 200, p) : json(res, 200, p.messages); }
         if (req.method === 'POST') {
           const b = await readBody(req);
           if (!b.text?.trim() && !b.images?.length) throw Object.assign(new Error('Empty message'), { status: 400 });

@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
 import { byId as libraryEntry } from './library.js';
+import { loadJson } from './safefile.js';
 
 export const TYPES = {
   router: 'Router or firewall', switch: 'Switch or access point', proxmox: 'Proxmox or hypervisor', server: 'Server or computer', vm: 'Virtual machine',
@@ -20,7 +21,7 @@ const clean = (v, n) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().
 export class Infra {
   constructor(file) {
     this.file = file; this.items = [];
-    try { if (existsSync(file)) this.items = JSON.parse(readFileSync(file, 'utf8')).items || []; } catch (e) { console.error('Could not read the infrastructure file:', e.message); }
+    this.items = loadJson(file, { items: [] })?.items || [];
   }
   _save() {
     mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });

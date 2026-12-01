@@ -20,7 +20,7 @@ export class Tickets {
   }
   comment(id, who, text, kind = 'note') {
     const t = this.get(id); text = clean(text, 8000); if (!text) throw err(400, 'Write a message');
-    t.comments.push({ at: Date.now(), who, text, kind }); t.comments = t.comments.slice(-60); t.updatedAt = Date.now(); this.store.save(); return t;
+    t.comments.push({ at: Date.now(), who, text, kind }); t.comments = t.comments.slice(-200); t.updatedAt = Date.now(); this.store.save(); return t;
   }
   setStatus(id, status) { const t = this.get(id); if (!TICKET_STATUSES.includes(status)) throw err(400, 'Unknown status'); t.status = status; t.updatedAt = Date.now(); this.store.save(); return t; }
   update(id, p = {}) {

@@ -56,3 +56,7 @@ Another tab answered it, or Apiary restarted. Message the agent again to continu
 
 ## An agent could not message a teammate
 Read the note it received: the name may not exist in this project, the teammate may be waiting for it (use `"wait":false`), or the project reached its message limit (**Agents → Delegation rules**).
+
+## A data file was damaged
+
+If Apiary cannot read one of its data files when it starts (often after a power cut during a save), it never overwrites it. It renames the file to `<name>.damaged-<time>` in the data folder (`~/.apiary`), uses the last good copy (`<name>.bak`) if there is one, and shows a warning on the Health page. If something is missing, restore a backup from Settings > Backups.

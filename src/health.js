@@ -2,6 +2,7 @@
 // A check runs every few minutes (and on demand). It also probes the devices on the map, so a device that
 // stops answering turns red by itself.
 import { statfsSync, existsSync } from 'node:fs';
+import { damaged } from './safefile.js';
 import path from 'node:path';
 
 const GB = (n) => (n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + ' GB' : Math.round(n / 1e6) + ' MB');
@@ -20,6 +21,8 @@ export class Health {
       if (pct < 0.05 || free < 1e9) out.push({ id: 'disk', level: 'err', title: 'The disk is almost full', problem: `Only ${GB(free)} is free (${Math.round(pct * 100)}%). Apiary and its agents stop working when the disk is full.`, fix: 'Free some space: delete old backups, close projects you no longer need, or clear downloads. Then check again.', link: '#/backups' });
       else if (pct < 0.15 || free < 5e9) out.push({ id: 'disk', level: 'warn', title: 'The disk is getting full', problem: `${GB(free)} is free (${Math.round(pct * 100)}%).`, fix: 'Plan to free some space soon: old backups, finished projects and downloads are the usual culprits.', link: '#/backups' });
     } catch { /* not readable here */ }
+    // a data file that could not be read at start-up: kept aside, never overwritten
+    for (const d of damaged) out.push({ id: 'damaged-' + d.file, level: d.restored ? 'warn' : 'err', title: `${d.file} could not be read`, problem: `It was damaged (often a power cut during a save). Apiary kept it as ${d.kept} in its data folder${d.restored ? ' and is using the last good copy, so recent changes may be missing' : ' and found no good copy, so it started that part empty'}.`, fix: d.restored ? 'Check that your recent work is there. If something is missing, restore a backup (Settings > Backups).' : 'Restore a backup (Settings > Backups), or send the kept file to support. Nothing was deleted.', link: '#/backups' });
     // devices on the map
     for (const it of e.infra.items) {
       if (!it.status || it.status.ok) continue;

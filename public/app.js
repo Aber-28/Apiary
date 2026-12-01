@@ -86,6 +86,8 @@ const stageOf = (a) => a.stage || 'building';
 const stagePill = (a) => h('span', { class: 'pill ' + STAGES[stageOf(a)][2], title: STAGES[stageOf(a)][1] }, STAGES[stageOf(a)][0]);
 const pill = (status) => { const [c, t] = STATUS[status] || ['', status]; return h('span', { class: 'pill ' + c }, t); };
 const PNAME = { claude: 'Claude', codex: 'Codex', mock: 'Mock' };
+// The model an agent runs on; empty means the AI's own default.
+const modelOf = (a) => a.model || 'Default model';
 const pending = () => S.approvals.filter((a) => a.status === 'pending');
 const pendingCount = () => pending().length;
 function updateBadge() { document.title = pendingCount() ? `(${pendingCount()}) Apiary` : 'Apiary'; }
@@ -453,7 +455,7 @@ function pageProjects() {
       ls.length ? Object.keys(STAGES).map((k) => { const g = ls.filter((a) => stageOf(a) === k); if (!g.length) return null;
         const grid = h('div', { class: 'grid' }, g.map((a) => h('a', { class: 'card', href: `#/project/${a.id}`, style: 'display:block' },
         h('div', { class: 'kv', style: 'justify-content:space-between' }, h('b', {}, a.name), h('span', { class: 'kv' }, stagePill(a), pill(a.status))),
-        h('p', { class: 'hint', style: 'margin:8px 0' }, `${PNAME[a.provider] || a.provider} · ${a.method === 'api' ? 'Web' : 'Terminal'} · ${kidsOf(a.id).length} sub-agents`), h('div', { class: 'hint' }, `Responsible: ${ownerOf(a)?.name || 'not set'}`),
+        h('p', { class: 'hint', style: 'margin:8px 0' }, `${PNAME[a.provider] || a.provider} · ${modelOf(a)} · ${kidsOf(a.id).length} sub-agents`), h('div', { class: 'hint' }, `Responsible: ${ownerOf(a)?.name || 'not set'}`),
         a.git ? h('div', { class: 'mono hint' }, a.git.branch) : h('div', { class: 'hint' }, 'Plain folder'),
         a.plan ? (() => { const st = planStats(a.plan); return h('div', { style: 'margin-top:10px' }, bar(st.pct, `${a.name} progress`), h('small', { class: 'hint' }, `${st.pct}% · ${st.current ? `Phase ${st.index} of ${st.phases}: ${st.current.title}` : 'All phases done'}`)); })() : null,
         h('div', { class: 'hint', style: 'margin-top:6px' }, `Started ${ago(a.createdAt)}`))));
@@ -524,7 +526,7 @@ function pageProject(leadId, general = false) {
     const a = sel(), l = S.agents.find((x) => x.id === leadId) || lead;
     el.head.replaceChildren(...[
       h('a', { class: 'btn only-small chat-back', href: '#/projects', 'aria-label': 'Back to all projects' }, '‹ All chats'),
-      h('div', { class: 't' }, h('h1', {}, a.name), h('div', { class: 'hint' }, `${!a.parentId && !a.kind && !a.member ? `Led by ${ownerOf(a)?.name || 'your CEO'}` : a.role || ''} · ${PNAME[a.provider] || a.provider} · ${a.method === 'api' ? 'Web' : 'Terminal'}`, a.git ? h('span', { class: 'mono' }, ` · ${a.git.branch}`) : '')),
+      h('div', { class: 't' }, h('h1', {}, a.name), h('div', { class: 'hint' }, `${!a.parentId && !a.kind && !a.member ? `Led by ${ownerOf(a)?.name || 'your CEO'}` : a.role || ''} · ${PNAME[a.provider] || a.provider} · ${modelOf(a)}`, a.git ? h('span', { class: 'mono' }, ` · ${a.git.branch}`) : '')),
       !a.parentId && a.plan ? (() => { const st = planStats(a.plan); return h('a', { class: 'chip s-inprogress', href: '#', onclick: (e) => { e.preventDefault(); S.tab = 'plan'; drawTabs(); drawBody(); }, 'aria-label': `Project ${st.pct} percent done. Open the plan` }, `${st.pct}% done`); })() : null,
       pill(a.status),
       h('button', { class: 'btn only-small ch-toggle', 'aria-expanded': String(el.head.classList.contains('more')), onclick: () => { el.head.classList.toggle('more'); drawHead(); } }, el.head.classList.contains('more') ? 'Hide details' : 'Details'),
@@ -1231,8 +1233,8 @@ function pageAgents() {
     const rows = [], hide = (a) => S.orgDone && !a.parentId && a.kind !== 'general'; // with a CEO set up, a project's own lead is the CEO, so it is not listed again
     const walk = (a, d) => { if (!hide(a)) rows.push([a, d, hide(a.parentId ? rootOf(a) : a) ? rootOf(a) : null]); kidsOf(a.id).forEach((k) => walk(k, hide(a) ? 0 : d + 1)); }; S.agents.filter((a) => !a.parentId).sort((a, b) => (b.kind === 'general') - (a.kind === 'general') || a.createdAt - b.createdAt).forEach((l) => walk(l, 0));
     view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'All agents'), h('p', { class: 'sub-title' }, S.orgDone ? `${rows.length} ${rows.length === 1 ? 'agent' : 'agents'}.` : `${S.agents.length} agents across ${S.agents.filter((a) => !a.parentId).length} ${S.agents.filter((a) => !a.parentId).length === 1 ? 'group' : 'groups'}.`))),
-      rows.length ? h('div', { class: 'card scroll-x', style: 'padding:0' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Name', 'Role', 'AI', 'Via', 'Status', 'Branch'].map((t) => h('th', {}, t)))),
-        h('tbody', {}, rows.map(([a, d, proj]) => h('tr', {}, h('td', { style: `padding-left:${16 + d * 22}px` }, h('a', { href: `#/project/${rootOf(a).id}`, onclick: () => (S.sel = a.id), style: 'font-weight:600' }, a.name)), h('td', { class: 'hint' }, a.role, proj ? ` · Project: ${proj.name}` : ''), h('td', {}, PNAME[a.provider] || a.provider), h('td', {}, a.method === 'api' ? 'Web' : 'Terminal'), h('td', {}, pill(a.status)), h('td', { class: 'mono hint' }, a.git?.branch || '—')))))) : h('div', { class: 'card empty' }, 'No agents yet.'));
+      rows.length ? h('div', { class: 'card scroll-x', style: 'padding:0' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Name', 'Role', 'AI', 'Model', 'Status', 'Branch'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, rows.map(([a, d, proj]) => h('tr', {}, h('td', { style: `padding-left:${16 + d * 22}px` }, h('a', { href: `#/project/${rootOf(a).id}`, onclick: () => (S.sel = a.id), style: 'font-weight:600' }, a.name)), h('td', { class: 'hint' }, a.role, proj ? ` · Project: ${proj.name}` : ''), h('td', {}, PNAME[a.provider] || a.provider), h('td', { class: 'mono' }, modelOf(a)), h('td', {}, pill(a.status)), h('td', { class: 'mono hint' }, a.git?.branch || '—')))))) : h('div', { class: 'card empty' }, 'No agents yet.'));
   };
   draw(); page = { update: (ev) => ['agent', 'removed'].includes(ev.type) && draw() };
 }

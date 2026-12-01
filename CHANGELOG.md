@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.93.1
+
+- Changed: the agents table (and the agent headers) show which model each agent uses, instead of "Terminal". An agent on the AI's own default shows "Default model".
+
 ## 0.93.0
 
 - New: **Best AI for each role** (Settings, Appearance). One click goes through all your agents and shows the AI (Claude or Codex) and model that suit each one's job: code and infrastructure work to Codex, planning, writing and judgement to Claude, and a stronger or lighter model by how demanding the work is. You see every change with its reason, untick any you do not want, and apply. Busy agents are skipped. Nothing changes until you apply.

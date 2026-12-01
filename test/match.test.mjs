@@ -36,5 +36,9 @@ await check('the settings page has the review-and-apply card', async () => {
   const { readFileSync } = await import('node:fs'); const ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('function matchCard') && ui.includes("'Review the team'") && ui.includes("'Apply selected'") && ui.includes('matchCard(),'));
 });
+await check('the agents table shows each agent\'s model instead of "Terminal"', async () => {
+  const { readFileSync } = await import('node:fs'); const ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.ok(ui.includes("['Name', 'Role', 'AI', 'Model', 'Status', 'Branch']") && ui.includes('modelOf(a)') && !ui.includes("a.method === 'api' ? 'Web' : 'Terminal'"));
+});
 console.log('match checks passed');
 done();

@@ -3370,7 +3370,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 }
 
 { const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes('#/tickets/${d.ticket.id}') && ui.includes('#/tickets/${i.ticket.id}') && /\\^#\\\\\/tickets\\\\\/\(/.test(ui.replace(/\\/g, '\\\\')) || ui.includes('pageTickets(m[1])'), 'the button becomes a link to its ticket'); }
-{ const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes('← All tickets') && ui.includes('one || (focus && !loaded) ? null'), 'opening one ticket hides the new-ticket form'); }
+{ const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes('← All tickets') && ui.includes('openId || (focus && !loaded) ? null'), 'opening one ticket hides the new-ticket form'); }
 { const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes('function workerLine') && ui.includes('tk-approval') && !ui.includes('An agent is working on this'), 'the ticket names the agents and shows approvals inside it'); }
 { const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes("rich(text, '', true)") && ui.includes("buf.join(keep ? '\\n' : ' ')") && ui.includes('const names = (ws || []).map((w) => w.name);'), 'ticket replies keep their line breaks and the worker line is just the name'); }
 console.log('all e2e checks passed');

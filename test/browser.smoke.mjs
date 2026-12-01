@@ -38,12 +38,12 @@ try {
   await open(`#/tickets/${tk.id}`);
   const t = await page.evaluate(() => {
     const c = document.querySelector('.tk-chat'), first = document.querySelector('.tk-msg .rich');
-    return { form: !!document.querySelector('input[aria-label="Ticket title"]'), atBottom: c ? c.scrollHeight - c.scrollTop - c.clientHeight < 4 : false, html: first?.innerHTML || '', code: getComputedStyle(document.querySelector('.tk-msg .codeblock')).backgroundColor, mineRight: getComputedStyle(document.querySelector('.tk-msg.you')).alignSelf };
+    return { form: !!document.querySelector('input[aria-label="Ticket title"]'), atBottom: c ? c.scrollHeight - c.scrollTop - c.clientHeight < 4 : false, html: first?.innerHTML || '', code: getComputedStyle(document.querySelector('.tk-msg .codeblock')).backgroundColor, mineRight: (() => { const m = document.querySelector('.tk-msg.you').getBoundingClientRect(), c = document.querySelector('.tk-chat').getBoundingClientRect(), o = document.querySelector('.tk-msg:not(.you)')?.getBoundingClientRect(); return c.right - m.right < 30 && (!o || o.left - c.left < 30); })() };
   });
   assert.equal(t.form, false, 'no new-ticket form when one ticket is opened');
   assert.ok(t.atBottom, 'the chat shows the newest message');
   assert.match(t.html, /<p><b>SHA:<\/b> abc123<\/p><p>Expires Sunday<br>second line<\/p>/, 'paragraphs and line breaks are kept');
-  assert.equal(t.code, 'rgb(13, 17, 23)', 'code is on black'); assert.equal(t.mineRight, 'flex-end', 'your messages are on the right');
+  assert.equal(t.code, 'rgb(13, 17, 23)', 'code is on black'); assert.ok(t.mineRight, 'your messages are on the right, the agents\' on the left');
 
   // dashboard and devices load without errors; a tested device shows its history strip and the automatic setting
   const alpha = (await call('/api/infra')).body.items.find((x) => x.name === 'Alpha'); await call(`/api/infra/${alpha.id}/test`, 'POST', {});

@@ -3214,5 +3214,22 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.ok(rsrc.includes('pids.map') , 'the weekly report splits tokens by AI');
 }
 
+// ---- models that are gone leave the lists; new Claude models are offered ----
+{
+  const { MODEL_GONE_RE } = await import('../src/engine.js');
+  for (const m of ['The model gpt-9 does not exist or you do not have access to it', 'Error: unknown model: foo', 'model_not_found', 'The model `x` has been deprecated']) assert.ok(MODEL_GONE_RE.test(m), m);
+  assert.ok(!MODEL_GONE_RE.test('Rate limit reached for requests') && !MODEL_GONE_RE.test('Connection reset'));
+  const keepKnown = engine.connections._known; engine.connections._known = {};
+  assert.ok(engine.connections.known('claude').some((m) => m.id === 'claude-fable-5-2'), 'Fable is offered');
+  engine.connections.dropModel('claude', 'claude-haiku-5-5'); assert.ok(!engine.connections.known('claude').some((m) => m.id === 'claude-haiku-5-5'), 'a model that is gone is left out');
+  delete engine.store.data.settings.goneModels; engine.connections._known = keepKnown;
+  const ag = Object.values(engine.agents).find((a) => a.provider === 'mock' && !a.kind);
+  engine.setModel(ag.id, 'retired-model-x');
+  await call(`/api/agents/${ag.id}/messages`, 'POST', { text: 'hello after the model went away' });
+  await until(() => engine.agents[ag.id].model === '' && engine.messages(ag.id).some((m) => /is not available any more/.test(m.text || '')), 8000);
+  assert.ok(engine.connections.gone.mock.includes('retired-model-x'), 'it is remembered as gone');
+  delete engine.store.data.settings.goneModels;
+}
+
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

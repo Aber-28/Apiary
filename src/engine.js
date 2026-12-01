@@ -70,6 +70,8 @@ const PLAN_RE = /```apiary-plan\s*([\s\S]*?)```/g;
 const PROGRESS_RE = /```apiary-progress\s*([\s\S]*?)```/g;
 const INFRA_RE = /```apiary-infra\s*([\s\S]*?)```/g;
 const RUNBOOK_RE = /```apiary-runbook\s*([\s\S]*?)```/g;
+// The AI telling us the model itself is unknown, retired or not allowed for this account.
+export const MODEL_GONE_RE = /(?:unknown|invalid|unsupported|unrecognized|retired|deprecated|discontinued) model|model[^.\n]{0,60}(?:not found|does not exist|doesn't exist|is not available|not supported|no longer (?:available|supported)|has been (?:retired|deprecated)|does not have access|not allowed)|model_not_found|you do not have access to (?:the )?model/i;
 const clean4000 = (t) => String(t ?? '').trim().slice(0, 4000);
 // A reply that says the work is stuck is not a finished job.
 export const looksBlocked = (text) => /^\W*(blocked|stuck|not started|failed|cannot|can't|can not|unable to|waiting (?:for|on))\b/i.test(String(text || ''));
@@ -1478,7 +1480,7 @@ export class Engine extends EventEmitter {
     const retryMs = Number(process.env.APIARY_RETRY_MS || 3000), stuckMs = Number(process.env.APIARY_STUCK_MS || 20 * 60 * 1000);
     const maxRetries = this.limits.maxRetries ?? 2;
     const label = (id) => PROVIDER_LABEL[id] || id;
-    let cur = agent, attempt = 0, retries = 0, escalations = 0, switched = false, extra = null; const tried = [];
+    let cur = agent, attempt = 0, retries = 0, escalations = 0, switched = false, extra = null, modelDropped = false; const tried = [];
     for (;;) {
       if (ctl.signal.aborted) throw abortError();
       const rctl = new AbortController(), onAbort = () => rctl.abort(); ctl.signal.addEventListener('abort', onAbort, { once: true });
@@ -1504,6 +1506,15 @@ export class Engine extends EventEmitter {
         if (!stuck) { this.health.noteLoginFailure(cur.provider, e.message); if (looksLikeLimit(e.message)) { this.usage.markLimit(cur.provider); this._log(agent, `! ${cur.provider} looks like it has reached its usage limit. See Usage.`); } }
         this._log(agent, `! ${why}`); tried.push(`${label(cur.provider)}: ${this._failWords(kind, label(cur.provider))}`);
         attempt++;
+        // The AI says this model does not exist (any more): forget it, go back to the default model and carry on.
+        if (!stuck && cur.model && !modelDropped && MODEL_GONE_RE.test(String(e.message || e))) {
+          modelDropped = true; const gone = cur.model;
+          this.connections.dropModel(cur.provider, gone);
+          if (cur.provider === agent.provider && agent.model === gone) this.setModel(agent.id, '');
+          this._msg(agent, { role: 'system', text: `The model "${gone}" is not available any more, so it was taken off the list and ${agent.name} uses the default model instead.` });
+          this._log(agent, `↪ model ${gone} is gone; using the default`);
+          cur = { ...cur, model: '', sessionId: null, attempt }; continue;
+        }
         if (kind === 'other') this.noteRun(agent, false);
         // 1. a short hiccup (network, overloaded, stuck): try the same AI again
         if ((kind === 'transient' || kind === 'stuck') && retries < maxRetries) {

@@ -262,6 +262,7 @@ const codexApi = {
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'agent';
 const mock = {
   async run({ agent, prompt, system, env, signal, images = [], onText, onActivity, onLog }) {
+    if (agent.model === 'retired-model-x') throw new Error('The model retired-model-x does not exist or you do not have access to it');   // lets the tests play a model that was taken away
     if (images.length) prompt += `\n[saw ${images.length} picture(s)]`;
     const sleep = (ms) => new Promise((r, j) => {
       const t = setTimeout(r, ms);

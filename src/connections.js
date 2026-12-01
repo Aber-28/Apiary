@@ -15,7 +15,7 @@ const DEFAULTS = {
 export const CONNECTION_IDS = Object.keys(DEFAULTS);
 // Suggested choices when the provider can't be asked for its list (terminal logins have no list command).
 const PRESETS = {
-  claude: [{ id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5: balanced' }, { id: 'claude-opus-5-5', label: 'Claude Opus 5.5: most capable' }, { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5: fastest' }],
+  claude: [{ id: 'claude-fable-5-2', label: 'Claude Fable 5.2: most capable' }, { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5: balanced' }, { id: 'claude-opus-5-5', label: 'Claude Opus 5.5: most capable' }, { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5: fastest' }],
   codex: [{ id: 'gpt-5.5', label: 'GPT-5.5: most capable' }, { id: 'gpt-5.4', label: 'GPT-5.4: balanced' }, { id: 'gpt-5.4-mini', label: 'GPT-5.4 mini: fast and low cost' }],
 };
 const last4 = (s) => (s ? `••••${s.slice(-4)}` : '');
@@ -24,6 +24,10 @@ export class Connections {
   constructor(store) { this.store = store; this._cache = new Map(); }
   get all() { return (this.store.data.settings ||= {}).connections ||= {}; }
   get(id) { return { ...DEFAULTS[id], ...(this.all[id] || {}) }; }
+  // A model the AI said it does not have any more is left out of every list from then on, so nobody picks a dead one.
+  get gone() { return ((this.store.data.settings ||= {}).goneModels ||= {}); }
+  dropModel(id, model) { if (!model) return; const g = (this.gone[id] ||= []); if (!g.includes(model)) { g.push(model); this.store.save(); } }
+  _live(id, list) { const g = this.gone[id] || []; return g.length ? list.filter((m) => !g.includes(m.id)) : list; }
 
   update(id, patch) {
     if (!DEFAULTS[id]) throw Object.assign(new Error('Unknown connection'), { status: 404 });
@@ -101,9 +105,9 @@ export class Connections {
   }
   // Models known right now without asking anyone: the last list from the provider, else this computer's own list, else suggestions.
   known(id) {
-    if (this._known?.[id]) return this._known[id];
+    if (this._known?.[id]) return this._live(id, this._known[id]);
     const local = id === 'codex' ? this._codexLocal() : [];
-    return local.length ? local : PRESETS[id] || [];
+    return this._live(id, local.length ? local : PRESETS[id] || []);
   }
 
   // Models to offer as the default. Asks the provider when an API key is saved, else falls back to suggestions.
@@ -119,11 +123,11 @@ export class Connections {
           const list = ((await res.json()).data || []).map((m) => ({ id: m.id, label: m.display_name ? `${m.display_name}` : m.id }))
             .filter((m) => id === 'claude' || !/embed|whisper|tts|dall-e|moderation|image|audio|realtime|transcribe/i.test(m.id))
             .sort((a, b) => a.id.localeCompare(b.id));
-          if (list.length) { (this._known ||= {})[id] = list; return { source: 'provider', models: list }; }
+          if (list.length) { (this._known ||= {})[id] = list; return { source: 'provider', models: this._live(id, list) }; }
         }
       } catch { /* fall through to suggestions */ }
     }
     const local = id === 'codex' ? this._codexLocal() : [];
-    return local.length ? { source: 'this computer', models: local } : { source: 'suggestions', models: PRESETS[id] || [] };
+    return local.length ? { source: 'this computer', models: this._live(id, local) } : { source: 'suggestions', models: this._live(id, PRESETS[id] || []) };
   }
 }

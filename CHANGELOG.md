@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.79.0
+
+- New: Claude Fable 5.2 is offered in the model list. Before, a Claude account without an API key only saw three built-in names.
+- New: a model that the AI says does not exist or is not available to you any more is taken off every list by itself. The agent that used it goes back to the default model and carries on with the same step.
+- Note: Codex models come from the list Codex keeps on that computer. A model Codex marks as hidden, or has not downloaded yet, does not appear; use "Other…" in the model dropdown to type its exact name.
+
 ## 0.78.0
 
 - New: when an agent needs a secret and asks for a name that does not exist, the approval shows a dropdown of your secrets. Pick the right one and choose Allow once or Always allow. No more looking up the name in the vault and pasting it back. Only names are shown, never values.

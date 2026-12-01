@@ -29,3 +29,7 @@ Under **Settings, Appearance, Model suggestions** you can let Apiary make these 
 * It may also move an agent to a **cheaper** model when the work is easy, so there is **no guarantee an agent keeps using the same model**.
 
 Every automatic change is written in the agent's chat (including that it can use more or fewer tokens) and recorded in the Audit log. You can turn it off at any time.
+
+## The list of models
+
+The list comes from the AI itself where it can: your API key's list for Claude and OpenAI, or the list Codex keeps on that computer. Without those, Apiary offers built-in names (including Claude Fable 5.2). If an AI tells Apiary that a model does not exist or is not allowed any more, that model is removed from the lists automatically and the agent uses the default model instead. If a model you can use is missing, choose **Other…** in the model dropdown and type its exact name.

@@ -3142,5 +3142,16 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   }
 }
 
+// ---- small interface fixes: brief can be closed, project title first, task details box ----
+{
+  const { setBrief, briefSettings } = await import('../src/brief.js');
+  setBrief(engine, { closed: true }); assert.ok(briefSettings(engine.store).closedAt, 'closing the brief is remembered');
+  setBrief(engine, { closed: false }); assert.ok(!briefSettings(engine.store).closedAt, 'it can be shown again');
+  const ui3 = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.ok(ui3.indexOf("'Project name', name") < ui3.indexOf("'What should the team do?', goal"), 'the title comes before the description');
+  assert.ok(ui3.includes("h('textarea', { rows: '5', placeholder: 'More detail (optional)"), 'a new task has a multi-line details box');
+  assert.ok(ui3.includes('Close the morning brief'), 'the brief has a close button');
+}
+
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

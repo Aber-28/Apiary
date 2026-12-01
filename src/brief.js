@@ -74,6 +74,8 @@ export function setBrief(engine, body = {}) {
   const cur = briefSettings(engine.store), s = (engine.store.data.settings.brief ||= {}), bad = (m) => Object.assign(new Error(m), { status: 400 });
   if (body.time !== undefined) { if (!TIME_RE.test(String(body.time))) throw bad('Use a time like 07:30'); s.time = String(body.time); }
   if (body.telegram !== undefined) s.telegram = !!body.telegram;
+  // Closing hides the brief you have read; the next one that is made shows again by itself.
+  if (body.closed !== undefined) { if (body.closed) s.closedAt = Date.now(); else delete s.closedAt; }
   if (body.enabled !== undefined) {
     s.enabled = !!body.enabled;
     // Turning it on after today's time has passed means the first brief is tomorrow, not a surprise right now.

@@ -21,3 +21,5 @@ A short, plain-words summary at the top of the Dashboard: what needs you right n
 
 It only reads what Apiary already knows and changes nothing. The last 14 briefs are kept.
 
+
+Close the morning brief with the **Close** button once you have read it. It stays closed until the next brief is made, and **Show it again** brings it back.

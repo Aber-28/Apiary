@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0
+
+- New: the morning brief has a Close button. Once you have read it, close it; it stays closed until the next brief is made, and a small link lets you open it again.
+- Changed: New project asks for the title first, then what the team should do.
+- Changed: adding a task has a Task title field and a roomy "More details" box that keeps paragraphs and new lines.
+
 ## 0.73.0
 
 - Fixed: one task now stays one task. Starting a task, asking the agent to carry on, and writing to it from the task page all continue the same task and keep its code. Before, each of these opened a copy (for example T-0439 became T-0441).

@@ -1152,7 +1152,7 @@ async function openNewProject() {
   const appr = h('input', { type: 'checkbox', checked: st.approvals, 'aria-label': 'Ask me before agents create sub-agents or merge changes' });
   const go = h('button', { class: 'btn primary big', type: 'button' }, 'Start project');
   const dlg = h('dialog', { 'aria-label': 'New project' }, h('form', { method: 'dialog' }, h('h2', { style: 'font-size:20px' }, 'New project'),
-    h('label', { class: 'f' }, 'What should the team do?', goal), h('label', { class: 'f' }, 'Project name', name),
+    h('label', { class: 'f' }, 'Project name', name), h('label', { class: 'f' }, 'What should the team do?', goal),
     h('div', { class: 'f' }, 'Your CEO uses'), aiBox, h('div', { class: 'f' }, 'Where does the work happen?'), sourceBox, ...(S.orgDone ? [h('p', { class: 'hint' }, 'Your CEO leads this project and brings in specialists from your team as the work needs them.')] : [h('div', { class: 'f' }, 'Start with a team?'), teamBox]), h('div', { class: 'f' }, 'Access'), accBox, h('label', { class: 'check' }, appr, h('span', {}, h('b', {}, 'Ask me before agents create sub-agents or merge changes'), h('small', { class: 'hint', style: 'display:block' }, 'Recommended. You can review exactly what will happen first.'))), err,
     h('div', { class: 'dlg-actions' }, h('button', { class: 'btn', value: 'cancel' }, 'Cancel'), go)));
   go.onclick = async () => {
@@ -1168,7 +1168,7 @@ async function openNewProject() {
     catch (e) { err.textContent = e.message; go.disabled = false; go.textContent = 'Start project'; }
   };
   document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove());
-  drawAI(); drawTeamPick(); drawAcc(); drawSource(); dlg.showModal(); goal.focus();
+  drawAI(); drawTeamPick(); drawAcc(); drawSource(); dlg.showModal(); name.focus();
 }
 
 // ---------- terminal sessions ----------
@@ -1663,9 +1663,10 @@ async function pageHome() {
     if (!B) return null;
     const st = B.settings, b = B.latest, save = guard(async (patch) => { B.settings = await api('/api/brief', 'PUT', patch); drawBrief(); });
     const tone = { warn: 'work', ok: 'ok', info: 'info' };
+    if (b && st.closedAt && b.at <= st.closedAt) return h('p', { class: 'hint brief', style: 'margin:0 0 14px' }, '☀️ Morning brief closed. ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); save({ closed: false }); } }, 'Show it again'), ' · the next one shows by itself.');
     return h('div', { class: 'card brief', style: 'margin-bottom:14px' },
       h('div', { class: 'kv', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' }, h('div', {}, h('h2', { style: 'margin:0' }, '☀️ Morning brief'), h('small', { class: 'hint' }, b ? `${b.date} · made ${ago(b.at)}` : 'A short summary of the last day and what needs you.')),
-        h('button', { class: 'btn', onclick: guard(async (e) => { e.currentTarget.disabled = true; await api('/api/brief/run', 'POST', {}); }) }, b ? 'Make a new one now' : 'Make one now')),
+        h('div', { class: 'kv', style: 'gap:6px' }, h('button', { class: 'btn', onclick: guard(async (e) => { e.currentTarget.disabled = true; await api('/api/brief/run', 'POST', {}); }) }, b ? 'Make a new one now' : 'Make one now'), b ? h('button', { class: 'btn', title: 'Hide this brief. The next one shows by itself.', 'aria-label': 'Close the morning brief', onclick: () => save({ closed: true }) }, '✕ Close') : null)),
       b ? h('div', {}, h('p', { style: 'font-weight:600;margin:10px 0 6px' }, b.headline),
         b.sections.map((sec) => h('div', { style: 'margin:8px 0' }, h('span', { class: 'pill ' + (tone[sec.tone] || '') , style: 'height:20px;font-size:11px' }, sec.title), h('ul', { style: 'margin:6px 0 0;padding-left:20px' }, sec.items.map((x) => h('li', {}, x)))))) : h('p', { class: 'hint', style: 'margin:10px 0' }, 'No brief yet. Press the button for a first one, or turn on the daily brief below.'),
       h('div', { class: 'kv', style: 'margin-top:12px;flex-wrap:wrap;gap:14px;border-top:1px solid var(--line);padding-top:10px' },
@@ -1756,13 +1757,13 @@ function pageTasks() {
     h('label', { class: 'tresp', title: 'Responsible' }, (() => { const x = agentSel(t.assignee?.id, `Who does "${t.title}"`); x.onchange = guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { assignee: x.value }); load(); }); return x; })()),
     h('div', { class: 'kv tctl' }, h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, TASK_COLS.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit')));
   const draw = () => {
-    const title = h('input', { type: 'text', placeholder: 'What needs doing, or what is the idea?', 'aria-label': 'New task title', onkeydown: (e) => { if (e.key === 'Enter') add.click(); } }), notes = h('input', { type: 'text', placeholder: 'More detail (optional)', 'aria-label': 'Details' }), labels = h('input', { type: 'text', placeholder: 'Labels, e.g. website, money', 'aria-label': 'Labels' });
+    const title = h('input', { type: 'text', placeholder: 'Task title', 'aria-label': 'New task title', onkeydown: (e) => { if (e.key === 'Enter') add.click(); } }), notes = h('textarea', { rows: '5', placeholder: 'More detail (optional). Write as much as you need; new lines and paragraphs are kept.', 'aria-label': 'Details', style: 'width:100%;resize:vertical;min-height:110px' }), labels = h('input', { type: 'text', placeholder: 'Labels, e.g. website, money', 'aria-label': 'Labels' });
     const st = h('select', { 'aria-label': 'Where does it go' }, h('option', { value: 'backburner' }, 'Back burner (unfinished idea)'), h('option', { value: 'todo' }, 'To do (ready to start)'));
     const who = agentSel(agents.find((a) => a.ceo)?.id, 'Who does it');
     const att = attacher(); notes.onpaste = att.onPaste; title.onpaste = att.onPaste; ACTIVE_ATTACH = att;
     const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items() }); load(); }) }, 'Add');
     view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Tasks'), h('p', { class: 'sub-title' }, 'Everything in one place. Agents add and move tasks as they work. Add your own: "Back burner" is an unfinished idea you will fill in later; "To do" is ready, so work on it can start.'))),
-      (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px' }, notes, labels, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })(),
+      (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })(),
       h('div', { class: 'board' }, TASK_COLS.map(([k, name, sub]) => {
         let list = tasks.filter((t) => t.status === k); const more = k === 'done' && !showAllDone && list.length > 12; if (more) list = list.slice(0, 12);
         return h('section', { class: 'col', 'aria-label': name }, h('h3', {}, name, h('span', { class: 'count' }, String(tasks.filter((t) => t.status === k).length))), h('small', { class: 'hint' }, sub), list.length ? list.map(card) : h('p', { class: 'hint empty-col' }, 'Nothing here'), more ? h('button', { class: 'btn', onclick: () => { showAllDone = true; draw(); } }, 'Show all') : null);

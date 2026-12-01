@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.82.1
+
+- Fixed: a test for model removal could time out when an earlier test left its agent waiting. No change to how Apiary behaves.
+
 ## 0.82.0
 
 - New: a blocked task now says why it is stuck and what to do, in plain words with numbered steps. It appears on the task page, in the project's Tasks tab and on the board. It recognises a question waiting for your answer, an AI that ran out of credits or is signed out, a locked vault, an update that held a request, a stopped job and tasks waiting on subtasks, and always ends with steps you can follow.

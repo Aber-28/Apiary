@@ -3233,10 +3233,11 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.ok(engine.connections.known('claude').some((m) => m.id === 'claude-fable-5-2'), 'Fable is offered');
   engine.connections.dropModel('claude', 'claude-haiku-5-5'); assert.ok(!engine.connections.known('claude').some((m) => m.id === 'claude-haiku-5-5'), 'a model that is gone is left out');
   delete engine.store.data.settings.goneModels; engine.connections._known = keepKnown;
-  const ag = Object.values(engine.agents).find((a) => a.provider === 'mock' && !a.kind);
+  const ag = Object.values(engine.agents).find((a) => a.provider === 'mock' && !a.kind && a.status === 'idle' && !engine.approvals().some((x) => x.status === 'pending' && x.agentId === a.id)) || Object.values(engine.agents).find((a) => a.provider === 'mock' && !a.kind);
+  engine.stop(ag.id); await until(() => engine.agents[ag.id].status === 'idle', 15000);   // an earlier test may have left it waiting
   engine.setModel(ag.id, 'retired-model-x');
   await call(`/api/agents/${ag.id}/messages`, 'POST', { text: 'hello after the model went away' });
-  await until(() => engine.agents[ag.id].model === '' && engine.messages(ag.id).some((m) => /is not available any more/.test(m.text || '')), 8000);
+  await until(() => engine.agents[ag.id].model === '' && engine.messages(ag.id).some((m) => /is not available any more/.test(m.text || '')), 20000);
   assert.ok(engine.connections.gone.mock.includes('retired-model-x'), 'it is remembered as gone');
   delete engine.store.data.settings.goneModels;
 }

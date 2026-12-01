@@ -17,7 +17,7 @@ const KEEP_RAW_DAYS = 90;
 const COMPACT_ABOVE = 3000;
 const STOP = new Set('the a an and or of to in on for with is are was were be this that it as at by from you your we our i me my can do did what when how about please'.split(' '));
 
-const words = (s) => String(s || '').toLowerCase().match(/[a-z0-9][a-z0-9_.-]{2,}/g)?.filter((w) => !STOP.has(w)) || [];
+export const words = (s) => String(s || '').toLowerCase().match(/[a-z0-9][a-z0-9_.-]{2,}/g)?.filter((w) => !STOP.has(w)) || [];
 const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const day = (ts) => new Date(ts).toLocaleDateString('en-CA');           // YYYY-MM-DD, local
 const hhmm = (ts) => new Date(ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
@@ -84,7 +84,9 @@ export class Memory {
   }
 
   visible(agentKey, projectKey) {
-    return this.items.filter((m) => (m.agent === null && m.project === null) || (agentKey && m.agent === agentKey) || (projectKey && m.project === projectKey));
+    // Rooms are kept apart: what happened in one project or task is not recalled in another room, even by the same agent.
+    // An agent's own notes follow it everywhere; its history stays in the room where it happened.
+    return this.items.filter((m) => (m.agent === null && m.project === null) || (agentKey && m.agent === agentKey && (m.kind === 'note' || !m.project || m.project === projectKey)) || (projectKey && m.project === projectKey));
   }
 
   score(m, qw) {

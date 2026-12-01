@@ -21,7 +21,7 @@ import { judge, modelForTier, tierOfModel, WINDOW, COOL_MS, DECLINED_MS } from '
 import { Connections } from './connections.js';
 import { git } from './git.js';
 import { github, validateSource } from './github.js';
-import { Memory, parseRemember } from './memory.js';
+import { Memory, parseRemember, words } from './memory.js';
 import { buildProfile, DEPARTMENTS, pickName, inferDepartment } from './roles.js';
 import { Infra } from './infra.js';
 import { probe as discoveryProbe, sshRun, explainSsh } from './discovery.js';
@@ -311,16 +311,38 @@ export class Engine extends EventEmitter {
   _mkey(a) { const p = this._persona(a); return p.memKey || slug(p.name); }
   _pname(a) { const r = this.rootOf(a); return r.kind === 'general' ? '' : r.name; }
   _pkey(a) { const r = this.rootOf(a); return r.git?.repo || r.cwd || r.id; }
+  // The room an agent is working in: the general chat, one project, or one standalone task. Each room has its own memory.
+  _room(a) {
+    const r = this.rootOf(a); if (r.kind !== 'general') return this._pkey(a);
+    const tid = this.curTask.get(a.id), t = tid && this.tasks.list.find((x) => x.id === tid);
+    return t && !t.project && t.source === 'human' ? `task:${t.id}` : this._pkey(a);
+  }
+  _roomName(key) {
+    if (String(key).startsWith('task:')) return this.tasks.list.find((x) => x.id === key.slice(5))?.title || 'a task';
+    const r = Object.values(this.agents).find((x) => !x.parentId && x.kind !== 'general' && this._pkey(x) === key); return r ? `project ${r.name}` : 'another room';
+  }
+  // Who worked on something in another room, by name only. Nothing from the other room's chat or memory is shown.
+  _whoKnows(agent, prompt) {
+    if (!this.memoryEnabled) return '';
+    const qw = words(prompt); if (!qw.length) return '';
+    const room = this._room(agent), need = Math.min(2, qw.length), seen = new Map();
+    for (const m of this.memory.items) {
+      if (m.kind !== 'episode' || !m.project || m.project === room || !m.who || m.who === 'Team meeting' || this.memory.score(m, qw) < need) continue;
+      const k = `${m.who}|${m.project}`; if (!seen.has(k)) seen.set(k, { who: m.who, room: m.project });
+    }
+    const list = [...seen.values()].slice(0, 3); if (!list.length) return '';
+    return `\n\nWHO MAY KNOW (from other rooms, which are kept apart from this one): ${list.map((x) => `${x.who} (${this._roomName(x.room)})`).join('; ')}. You can ask them directly with an apiary-send block, without asking for approval. Do not guess what is in their rooms.\n`;
+  }
   // Remember one finished task for this agent, its project, and (through the project) its teammates.
   _record(agent, userText, from, final) {
     if (!this.memoryEnabled || !final || !String(final).trim() || from?.id === 'meeting') return;
     const asked = from ? `${from.name} asked` : 'Task';
-    this.memory.add({ kind: 'episode', agent: this._mkey(agent), project: this._pkey(agent), who: agent.name, text: this._redact(`${asked}: ${userText.replace(/\s+/g, ' ').slice(0, 500)} → ${String(final).replace(/\s+/g, ' ').slice(0, 800)}`) });
+    this.memory.add({ kind: 'episode', agent: this._mkey(agent), project: this._room(agent), who: agent.name, text: this._redact(`${asked}: ${userText.replace(/\s+/g, ' ').slice(0, 500)} → ${String(final).replace(/\s+/g, ' ').slice(0, 800)}`) });
   }
   memoryPreview(agentId, q = '') {
     const a = this.agents[agentId];
     if (!a) throw httpErr(404, 'No such agent');
-    return this.memory.context(this._mkey(a), this._pkey(a), q, { budget: 6000 });
+    return this.memory.context(this._mkey(a), this._room(a), q, { budget: 6000 });
   }
 
   defaultModel(provider) { return provider === 'mock' ? '' : this.connections.get(provider).model || ''; }
@@ -1514,7 +1536,7 @@ export class Engine extends EventEmitter {
     const approval = agent.provider === 'claude' && agent.method !== 'api' && agent.access !== 'full' ? this.beginApprovalBridge(agent, ctl.signal) : undefined;
     try {
       const runner = providers.pick(agent);
-      const system = this._system(agent) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._pkey(agent), prompt) : '');
+      const system = this._system(agent) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '');
       const res = await this._runRecovering(agent, ctl, { prompt, system, approval, runner, images: this.images.files(images) });
       this._usage(agent, res, system, prompt);
       if (res.sessionId && !res.switchedProvider) agent.sessionId = res.sessionId;
@@ -2096,7 +2118,7 @@ export class Engine extends EventEmitter {
       for (let round = 0; round <= this.limits.maxRounds; round++) {
         const raw = await this._exec(agent, prompt, round === 0 ? images : []);
         const mem = parseRemember(raw);
-        if (this.memoryEnabled) for (const n of mem.notes) this.memory.add({ kind: 'note', text: this._redact(n.text), who: agent.name, agent: n.scope === 'agent' ? this._mkey(agent) : null, project: n.scope === 'project' ? this._pkey(agent) : null });
+        if (this.memoryEnabled) for (const n of mem.notes) this.memory.add({ kind: 'note', text: this._redact(n.text), who: agent.name, agent: n.scope === 'agent' ? this._mkey(agent) : null, project: n.scope === 'project' ? this._room(agent) : null });
         const { clean, spawns, sends, assigns, hires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors } = parseSpawns(mem.clean);
         final = clean || final;
         if (clean) this._msg(agent, { role: 'agent', text: clean });

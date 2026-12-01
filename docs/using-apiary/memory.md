@@ -27,3 +27,11 @@ Records older than 90 days are folded into one **summary per agent and month**, 
 ## Managing it
 
 Open **Agents → Memory** to search, filter by agent, add a note for every agent, forget items, or turn memory off. Memory is stored on your machine in `~/.apiary/memory.json` (readable only by you). Nothing is sent anywhere except as part of what an agent is already told, and memory is background context: your current message and the agent's standing instructions come first.
+
+## Separate rooms
+
+The general chat is a conference room. Each project is its own room, and so is each standalone task (one you create on the board without a project). What happened in a room stays in that room: an agent working in one project does not recall that project's history in the general chat, in another project or in a task, even though it is the same agent.
+
+An agent's own notes (things you told it to always remember) follow it everywhere. Notes saved for a project stay in that project.
+
+When an agent is asked about something that was worked on in another room, it is told only **who** worked on it and in which room. It can ask that agent directly, without needing your approval. It does not see the other room's chat or memory.

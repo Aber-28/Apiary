@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.84.0
+
+- New: separate rooms. The general chat, each project and each standalone task now have their own memory. What happened in a project or task is no longer recalled in the general chat or in another room, even by the same agent. An agent's own notes still follow it.
+- New: when an agent is asked about something done in another room, it is pointed to the agent who worked on it (name and room only) and may ask that agent directly without approval.
+- Existing history stays as it is. Older project history simply stops showing up outside its project.
+
 ## 0.83.0
 
 - New: pressing Troubleshoot on a device that is not working opens a support ticket (TK-NNNN). Every check, command and result is logged in it, and the device's panel links to it.

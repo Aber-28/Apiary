@@ -383,7 +383,24 @@ assert.ok(engine2.agents[lead2.id]);
   // members keep their memory across assignments and projects
   const nk = engine._mkey(net);
   assert.ok(engine.memory.items.filter((m) => m.kind === 'episode' && m.agent === nk).length >= 2, 'the Networking specialist remembers its past jobs');
-  assert.match(engine.memory.context(nk, 'other-project', 'firewall rules'), /firewall/, 'and recalls them in a new project');
+  { // separate rooms: history stays in the room where it happened; notes follow the agent; others get a pointer only
+    const ep = engine.memory.items.find((m) => m.kind === 'episode' && m.agent === nk && /firewall/i.test(m.text));
+    assert.match(engine.memory.context(nk, ep.project, 'firewall rules'), /firewall/, 'the room where it happened recalls it');
+    assert.doesNotMatch(engine.memory.context(nk, 'other-project', 'firewall rules'), /firewall/, 'another room does not');
+    engine.memory.add({ kind: 'note', text: 'prefers short replies zzqnote', who: 'x', agent: nk, project: null });
+    assert.match(engine.memory.context(nk, 'other-project', 'anything'), /zzqnote/, 'an agent note follows it into every room');
+    const other = Object.values(engine.agents).find((x) => !x.parentId && x.kind !== 'general' && engine._pkey(x) !== ep.project) || null;
+    const who = engine._whoKnows(net, 'firewall rules'); assert.ok(who === '' || /WHO MAY KNOW/.test(who));
+    const gen = engine._ceo(); if (gen) { const ww = engine._whoKnows(gen, 'firewall rules'); assert.ok(!/→/.test(ww), 'a pointer never carries the other room\'s content'); }
+    void other;
+    if (gen) {
+      engine.memory.add({ kind: 'episode', agent: 'ada-k', project: 'proj-zebra', who: 'Ada', text: 'Task: renew zebra certificate -> done, secret details zzhidden' });
+      const ww = engine._whoKnows(gen, 'who handled the zebra certificate renewal?'); assert.match(ww, /Ada/); assert.doesNotMatch(ww, /zzhidden/, 'only the name is shared');
+      const tk = engine.tasks.add({ title: 'Room task', status: 'inprogress', source: 'human' }); engine.curTask.set(gen.id, tk.id);
+      assert.equal(engine._room(gen), `task:${tk.id}`, 'a standalone task is its own room'); engine.curTask.delete(gen.id); engine.tasks.remove?.(tk.id);
+      assert.notEqual(engine._room(gen), `task:${tk.id}`);
+    }
+  }
 }
 
 // ---- teams in a git project: prerequisites are merged into the lead's branch, with approval ----

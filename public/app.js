@@ -2205,6 +2205,28 @@ function pageTickets(focus = null) {
   load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message', 'approval', 'task', 'infra'].includes(ev.type)) load().catch(() => {}); }, 1000) };
 }
 
+// Settings: choose the best AI (Claude or Codex) and model for every agent from its role, after showing the person each change.
+function matchCard() {
+  const box = h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' }), nm = (x) => `${x.provider === 'codex' ? 'Codex' : x.provider === 'claude' ? 'Claude' : x.provider}${x.model ? ` · ${x.model}` : ''}`;
+  const intro = () => box.replaceChildren(h('h2', {}, 'Best AI for each role'),
+    h('p', { class: 'hint' }, 'Looks at every agent\'s job and picks the AI (Claude or Codex) and the model that suit it: hands-on code and infrastructure work to Codex, planning, writing and judgement to Claude, and a stronger or lighter model depending on how demanding the work is. You see every change first and can untick any of them. Nothing changes until you apply.'),
+    h('button', { class: 'btn', onclick: guard(async (e) => { e.currentTarget.disabled = true; try { show((await api('/api/model-match')).agents); } finally { e.currentTarget.disabled = false; } }) }, 'Review the team'));
+  const show = (rows) => {
+    const picks = rows.filter((x) => x.changes).map((x) => ({ x, box: h('input', { type: 'checkbox', checked: !x.busy, disabled: x.busy, 'aria-label': `Change ${x.name}` }) }));
+    box.replaceChildren(h('h2', {}, 'Best AI for each role'),
+      picks.length ? h('p', { class: 'hint' }, `${picks.length} agent${picks.length === 1 ? '' : 's'} would change. A changed agent starts a fresh conversation with its AI; what it remembers is kept. Using a stronger model can use more tokens.`) : h('p', {}, 'Every agent already has the best match for its role.'),
+      !picks.length ? null : h('div', { class: 'tablewrap' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Agent'), h('th', {}, 'Now'), h('th', {}, 'Best match'), h('th', {}, 'Why'))),
+        h('tbody', {}, picks.map(({ x, box: cb }) => h('tr', {}, h('td', {}, cb), h('td', {}, h('b', {}, x.name), h('div', { class: 'hint' }, x.departmentLabel || x.role)), h('td', {}, nm(x.from)), h('td', {}, nm(x.to), x.busy ? h('div', { class: 'hint' }, 'Busy now, skipped') : null), h('td', { class: 'hint' }, x.why)))))),
+      h('div', { class: 'row', style: 'margin-top:10px;gap:8px' },
+        picks.length ? h('button', { class: 'btn primary', onclick: guard(async (e) => {
+          const ids = picks.filter((p) => p.box.checked).map((p) => p.x.id); if (!ids.length) { toast('Tick at least one agent', true); return; }
+          e.currentTarget.disabled = true; const r = await api('/api/model-match', 'POST', { ids });
+          toast(`${r.done.length} agent${r.done.length === 1 ? '' : 's'} updated${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}`); loadState().catch(() => {}); intro();
+        }) }, 'Apply selected') : null,
+        h('button', { class: 'btn', onclick: intro }, picks.length ? 'Cancel' : 'Close')));
+  };
+  intro(); return box;
+}
 // ---------- settings ----------
 function pageAppearance() {
   crumbs('Settings', 'Appearance');
@@ -2220,6 +2242,7 @@ function pageAppearance() {
         try { await api('/api/settings', 'PUT', { modelAuto: want, modelAutoAck: want ? true : undefined }); S.modelAuto = want; toast(want ? 'Automatic model changes are on' : 'Automatic model changes are off'); draw?.(); } catch (er) { e.target.checked = !want; throw er; }
       }) }), ' Let Apiary change models automatically, without asking'),
       S.modelAuto ? h('p', { class: 'warnbox' }, 'On. Apiary may use a more capable model without asking, which uses more tokens, and may move an agent to a cheaper model when the work is easy. There is no guarantee an agent keeps the same model. Every change is shown in the chat and the audit log.') : h('p', { class: 'hint' }, 'Off (recommended). You approve each suggestion yourself.')),
+    matchCard(),
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Handover notes'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.handover, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { handover: e.target.checked }); S.handover = e.target.checked; toast('Saved'); }) }), ' Agents keep a short handover note for multi-step work'), h('p', { class: 'hint' }, 'One small file per task, overwritten each time. If Claude and Codex swap because one hit its limit, the other reads it and carries on. Notes are deleted 7 days after their last update. Turn it off to save a little usage.')));
   draw();
 }

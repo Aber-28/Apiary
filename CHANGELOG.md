@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.93.0
+
+- New: **Best AI for each role** (Settings, Appearance). One click goes through all your agents and shows the AI (Claude or Codex) and model that suit each one's job: code and infrastructure work to Codex, planning, writing and judgement to Claude, and a stronger or lighter model by how demanding the work is. You see every change with its reason, untick any you do not want, and apply. Busy agents are skipped. Nothing changes until you apply.
+
 ## 0.92.0
 
 - Changed: a plain message to your CEO, on Telegram or in the web chat, is now just a conversation. It no longer opens a task. A task is opened only when the message is work: the CEO marks it as a job, or hands it to someone. The chat then says "Opened T-0012 for this", and replies and follow-ups stay in that task.

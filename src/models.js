@@ -26,3 +26,16 @@ export function suggestModel({ provider = 'claude', department = '', role = '', 
   const model = pick?.id || fallback;
   return { tier, model, why: `${why} Suggested: ${TIER_TEXT[tier]}${model ? ` (${model})` : ''}.` };
 }
+
+// Which AI suits which kind of work, when both Claude and Codex are connected. This is a starting point, not a verdict:
+// the person sees every choice first and can untick any of them. Code and infrastructure work goes to Codex; writing, planning,
+// judgement and leading go to Claude.
+const CODE_WORK = new Set(['engineering', 'data', 'networking']);
+export function suggestProvider({ department = '', role = '', available = [] } = {}) {
+  const have = available.filter((p) => p !== 'mock');
+  if (have.length === 1) return { provider: have[0], why: `Only ${have[0] === 'claude' ? 'Claude' : 'Codex'} is connected.` };
+  if (!have.length) return { provider: '', why: 'No AI is connected.' };
+  const code = CODE_WORK.has(department) || /\b(developer|engineer|programmer|devops|sysadmin|script|code)\b/i.test(role);
+  const provider = code ? 'codex' : 'claude';
+  return { provider, why: code ? 'Hands-on code and infrastructure work suits Codex.' : 'Planning, writing, judgement and leading suit Claude.' };
+}

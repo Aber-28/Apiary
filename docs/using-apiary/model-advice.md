@@ -30,6 +30,15 @@ Under **Settings, Appearance, Model suggestions** you can let Apiary make these 
 
 Every automatic change is written in the agent's chat (including that it can use more or fewer tokens) and recorded in the Audit log. You can turn it off at any time.
 
+## Best AI for each role (one click for the whole team)
+
+Under **Settings, Appearance, Best AI for each role**, press **Review the team**. Apiary looks at every agent's job and shows what it would change:
+
+* **Which AI.** Hands-on code and infrastructure work (engineering, data, networking) goes to **Codex**. Planning, writing, research, legal, finance, security, leading and everything else goes to **Claude**. If only one of them is connected, agents stay on that one and only the model is chosen.
+* **Which model.** The most capable model for high-stakes work, a balanced one for everyday work, a fast and cheap one for routine work (see above).
+
+Every change is listed with the reason and a tick box. Untick any agent you want to leave alone, then press **Apply selected**. Nothing changes before that. Agents that are busy at that moment are skipped, so their work is not cut off. A changed agent starts a fresh conversation with its AI (what it remembers is kept), the change is written in its chat and in the Audit log, and a stronger model can use more tokens. This is a starting point based on the job, not a promise that one AI is always better: you can change any agent by hand afterwards.
+
 ## The list of models
 
 The list comes from the AI itself where it can: your API key's list for Claude and OpenAI, or the list Codex keeps on that computer. Without those, Apiary offers built-in names (including Claude Fable 5.2). If an AI tells Apiary that a model does not exist or is not allowed any more, that model is removed from the lists automatically and the agent uses the default model instead. If a model you can use is missing, choose **Other…** in the model dropdown and type its exact name.

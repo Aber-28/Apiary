@@ -44,7 +44,7 @@ import { Tasks, STATUS_LABELS, STATUSES as TASK_STATUSES } from './tasks.js';
 import { Tickets } from './tickets.js';
 import os from 'node:os';
 import { Repos } from './repos.js';
-import { suggestModel } from './models.js';
+import { suggestModel, suggestProvider } from './models.js';
 import { Limits } from './limits.js';
 import { GhLogin } from './ghlogin.js';
 import { AiLogin } from './aiLogin.js';
@@ -1651,6 +1651,37 @@ export class Engine extends EventEmitter {
     if (!a) throw httpErr(404, 'No such agent');
     const adv = suggestModel({ provider: a.provider, department: a.department || '', role: a.role, models: this._modelList(a.provider) });
     return { ...adv, current: a.model || '', differs: !!adv.model && adv.model !== (a.model || '') && a.provider !== 'mock', options: this._modelList(a.provider) };
+  }
+  // "Best AI for each role": for every agent, the AI (Claude or Codex) and model that suit its job. Nothing changes until it is applied,
+  // and the person can leave any agent out. Agents that are busy right now are left alone so their work is not cut off.
+  matchPlan() {
+    const have = this.available.map((p) => p.id);
+    return Object.values(this.agents).filter((a) => a.provider !== 'mock').map((a) => {
+      const department = a.department || inferDepartment(a.name, a.role);
+      const pv = suggestProvider({ department, role: a.role, available: have }), provider = pv.provider || a.provider;
+      const adv = suggestModel({ provider, department, role: a.role, models: this._modelList(provider) });
+      const model = adv.model || '';
+      const keepsModel = provider === a.provider && (!model || model === (a.model || ''));
+      return { id: a.id, name: a.name, role: a.role, department, departmentLabel: DEPARTMENTS[department]?.label || '', busy: a.status === 'working' || a.status === 'waiting',
+        from: { provider: a.provider, model: a.model || '' }, to: { provider, model }, tier: adv.tier, why: `${pv.why} ${adv.why}`, changes: !keepsModel };
+    });
+  }
+  matchApply(ids) {
+    const plan = new Map(this.matchPlan().map((x) => [x.id, x])), done = [], skipped = [];
+    for (const id of [].concat(ids || [])) {
+      const x = plan.get(id); if (!x) continue;
+      if (!x.changes) { skipped.push({ name: x.name, why: 'already the best match' }); continue; }
+      if (x.busy) { skipped.push({ name: x.name, why: 'busy right now, try again when it is idle' }); continue; }
+      const a = this.agents[id];
+      if (x.to.provider !== a.provider) this.setProvider(id, x.to.provider);
+      if (x.to.model && x.to.model !== (a.model || '')) this.setModel(id, x.to.model);
+      const what = `${plabel(a.provider)}${a.model ? ` (${a.model})` : ''}`;
+      this._msg(a, { role: 'system', text: `You matched the team to its roles: ${a.name} now uses ${what}. Its conversation with the AI starts fresh, and what it remembers is kept.` });
+      this.audit.add('agent', { actor: 'You', project: this._pname(a), action: `${a.name} matched to ${what} for its role`, detail: x.why });
+      done.push({ name: a.name, to: what });
+    }
+    this.store.save();
+    return { done, skipped };
   }
   setModel(agentId, model) {
     const a = this.agents[agentId];

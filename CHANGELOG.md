@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.83.0
+
+- New: pressing Troubleshoot on a device that is not working opens a support ticket (TK-NNNN). Every check, command and result is logged in it, and the device's panel links to it.
+- New: once the device is back, the ticket is marked solved and kept as a **Reference**. If the same device breaks again, the saved fix is tried first without calling an AI, which saves tokens. Past tickets also go to the agent as hints. You are still asked once before anything runs.
+- Changed: the CEO can use any secret without asking. Other agents still ask, and the CEO cannot pass a secret on by itself.
+
 ## 0.82.2
 
 - Fixed: a project's progress bar on the Dashboard now matches the one on the project page. Both use the plan's steps when the project has a plan (the Dashboard said "tasks done" and counted tasks, which gave a different number). Projects without a plan still count tasks.

@@ -46,6 +46,10 @@ When you add a secret you choose what it is. Agents you give access to can use a
 * Agents with **Safe** access, and Codex's default sandbox, may not be allowed network access. Use **Full access** for projects that need to reach servers.
 * The OpenSSH client (`ssh`, `ssh-agent`, `ssh-add`) must be installed. It is on most Linux desktops. Otherwise: `sudo apt install openssh-client`.
 
+## The CEO can use any secret
+
+Your CEO (the general agent) can use any secret in the vault without asking. Other agents still ask, and you give the final yes. The CEO cannot hand a secret on to another agent by itself. Use of the secret is recorded in the audit log.
+
 ## When an agent asks for a secret that is not assigned to it
 
 You do not have to assign every secret in advance. If an agent asks for a secret it does not hold (for example you gave "website ssh" to your CEO, but the project's lead agent is the one doing the work), you get an approval card that says the secret is **not assigned** to that agent:

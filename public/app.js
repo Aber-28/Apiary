@@ -2166,7 +2166,7 @@ function pageTickets() {
     const item = (t) => {
       const [tone, label] = TICKET_LABEL[t.status], isOpen = openId === t.id;
       const reply = h('textarea', { rows: '2', placeholder: t.status === 'resolved' ? 'Still broken? Tell the agent what you see.' : 'Reply to the agent', 'aria-label': 'Your reply' });
-      return h('div', { class: 'card', style: 'margin-bottom:10px' }, h('button', { class: 'tk-head', 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; draw(); } }, h('b', {}, h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `TK-${String(t.num).padStart(4, '0')}`), t.title), h('span', { class: 'pill ' + tone }, label), t.priority === 'high' ? h('span', { class: 'pill err' }, 'Urgent') : null, h('small', { class: 'hint', style: 'margin-left:auto' }, ago(t.updatedAt))),
+      return h('div', { class: 'card', style: 'margin-bottom:10px' }, h('button', { class: 'tk-head', 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; draw(); } }, h('b', {}, h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `TK-${String(t.num).padStart(4, '0')}`), t.title), h('span', { class: 'pill ' + tone }, label), t.priority === 'high' ? h('span', { class: 'pill err' }, 'Urgent') : null, t.reference ? h('span', { class: 'pill', title: 'Kept so the fix is tried first if this happens again' }, 'Reference') : null, h('small', { class: 'hint', style: 'margin-left:auto' }, ago(t.updatedAt))),
         isOpen ? h('div', { style: 'margin-top:10px' }, t.description ? h('div', { class: 'tk-msg you' }, h('small', {}, 'You wrote'), rich(t.description)) : null,
           t.comments.map((c) => h('div', { class: 'tk-msg ' + (c.kind === 'human' ? 'you' : c.kind === 'error' ? 'bad' : '') }, h('small', {}, `${c.who} · ${ago(c.at)}${c.kind === 'resolution' ? ' · fixed' : c.kind === 'question' ? ' · needs you' : ''}`), rich(c.text))),
           t.status === 'working' ? h('p', { class: 'hint', role: 'status' }, 'An agent is working on this…') : null,
@@ -2699,6 +2699,7 @@ async function pageInfra(tab) {
       const fixBtn = (i.status && !i.status.ok) || (tr && !tr.healthy) ? h('button', { class: 'btn primary', disabled: working, title: 'Checks it itself with the logins it has, starts it again if it is simply stopped, and tells you only what it could not do', onclick: guard(async (e) => { e.currentTarget.disabled = true; try { await api(`/api/infra/${i.id}/troubleshoot`, 'POST', {}); } finally { draw(); } }) }, working ? 'Troubleshooting…' : 'Troubleshoot') : null;
       const rep = tr?.report, panel = tr && (rep || working) ? h('div', { class: 'trouble' },
         h('b', {}, tr.healthy ? 'All good' : 'Troubleshooting'),
+        tr.ticketNum ? h('p', { class: 'hint', style: 'margin:4px 0' }, 'Support ticket ', h('a', { href: '#/tickets' }, `TK-${String(tr.ticketNum).padStart(4, '0')}`), ' logs every step. Once solved it is kept as reference.') : null,
         working && !rep ? h('p', { class: 'hint' }, 'Looking at it…') : null,
         rep?.basic?.summary ? h('p', { style: 'margin:6px 0' }, rep.basic.summary) : null,
         rep?.by ? h('p', { class: 'hint', style: 'margin:6px 0' }, working && !rep.ai ? `${rep.by} is investigating. ${rep.byWhy || ''}` : `Investigated by ${rep.by}. ${rep.byWhy || ''}`) : null,

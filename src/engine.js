@@ -544,19 +544,71 @@ export class Engine extends EventEmitter {
     }
     return null;
   }
+  // ---- a support ticket for every outage you press Troubleshoot on: all the work is logged in it, and when it is solved it is kept as reference ----
+  _ticketOpen(it) {
+    const t = it.trouble; if (!t) return null;
+    let tk = t.ticketId && this.tickets.all[t.ticketId];
+    if (!tk) {
+      const refs = this._referenceFor(it);
+      tk = this.tickets.add({ title: `${it.name} is not reachable`, priority: 'high', description: `Opened automatically when you pressed Troubleshoot on ${it.name} (${it.type}${it.address ? ', ' + it.address : ''}). It was not answering${it.status?.detail ? `: ${it.status.detail}` : ''}. Everything the troubleshooter checks and does is logged below.${refs.length ? `\n\nSimilar problems solved before: ${refs.map((r) => `TK-${String(r.num).padStart(4, '0')}`).join(', ')}. They are tried first, to save time.` : ''}` });
+      t.ticketId = tk.id; t.ticketNum = tk.num; t.tlog = { tried: 0, couldnt: 0, cmds: 0, ai: false, need: false, outcome: false };
+      this.audit.add('ticket', { actor: 'Troubleshooter', action: `opened ticket TK-${String(tk.num).padStart(4, '0')} for ${it.name}` });
+    }
+    if (['resolved', 'closed'].includes(tk.status)) this.tickets.setStatus(tk.id, 'working');
+    else if (tk.status === 'open') this.tickets.setStatus(tk.id, 'working');
+    return tk;
+  }
+  // Writes whatever is new in the case into its ticket, so the ticket is the full record.
+  _ticketSync(it) {
+    const t = it.trouble, tk = t?.ticketId && this.tickets.all[t.ticketId]; if (!tk) return;
+    const L = (t.tlog ||= { tried: 0, couldnt: 0, cmds: 0, ai: false, need: false, outcome: false }), r = t.report || {}, post = (txt, kind = 'note') => this.tickets.comment(tk.id, r.by || 'Troubleshooter', this.vault.redact(txt), kind);
+    const tried = (r.tried || []).slice(L.tried); if (tried.length) { post(`Checked and tried:\n${tried.map((x) => '• ' + x).join('\n')}`); L.tried = r.tried.length; }
+    const cmds = (t.log || []).slice(L.cmds); if (cmds.length) { post(cmds.map((l) => `Ran: ${l.cmd} → ${l.code === 0 ? 'worked' : `failed (code ${l.code})`}${l.out ? `\n${l.out}` : ''}`).join('\n\n')); L.cmds = t.log.length; }
+    const couldnt = (r.couldnt || []).slice(L.couldnt); if (couldnt.length) { post(`Could not do:\n${couldnt.map((x) => '• ' + x).join('\n')}`); L.couldnt = r.couldnt.length; }
+    if (r.ai && !L.ai) { post(`Findings: ${r.ai}`); L.ai = true; }
+    if (r.needYou?.length && !L.need) { post(`Needs you:\n${r.needYou.map((x, i) => `${i + 1}. ${x}`).join('\n')}`); L.need = true; }
+    if (r.outcome && !L.outcome) { post(`Result: ${r.outcome}`); L.outcome = true; }
+  }
+  // Solved: the ticket is resolved and what worked is kept on it, so the same problem next time starts from the answer.
+  _ticketResolve(it, how) {
+    const t = it.trouble, tk = t?.ticketId && this.tickets.all[t.ticketId]; if (!tk || tk.status === 'resolved' || tk.status === 'closed') return;
+    this._ticketSync(it);
+    const r = t.report || {}, ran = (t.log || []).filter((l) => l.code === 0 && l.cmd).map((l) => l.cmd);
+    tk.reference = { deviceId: it.id, deviceName: it.name, type: it.type, symptom: String(r.basic?.summary || tk.title).slice(0, 300), found: String(r.ai || '').slice(0, 800), how: String(how).slice(0, 300), commands: ran.slice(0, 8), on: t.fixOn || 'device', at: Date.now() };
+    this.tickets.comment(tk.id, 'Troubleshooter', this.vault.redact(`Solved. ${how}${ran.length ? ` What worked: ${ran.join('; ')}.` : ''} Kept as reference, so if this happens again the fix is tried first.`), 'note');
+    this.tickets.setStatus(tk.id, 'resolved');
+  }
+  // Solved tickets about this device (or the same kind of device) with what worked, newest first.
+  _referenceFor(it) {
+    return Object.values(this.tickets.all).filter((x) => x.reference && x.status !== 'closed-ignore' && (x.reference.deviceId === it.id || x.reference.type === it.type)).sort((a, b) => b.reference.at - a.reference.at).slice(0, 3).map((x) => ({ num: x.num, ...x.reference }));
+  }
+  _knownFix(it) {
+    const r = this._referenceFor(it).find((x) => x.deviceId === it.id && x.commands?.length && x.commands.every(isSafeFix));
+    return r ? { commands: r.commands, why: `This fixed the same problem on ${new Date(r.at).toLocaleDateString()} (ticket TK-${String(r.num).padStart(4, '0')}).`, on: r.on === 'host' ? 'host' : 'device', num: r.num } : null;
+  }
   async troubleshoot(id) {
     const it = this.infra.get(id), bad = (status, message) => Object.assign(new Error(message), { status });
     if (!it) throw bad(404, 'No such device');
     if (this.troubling?.has(id)) return it;
     await this.testDevice(id);
     const now = Date.now(), up = !!it.status?.ok;
-    if (it.trouble && up && now - (it.status.since || now) >= UP_MS) delete it.trouble;   // stable again: the case is over
+    if (it.trouble && up && now - (it.status.since || now) >= UP_MS) { try { this._ticketResolve(it, `${it.name} has been reachable again for ${Math.round(UP_MS / 60000)} minutes.`); } catch { /* the ticket is only a record */ } delete it.trouble; }   // stable again: the case is over
     if (up && !it.trouble) { it.trouble = { openedAt: now, state: 'done', healthy: true, report: { basic: { summary: `${it.name} is reachable and has been for ${Math.max(1, Math.round((now - (it.status.since || now)) / 60000))} minute(s). Nothing to fix.`, checks: [] } }, log: [] }; this.infra._save(); this.emit('event', { type: 'infra' }); return it; }
     const t = (it.trouble ||= { openedAt: now, approved: false, log: [] });
-    t.healthy = false; t.state = 'working'; t.report = null; this.infra._save(); this.emit('event', { type: 'infra' });
+    t.healthy = false; t.state = 'working'; t.report = null;
+    if (!up) { try { this._ticketOpen(it); } catch { /* a ticket problem must not stop the repair */ } }
+    this.infra._save(); this.emit('event', { type: 'infra' });
     (this.troubling ||= new Set()).add(id);
-    this._troubleRun(it).catch((e) => { t.state = 'done'; t.report = { ...(t.report || {}), error: this.vault.redact(String(e.message)) }; }).finally(() => { this.troubling.delete(id); this.infra._save(); this.emit('event', { type: 'infra' }); });
+    this._troubleRun(it).catch((e) => { t.state = 'done'; t.report = { ...(t.report || {}), error: this.vault.redact(String(e.message)) }; }).finally(() => { this.troubling.delete(id); try { this._troubleClose(it); } catch { /* record only */ } this.infra._save(); this.emit('event', { type: 'infra' }); });
     return it;
+  }
+  // The case run is over: log the rest, then resolve the ticket when the device is back, or leave it open for you with what is needed.
+  _troubleClose(it) {
+    const t = it.trouble; if (!t?.ticketId) return;
+    this._ticketSync(it);
+    const tk = this.tickets.all[t.ticketId]; if (!tk) return;
+    if (it.status?.ok) this._ticketResolve(it, t.report?.outcome || t.report?.basic?.summary || `${it.name} is reachable again.`);
+    else if (tk.status === 'working') this.tickets.setStatus(tk.id, 'open');
   }
   // Wipes the steps and report so the device is clean again. Not while it is being looked at.
   clearTrouble(id) {
@@ -610,6 +662,38 @@ export class Engine extends EventEmitter {
       if (await this._hostCheck(it, report, t)) { report.outcome = `${it.name} is reachable again after I started it.`; report.basic = { summary: `${it.name} had simply stopped. I started it and it is back.`, checks: [] }; t.state = 'done'; return; }
     } catch (e) { report.couldnt.push(`Checking the host failed: ${red(e.message).slice(0, 140)}.`); }
     this.infra._save(); this.emit('event', { type: 'infra' });
+    const sync = () => { try { this._ticketSync(it); } catch { /* the ticket is only a record */ } };
+    sync();
+    const tryFix = async (fix) => {
+      const safe = fix.commands.filter(isSafeFix); report.manual = fix.commands.filter((c) => !isSafeFix(c)).map(red);
+      const target = fix.on === 'host' && it.parentId ? this._sshTarget(this.infra.get(it.parentId)) : this._sshTarget(it);
+      if (!safe.length || !target) { if (safe.length) report.manual.push(...safe.map(red)); report.note = safe.length ? 'Apiary has no SSH login it can use for these, so they are listed for you to run.' : ''; return 'skipped'; }
+      if (t.approved === undefined || t.approved === false) {
+        if (t.denied) { report.manual.push(...safe.map(red)); report.note = 'You declined repairs for this problem, so they are listed for you to run.'; return 'skipped'; }
+        const d = await this._ask(await this.general(), { kind: 'troubleshoot', title: `Let the troubleshooter try to fix ${it.name}`, detail: `It would run on ${target.item.name} (through its saved login):\n${safe.map((c) => '• ' + c).join('\n')}\n\nWhy: ${fix.why || 'to bring it back'}.\nOnly restarting or starting things, rebooting and read-only checks are ever allowed. You are asked once for this problem; it ends after ${it.name} has been back up for 15 minutes.` });
+        if (d.decision === 'deny') { t.denied = true; report.manual.push(...safe.map(red)); report.note = 'You declined, so the repairs are listed for you to run.'; return 'skipped'; }
+        t.approved = true; t.approvedAt = Date.now();
+      }
+      if (fix.on === 'host') t.fixOn = 'host';
+      this.audit.add('infra', { actor: 'Troubleshooter', action: `tried to repair ${it.name}`, detail: safe.join('; ') });
+      for (const cmd of safe) {
+        const r = await (this.discoveryRun || sshRun)({ name: target.name, env: target.env, shell: 'sh', script: cmd + '\n', timeoutMs: 60000 });
+        t.log.push({ at: Date.now(), cmd, code: r.code, out: red((r.stdout || r.stderr || '').trim().slice(0, 600)) });
+        this.infra._save(); this.emit('event', { type: 'infra' }); sync();
+      }
+      await new Promise((r) => setTimeout(r, Number(process.env.APIARY_FIX_WAIT_MS ?? 20000)));
+      await this.testDevice(it.id);
+      report.outcome = it.status?.ok ? `${it.name} is reachable again.` : `${it.name} is still not reachable after the repair. Follow the checks above.`;
+      return it.status?.ok ? 'up' : 'down';
+    };
+    // A fix that already worked for this device is tried first, with no AI call at all.
+    const known = this._knownFix(it);
+    if (known) {
+      report.tried.push(`Found a fix from an earlier ticket (TK-${String(known.num).padStart(4, '0')}) and tried it first, without asking the AI.`); sync();
+      const r = await tryFix(known); sync();
+      if (r === 'up') { report.outcome = `${it.name} is reachable again, using the fix from ticket TK-${String(known.num).padStart(4, '0')}.`; report.basic = { summary: `${it.name} had the same problem as before and the earlier fix worked.`, checks: [] }; return finish(); }
+      report.tried.push('That earlier fix did not work this time, so I looked into it from scratch.'); report.manual = []; report.note = ''; delete report.outcome; if (t.tlog) t.tlog.outcome = false; sync();
+    }
     let fix = null;
     try {
       // The agent that knows this device investigates it: it has the device's notes, login and what it runs on.
@@ -618,7 +702,8 @@ export class Engine extends EventEmitter {
       const facts2 = `Facts (read-only checks made from the Apiary computer just now):\n${JSON.stringify(facts)}`;
       let text;
       if (who && this.troubleViaAgent !== false) {
-        const brief = `TROUBLESHOOTING REQUEST. The person pressed Troubleshoot on "${it.name}" (${it.type}${it.address ? ', ' + it.address : ''}) because it is ${it.status?.ok ? 'reported healthy but they want it checked' : 'not reachable or has a problem'}.\n\nYou know this device best, so investigate it properly like an engineer would, then report back. Look at: the service or VM itself (status, recent logs, disk, memory), the machine it runs on if it is a VM, container or service, and neighbouring devices on the Infrastructure map it depends on (network, DNS, storage). Use your saved logins for READ-ONLY checks only (status, logs, listings); change nothing yourself. Do the checking yourself: never ask the person to look at something you can look at with a login you have. Only list a step for the person when you genuinely cannot do it (no login, physical access, a power cable).\n\n${facts2}\n\n${TROUBLE_SYSTEM}\n\nAnswer in plain words for a non-expert, under exactly these four headings, each on its own line:\nTRIED: what you checked, one line each, with what you saw.\nFOUND: what is wrong and the evidence, plain explanation first.\nCOULD NOT: what you could not check and why (for example, no login for it). Write None if nothing.\nYOU NEED TO: only the steps a person must do. Write None if nothing.`;
+        const refList = this._referenceFor(it).length ? `PAST SOLUTIONS (from earlier support tickets, so you do not start from zero):\n${this._referenceFor(it).map((r) => `- TK-${String(r.num).padStart(4, '0')} on ${r.deviceName}: ${r.symptom} Fix: ${r.how}${r.commands?.length ? ` (ran: ${r.commands.join('; ')})` : ''}`).join('\n')}\n\n` : '';
+        const brief = refList + `TROUBLESHOOTING REQUEST. The person pressed Troubleshoot on "${it.name}" (${it.type}${it.address ? ', ' + it.address : ''}) because it is ${it.status?.ok ? 'reported healthy but they want it checked' : 'not reachable or has a problem'}.\n\nYou know this device best, so investigate it properly like an engineer would, then report back. Look at: the service or VM itself (status, recent logs, disk, memory), the machine it runs on if it is a VM, container or service, and neighbouring devices on the Infrastructure map it depends on (network, DNS, storage). Use your saved logins for READ-ONLY checks only (status, logs, listings); change nothing yourself. Do the checking yourself: never ask the person to look at something you can look at with a login you have. Only list a step for the person when you genuinely cannot do it (no login, physical access, a power cable).\n\n${facts2}\n\n${TROUBLE_SYSTEM}\n\nAnswer in plain words for a non-expert, under exactly these four headings, each on its own line:\nTRIED: what you checked, one line each, with what you saw.\nFOUND: what is wrong and the evidence, plain explanation first.\nCOULD NOT: what you could not check and why (for example, no login for it). Write None if nothing.\nYOU NEED TO: only the steps a person must do. Write None if nothing.`;
         text = await this.send(who.agent.id, brief, null, {});
         if (!text || /^\(stopped\)/.test(text)) throw new Error('The agent gave no answer');
       } else {
@@ -629,25 +714,9 @@ export class Engine extends EventEmitter {
       fix = parseFix(text);
     } catch (e) { report.aiNote = 'No agent could investigate, so this is the built-in analysis only.'; }
     this.infra._save(); this.emit('event', { type: 'infra' });
+    this.infra._save(); this.emit('event', { type: 'infra' }); sync();
     if (!fix) return finish();
-    const safe = fix.commands.filter(isSafeFix); report.manual = fix.commands.filter((c) => !isSafeFix(c)).map(red);
-    const target = fix.on === 'host' && it.parentId ? this._sshTarget(this.infra.get(it.parentId)) : this._sshTarget(it);
-    if (!safe.length || !target) { if (safe.length) report.manual.push(...safe.map(red)); report.note = safe.length ? 'Apiary has no SSH login it can use for these, so they are listed for you to run.' : ''; return finish(); }
-    if (t.approved === undefined || t.approved === false) {
-      if (t.denied) { report.manual.push(...safe.map(red)); report.note = 'You declined repairs for this problem, so they are listed for you to run.'; return finish(); }
-      const d = await this._ask(await this.general(), { kind: 'troubleshoot', title: `Let the troubleshooter try to fix ${it.name}`, detail: `It would run on ${target.item.name} (through its saved login):\n${safe.map((c) => '• ' + c).join('\n')}\n\nWhy: ${fix.why || 'to bring it back'}.\nOnly restarting or starting things, rebooting and read-only checks are ever allowed. You are asked once for this problem; it ends after ${it.name} has been back up for 15 minutes.` });
-      if (d.decision === 'deny') { t.denied = true; report.manual.push(...safe.map(red)); report.note = 'You declined, so the repairs are listed for you to run.'; return finish(); }
-      t.approved = true; t.approvedAt = Date.now();
-    }
-    this.audit.add('infra', { actor: 'Troubleshooter', action: `tried to repair ${it.name}`, detail: safe.join('; ') });
-    for (const cmd of safe) {
-      const r = await (this.discoveryRun || sshRun)({ name: target.name, env: target.env, shell: 'sh', script: cmd + '\n', timeoutMs: 60000 });
-      t.log.push({ at: Date.now(), cmd, code: r.code, out: red((r.stdout || r.stderr || '').trim().slice(0, 600)) });
-      this.infra._save(); this.emit('event', { type: 'infra' });
-    }
-    await new Promise((r) => setTimeout(r, Number(process.env.APIARY_FIX_WAIT_MS ?? 20000)));
-    await this.testDevice(it.id);
-    report.outcome = it.status?.ok ? `${it.name} is reachable again.` : `${it.name} is still not reachable after the repair. Follow the checks above.`;
+    await tryFix(fix); sync();
     return finish();
     function finish() { t.state = 'done'; }
   }
@@ -940,8 +1009,11 @@ export class Engine extends EventEmitter {
       }
       if (!it || !(agent.member || !agent.parentId)) { notes.push(`There is no secret called "${r.name}" that you can use.`); continue; }
       const key = this._mkey(agent), asg = it.assigned?.[key] || it.assigned?.[agent.memKey || slug(agent.name)];   // the second is how it was assigned before projects were led by the CEO
-      let asgd = asg || (picked ? { grant: 'ask' } : asg);
-      if (!asg && !picked) {
+      // The CEO (and a project led by the CEO) may use any secret in the vault without a per-secret assignment. A secret you
+      // explicitly set to "ask" still asks. Everyone else is asked on the spot, and you give the final yes.
+      const ceoDefault = !asg && !picked && !agent.parentId && this._persona(agent).kind === 'general';
+      let asgd = asg || (picked ? { grant: 'ask' } : ceoDefault ? { grant: 'ceo' } : asg);
+      if (!asg && !picked && !ceoDefault) {
         // Not assigned to this agent yet (for example you gave it to the CEO and the project's lead is asking). Ask the human on the spot.
         this._setStatus(agent, 'waiting');
         this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for your approval to use a secret' });
@@ -964,8 +1036,8 @@ export class Engine extends EventEmitter {
       (this.leases.get(agent.id) || this.leases.set(agent.id, new Map()).get(agent.id)).set(it.name, val);
       const uname = this.vault.user(it.id);
       if (uname) (this.userLeases.get(agent.id) || this.userLeases.set(agent.id, new Map()).get(agent.id)).set(it.name, uname);
-      this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `used secret "${it.name}"`, detail: asgd.grant === 'always' ? 'always allowed' : 'approved' });
-      this._log(agent, `🔑 using secret "${it.name}"${asgd.grant === 'always' ? ' (always allowed)' : ''}`);
+      this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `used secret "${it.name}"`, detail: asgd.grant === 'always' ? 'always allowed' : asgd.grant === 'ceo' ? 'CEO has access to every secret by default' : 'approved' });
+      this._log(agent, `🔑 using secret "${it.name}"${asgd.grant === 'always' ? ' (always allowed)' : asgd.grant === 'ceo' ? ' (CEO default access)' : ''}`);
       const type = typeOf(it), EV = envName(it.name), meta = this.vault.list().find((x) => x.id === it.id) || {};
       if (type === 'ssh') { const mm = this.metaLeases.get(agent.id) || this.metaLeases.set(agent.id, {}).get(agent.id); Object.assign(mm, { [`${EV}_HOST`]: meta.host, [`${EV}_PORT`]: String(meta.port || 22), [`${EV}_AUTH`]: meta.auth || 'password' }); }
       if (type === 'ssh') notes.push(`"${it.name}" is an SSH login for ${uname}@${meta.host}:${meta.port || 22}. To use it run: apiary-ssh "${it.name}" -- <command on the server>   (leave out "-- <command>" for a shell). Add ssh options before the "--", for example -L 8080:localhost:80. The helper handles the ${meta.auth === 'key' ? 'private key' : 'password'} and the server's fingerprint for you. Do not call ssh, sshpass or ssh-keygen yourself, and never print the secret. It is available for this task only.`);

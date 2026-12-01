@@ -1928,6 +1928,26 @@ let orgIds;
         delete engine.troubleViaAgent;
         const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes("troubleshoot/clear") && ui.includes('What it could not do') && ui.includes('What you need to do'), 'the panel has Clear and the three report parts');
       }
+      { // support ticket: opened for a down device, all work logged, kept as reference, and replayed next time
+        const ran3 = []; let d3;
+        engine.discoveryRun = async ({ script }) => { if (/apiary-ok/.test(script)) return { code: 0, stdout: 'apiary-ok', stderr: '' }; ran3.push(script.trim()); d3.port = livePort; return { code: 0, stdout: 'done', stderr: '' }; };
+        d3 = engine.infra.add({ name: 'Ticket web', type: 'server', address: '127.0.0.1', port: livePort, secret: 'Trouble SSH' });
+        await engine.testDevice(d3.id);
+        await call(`/api/infra/${d3.id}/troubleshoot`, 'POST', {}); assert.equal(d3.trouble.healthy, true); assert.ok(!d3.trouble.ticketId, 'no ticket for a healthy device');
+        d3.port = 1; await engine.testDevice(d3.id);
+        await call(`/api/infra/${d3.id}/troubleshoot`, 'POST', {}); await until(() => pend().length === 1, 8000);
+        const tk = engine.tickets.all[d3.trouble.ticketId]; assert.ok(tk && /Ticket web is not reachable/.test(tk.title), 'a ticket is opened');
+        await call(`/api/approvals/${pend()[0].id}/decide`, 'POST', { decision: 'approve' }); await until(() => d3.trouble.state === 'done', 8000);
+        await until(() => tk.status === 'resolved', 8000);
+        assert.ok(tk.comments.length >= 2, 'the work is logged in the ticket'); assert.ok(tk.reference && tk.reference.commands.includes('systemctl restart nginx'), 'what worked is kept as reference');
+        // it happens again: the known fix is tried first, with no approval and no AI
+        d3.port = livePort; await engine.testDevice(d3.id); d3.status.since = Date.now() - 16 * 60000;
+        await call(`/api/infra/${d3.id}/troubleshoot`, 'POST', {});
+        d3.port = 1; await engine.testDevice(d3.id); ran3.length = 0;
+        await call(`/api/infra/${d3.id}/troubleshoot`, 'POST', {}); await until(() => pend().length === 1, 8000);
+        await call(`/api/approvals/${pend()[0].id}/decide`, 'POST', { decision: 'approve' }); await until(() => d3.trouble.state === 'done', 8000);
+        assert.deepEqual(ran3, ['systemctl restart nginx'], 'the saved fix was replayed'); assert.ok(d3.trouble.report.tried.some((x) => /without asking the AI/.test(x)), 'the saved fix is tried first, with no AI call'); assert.match(d3.trouble.report.outcome, /earlier|reachable again/);
+      }
       delete engine.discoveryRun; delete engine.troubleProbe; delete process.env.APIARY_FIX_WAIT_MS; srv.close();
     }
     // testing checks the port and also signs in for real
@@ -3285,6 +3305,19 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
     assert.ok(row, 'listed'); assert.equal(row.pct, engine.planStats(pr.plan).pct); assert.equal(row.pct, 25); assert.equal(row.basis, 'steps'); assert.equal(row.total, 4);
   }
   const app = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(app.includes('p.pct ??'), 'the dashboard draws that number');
+}
+
+// ---- the CEO may use any secret by default ----
+{
+  const ceo3 = Object.values(engine.agents).find((a) => a.kind === 'general');
+  engine.stop(ceo3.id); await until(() => engine.agents[ceo3.id].status === 'idle', 15000);
+  const unassigned = engine.vault.list().find((x) => !(x.assigned || []).some((a) => a.key === engine._mkey(ceo3)));
+  if (unassigned) {
+    const notes = []; const before = engine.approvals().filter((a) => a.kind === 'secret').length;
+    await engine._secrets(ceo3, [{ name: unassigned.name, why: 'test' }], notes);
+    assert.equal(engine.approvals().filter((a) => a.kind === 'secret').length, before, 'the CEO is not asked for an unassigned secret');
+    assert.ok(notes.some((n) => new RegExp(unassigned.name.replace(/[^\w]/g, '.')).test(n)), 'and it gets the secret');
+  }
 }
 
 console.log('all e2e checks passed');

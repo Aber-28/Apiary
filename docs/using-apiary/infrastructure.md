@@ -37,6 +37,10 @@ Names and addresses shrink to fit their box. If one is still too long it is shor
 
 ## Troubleshoot a device that is down
 
+**A support ticket is opened for you.** When you press Troubleshoot on a device that is not working, Apiary opens a ticket ("<device> is not reachable") on the Support tickets page and logs every check, command and result in it. The Troubleshoot panel links to it. When the device is back, the ticket is marked solved and kept as a **Reference**: what the problem looked like and what fixed it.
+
+**It learns from past tickets.** If the same device breaks again, the saved fix is tried first, without calling an AI, which saves tokens. You are still asked once for the yes before anything runs. If the old fix does not work this time, the agent starts from scratch, with the earlier tickets as hints. Reference tickets also help with other devices of the same kind.
+
 **It does the checking itself.** When you press Troubleshoot, Apiary uses the logins it already has before it asks you for anything. If the device is a virtual machine or container that was found on a host (Proxmox or Docker), it asks that host what state the machine is in. **If the machine has simply stopped, Apiary starts it again straight away**, with no approval, because starting never takes anything away, and tells you it did. Restarts and reboots still ask you once, as below.
 
 The report then has up to four parts: **What was checked and tried**, what was found, **What it could not do** (for example "I have no saved login for the host") and **What you need to do**, which lists only the steps a person really has to do, such as a power cable. Press **Clear** on the card to wipe the steps and the report once you are done with them.

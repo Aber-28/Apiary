@@ -67,6 +67,7 @@
 * [Claude Code](connections/claude.md)
 * [Codex](connections/codex.md)
 * [Terminal vs web](connections/terminal-vs-web.md)
+* [Connect Gmail (read-only)](connections/gmail.md)
 
 ## GitHub
 

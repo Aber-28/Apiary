@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // HTTP + SSE server. Binds to localhost by default because agents can run commands on this machine.
 import { typeOf } from './vault.js';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import * as gmail from './gmail.js';
+import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, statSync } from 'node:fs';
@@ -28,6 +29,7 @@ import { TYPES, historyView } from './infra.js';
 import { ResetGate, factoryReset } from './reset.js';
 import { snapshot as systemSnapshot } from './system.js';
 import { createReadStream } from 'node:fs';
+const gmailPending = new Map();
 import { EVERY } from './limits.js';
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
@@ -557,6 +559,30 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
         if (req.method === 'POST' && act === 'answer') { const it = engine.infra.answer(id, (await readBody(req)).text); engine.emit('event', { type: 'infra' }); return json(res, 200, it); }
       }
       if (url.pathname === '/api/vault' && req.method === 'GET') return json(res, 200, { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto, autoProblem: engine.vault.autoProblem, secrets: engine.vault.list(), eligible: engine.eligibleAgents() });
+      // Read-only Gmail sign-in (the person's own Google Cloud project). The client secret waits here in memory for ten minutes, then goes into the vault with the sign-in.
+      if (req.method === 'POST' && (url.pathname === '/api/gmail/start' || url.pathname === '/api/gmail/finish')) {
+        const gb = await readBody(req), v = engine.vault;
+        if (!v.exists || !v.unlocked) return json(res, 409, { error: 'Unlock the secrets vault first: the sign-in is kept there.' });
+        for (const [k, x] of gmailPending) if (Date.now() - x.at > 600000) gmailPending.delete(k);
+        if (url.pathname === '/api/gmail/start') {
+          const clientId = String(gb.clientId || '').trim(), clientSecret = String(gb.clientSecret || '').trim();
+          if (!/^[\w.-]+\.apps\.googleusercontent\.com$/.test(clientId)) return json(res, 400, { error: 'The client ID ends with .apps.googleusercontent.com. Copy it from the Google Cloud credentials page.' });
+          if (clientSecret.length < 10 || /\s/.test(clientSecret)) return json(res, 400, { error: 'Paste the client secret from the same page.' });
+          const session = gmail.newSession(), id = randomBytes(12).toString('hex');
+          gmailPending.set(id, { clientId, clientSecret, session, at: Date.now() });
+          return json(res, 200, { id, url: gmail.authUrl({ clientId, session }) });
+        }
+        const pend = gmailPending.get(String(gb.id || ''));
+        if (!pend) return json(res, 400, { error: 'That sign-in timed out. Start again.' });
+        const code = gmail.codeFrom(gb.pasted, pend.session.state);
+        const tok = await gmail.exchange({ clientId: pend.clientId, clientSecret: pend.clientSecret, code, verifier: pend.session.verifier });
+        const email = await gmail.emailOf(tok.accessToken), name = `Gmail ${email}`.slice(0, 60);
+        if (v.byName(name)) return json(res, 409, { error: `${email} is already connected. Remove "${name}" from the vault first to connect it again.` });
+        v.add(name, gmail.pack(pend.clientId, pend.clientSecret, tok.refreshToken), `Read-only Gmail (${email}). Read with apiary-gmail "${name}".`, '', { type: 'token' });
+        gmailPending.delete(String(gb.id));
+        engine.audit.add('vault', { actor: 'You', action: `connected Gmail ${email} (read-only)` });
+        return json(res, 201, { email, name });
+      }
       if (url.pathname.startsWith('/api/vault/')) {
         const vb = req.method === 'GET' ? {} : await readBody(req), v = engine.vault;
         if (req.method === 'POST' && url.pathname === '/api/vault/init') { v.init(vb.passphrase); return json(res, 201, { ok: true }); }

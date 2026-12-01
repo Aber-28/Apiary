@@ -898,6 +898,33 @@ function pageMeetings() {
 // ---------- secrets vault ----------
 const SECRET_TYPES = { ssh: 'SSH login', login: 'Login', token: 'API key or token' };
 // The "Add a secret" card. Each kind asks for what it needs, and agents can use all of them.
+// Read-only Gmail, with the person's own Google sign-in (see docs: Connect Gmail)
+let gmailKeep = { id: '', secret: '', at: 0 };   // kept in this page's memory for ten minutes so the second address needs no retyping
+function gmailCard(draw) {
+  const id = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: '123456-abc.apps.googleusercontent.com', 'aria-label': 'Google client ID' }), secret = h('input', { type: 'password', autocomplete: 'off', placeholder: 'GOCSPX-…', 'aria-label': 'Google client secret' });
+  const pasted = h('textarea', { rows: '3', spellcheck: 'false', 'aria-label': 'The address from the browser', placeholder: 'http://127.0.0.1:8765/?state=…&code=…&scope=…' }), step2 = h('div', { hidden: true });
+  let session = '';
+  if (Date.now() - gmailKeep.at < 600000) { id.value = gmailKeep.id; secret.value = gmailKeep.secret; } else gmailKeep = { id: '', secret: '', at: 0 };
+  const link = (href, t) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, t);
+  const start = guard(async () => {
+    const r = await api('/api/gmail/start', 'POST', { clientId: id.value, clientSecret: secret.value }); session = r.id; gmailKeep = { id: id.value, secret: secret.value, at: Date.now() };
+    step2.hidden = false; pasted.value = ''; step2.querySelector('.glink').replaceChildren(link(r.url, 'Open Google sign-in again'));
+    window.open(r.url, '_blank', 'noopener,noreferrer'); pasted.focus();
+  });
+  const finish = guard(async () => { const r = await api('/api/gmail/finish', 'POST', { id: session, pasted: pasted.value }); toast(`Connected ${r.email} (read-only)`); pasted.value = ''; step2.hidden = true; draw(); });
+  step2.append(h('p', {}, h('b', {}, '2. '), 'Choose the Google account, then Continue or Allow. If Google says the app is not verified, choose Advanced, then Go to Apiary: it is your own app. When the page that opens cannot be reached, that is expected. Copy the whole address from the address bar and paste it here.'),
+    h('p', { class: 'glink hint' }), h('label', { class: 'f' }, 'The address from the browser', pasted), h('button', { class: 'btn primary', onclick: finish }, 'Finish connecting'));
+  return h('div', { class: 'card' }, h('h2', {}, 'Connect Gmail (read-only)'),
+    h('p', { class: 'hint' }, 'Agents can search and read this mailbox. They cannot send, delete or change anything: Google is only asked for read access. The sign-in is kept encrypted in this vault, and you approve each use.'),
+    h('details', {}, h('summary', {}, 'One-time setup in Google Cloud (about 10 minutes)'), h('ol', { class: 'hint' },
+      h('li', {}, link('https://console.cloud.google.com/projectcreate', 'Create a project'), ' (any name, for example Apiary).'),
+      h('li', {}, link('https://console.cloud.google.com/apis/library/gmail.googleapis.com', 'Turn on the Gmail API'), ' for it.'),
+      h('li', {}, link('https://console.cloud.google.com/auth/overview', 'Set up the sign-in screen'), ': audience External (for a Google Workspace address Internal is simpler), your email as contact. Under Data access add the permission gmail.readonly. Add both of your addresses as test users.'),
+      h('li', {}, 'On the Audience page choose ', h('b', {}, 'Publish app'), ' (In production). Needed: while it says Testing, Google ends the sign-in after 7 days. You do not need to submit it for verification for your own accounts.'),
+      h('li', {}, link('https://console.cloud.google.com/auth/clients', 'Create a client'), ' of type ', h('b', {}, 'Desktop app'), '. Copy the Client ID and the Client secret into the boxes below.'))),
+    h('div', { class: 'formrow', style: 'margin-top:10px;flex-wrap:wrap' }, h('label', { class: 'f', style: 'flex:2;min-width:240px' }, 'Client ID', id), h('label', { class: 'f', style: 'flex:1;min-width:200px' }, 'Client secret', secret)),
+    h('p', {}, h('b', {}, '1. '), h('button', { class: 'btn primary', onclick: start }, 'Open Google sign-in'), h('span', { class: 'hint' }, '  Repeat for each address; the same client works for both.')), step2);
+}
 function secretForm(draw) {
   const I = (ph, label, extra = {}) => h('input', { type: 'text', autocomplete: 'off', placeholder: ph, 'aria-label': label, ...extra });
   const nm = I('Name, e.g. Router or GitHub token', 'Secret name'), note = I('What is it for? (optional)', 'Note'), usr = I('Username', 'Username');
@@ -989,7 +1016,7 @@ function pageSecrets() {
         h('small', { class: 'mono hint secret-id', title: 'Secret ID' }, x.code || ''),
         h('small', { class: 'hint' }, assignedNames.length ? `Assigned to: ${assignedNames.join(', ')}` : 'Not assigned to anyone yet')));
     });
-    view.replaceChildren(head, autoCard, addCard, rows.length ? rows : h('div', { class: 'card empty' }, 'No secrets yet.'));
+    view.replaceChildren(head, autoCard, gmailCard(draw), addCard, rows.length ? rows : h('div', { class: 'card empty' }, 'No secrets yet.'));
   };
   draw(); page = { shows: () => true };
 }

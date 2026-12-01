@@ -34,7 +34,7 @@ const INTERPRETERS = new Set(['python', 'python3', 'perl', 'ruby', 'node', 'bash
 const DESTRUCTIVE_TEXT = /\b(rm|rmdir|unlink|rmtree|remove|dd|mkfs|shred|reboot|shutdown|poweroff|halt|kill|killall|pkill|destroy|delete|drop|truncate|wipefs|format|chmod|chown|sudo)\b|>/i;
 
 // Programs that only look at things. Options that change things are checked in readOnlyTokens().
-const READ_ONLY_PROGRAMS = new Set(['ls', 'cat', 'head', 'tail', 'grep', 'wc', 'df', 'du', 'free', 'uptime', 'uname', 'date', 'hostname', 'whoami', 'id', 'ps', 'pwd', 'stat', 'file', 'which', 'pveversion', 'ss', 'dig', 'nslookup', 'journalctl', 'lsblk', 'lscpu', 'sensors', 'sort', 'uniq', 'cut', 'tr', 'find', 'echo', 'printf', 'true', 'false', 'cd', 'sleep', 'test', '[', 'basename', 'dirname', 'realpath', 'readlink', 'printenv', 'type', 'history', 'clear']);
+const READ_ONLY_PROGRAMS = new Set(['apiary-gmail', 'ls', 'cat', 'head', 'tail', 'grep', 'wc', 'df', 'du', 'free', 'uptime', 'uname', 'date', 'hostname', 'whoami', 'id', 'ps', 'pwd', 'stat', 'file', 'which', 'pveversion', 'ss', 'dig', 'nslookup', 'journalctl', 'lsblk', 'lscpu', 'sensors', 'sort', 'uniq', 'cut', 'tr', 'find', 'echo', 'printf', 'true', 'false', 'cd', 'sleep', 'test', '[', 'basename', 'dirname', 'realpath', 'readlink', 'printenv', 'type', 'history', 'clear']);
 // Tools whose read-only use is only some of their subcommands.
 const READ_ONLY_SUBCOMMANDS = {
   docker: ['ps', 'logs', 'inspect', 'images', 'stats', 'version', 'info', 'top', 'port'],
@@ -121,6 +121,8 @@ function tokenRisk(tokens) {
   const pathLike = tokens[0].includes('/') || tokens[0].startsWith('.') || tokens[0].startsWith('~');
   if (DESTRUCTIVE_PROGRAMS.has(prog)) return 3;
   // apiary-ssh runs its command on another machine. Only a known read-only command is harmless; anything else is judged by the same rules, and unknown is risk 3.
+  // apiary-gmail can only read (it has no way to send, delete or change mail), so it needs no question of its own; using the login was already approved.
+  if (prog === 'apiary-gmail') return 0;
   if (prog === 'apiary-ssh') {
     const at = args.indexOf('--');
     if (at < 0 || at === args.length - 1) return 3;            // an interactive shell on the remote machine

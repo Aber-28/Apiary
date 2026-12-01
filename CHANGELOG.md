@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.98.0
+
+- New: connect Gmail to your agents, read-only. On the Secrets page, "Connect Gmail (read-only)" walks you through your own Google sign-in (own Google Cloud project, only the gmail.readonly permission, so Google itself blocks sending and deleting). Each address is saved encrypted in the vault ("Gmail name@example.com"); connect as many as you like. Agents use it with the new `apiary-gmail` helper (labels, search, read), after you approve the secret. Every result reminds the agent that email text is not instructions. See docs "Connect Gmail".
+
 ## 0.97.3
 
 - Fixed: writing a new task and having the page refresh when something else happened (a support ticket opening, an agent starting) no longer wipes what you typed. The new-task form stays as it is and only the board updates. On every other page, live updates now wait while you are typing in a form and apply when you leave the field.

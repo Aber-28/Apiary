@@ -42,7 +42,10 @@ export function buildBrief(engine, now = Date.now()) {
 
   // AI used yesterday
   const used = engine.usage.d.days[dayKey(now - DAY)]?.providers || {}, name = (p) => (p === 'claude' ? 'Claude Code' : p === 'codex' ? 'Codex' : p);
-  add('ai', 'AI used yesterday', 'info', Object.entries(used).map(([p, u]) => `${name(p)}: ${fmtTok((u.input || 0) + (u.output || 0))} tokens${u.estimated ? ' (estimate)' : ''}`));
+  // Every connected AI is listed, even one that was not used, so a missing line never hides a model.
+  const ids = [...new Set([...engine.available.map((x) => x.id).filter((x) => x !== 'mock'), ...Object.keys(used)])];
+  const tot = ids.reduce((n, p) => n + (used[p] ? (used[p].input || 0) + (used[p].output || 0) : 0), 0);
+  add('ai', 'AI used yesterday', 'info', [...ids.map((p) => { const u = used[p], n = u ? (u.input || 0) + (u.output || 0) : 0; return `${name(p)}: ${n ? fmtTok(n) : '0'} tokens${u?.estimated ? ' (estimate)' : ''}`; }), ...(ids.length > 1 ? [`Total: ${fmtTok(tot)} tokens`] : [])]);
 
   const calm = !needs.length;
   const headline = calm ? 'All quiet. Nothing needs you right now.' : `${plural(pending.length + down.length + warns.length, 'thing needs', 'things need')} you.`;

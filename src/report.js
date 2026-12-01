@@ -71,7 +71,8 @@ export class Reports {
     lines.push(`Approvals: ${pending.length ? `${plural(pending.length, 'request')} waiting for you` : 'nothing waiting for you'}${decided.length ? `, ${decided.length} answered this week` : ''}.`);
     lines.push(warnings.length ? `Health: ${plural(warnings.length, 'warning')}: ${warnings.join('; ')}.` : 'Health: no warnings.');
     lines.push(down.length ? `Servers down: ${down.join(', ')}.` : e.infra.items.length ? 'Servers: all answering.' : 'Servers: none on the map yet.');
-    lines.push(cur.total ? `Tokens used: ${fmt(cur.total)} this week${prev?.total ? `, ${change >= 0 ? 'up' : 'down'} ${Math.abs(change)}% from ${fmt(prev.total)} last week` : ''}.${cur.limitHit.length ? ` A usage limit was hit (${cur.limitHit.join(', ')}).` : ''}` : 'Tokens used: none recorded this week.');
+    const pname = (x) => (x === 'claude' ? 'Claude Code' : x === 'codex' ? 'Codex' : x), pids = [...new Set([...e.available.map((x) => x.id).filter((x) => x !== 'mock'), ...Object.keys(cur.byProvider)])];
+    lines.push(cur.total ? `Tokens used: ${fmt(cur.total)} this week (${pids.map((x) => `${pname(x)} ${fmt(cur.byProvider[x] || 0)}`).join(', ')})${prev?.total ? `, ${change >= 0 ? 'up' : 'down'} ${Math.abs(change)}% from ${fmt(prev.total)} last week` : ''}.${cur.limitHit.length ? ` A usage limit was hit (${cur.limitHit.join(', ')}).` : ''}` : 'Tokens used: none recorded this week.');
     lines.push(nextPlan.length ? `Next week: ${nextPlan.map((n) => `${n.project} continues ${n.phase}${n.steps.length ? ` (${n.steps.join('; ')})` : ''}${n.blocked ? ' [blocked]' : ''}`).join('. ')}.` : `Next week: ${open.length ? plural(open.length, 'open task') + ' on the board' : 'nothing planned yet'}.`);
     return {
       weekStart: start, weekEnd: end, summary: lines,
@@ -92,7 +93,7 @@ export class Reports {
   // A short version for Telegram: counts and token totals only, no titles of tasks or files.
   digest(r) {
     const s = r.stats, u = r.usage;
-    return `📋 Weekly report: ${plural(s.tasksDone.length, 'task')} finished, ${s.tasksStuck.length} stuck, ${s.approvalsPending} approval${s.approvalsPending === 1 ? '' : 's'} waiting, ${plural(s.warnings.length, 'health warning')}, ${s.down.length} server${s.down.length === 1 ? '' : 's'} down. Tokens: ${fmt(u.thisWeek)}${u.changePct !== null ? ` (${u.changePct >= 0 ? '+' : ''}${u.changePct}% vs last week)` : ''}. Open Apiary > Weekly report.`;
+    return `📋 Weekly report: ${plural(s.tasksDone.length, 'task')} finished, ${s.tasksStuck.length} stuck, ${s.approvalsPending} approval${s.approvalsPending === 1 ? '' : 's'} waiting, ${plural(s.warnings.length, 'health warning')}, ${s.down.length} server${s.down.length === 1 ? '' : 's'} down. Tokens: ${fmt(u.thisWeek)}${Object.keys(u.byProvider || {}).length > 1 ? ` (${Object.entries(u.byProvider).map(([k, v]) => `${k === 'claude' ? 'Claude' : k === 'codex' ? 'Codex' : k} ${fmt(v)}`).join(', ')})` : ''}${u.changePct !== null ? ` (${u.changePct >= 0 ? '+' : ''}${u.changePct}% vs last week)` : ''}. Open Apiary > Weekly report.`;
   }
   async tick(now = new Date()) {
     const c = this.config;

@@ -128,6 +128,7 @@ export class Engine extends EventEmitter {
     this.aiLogin = new AiLogin({ onChange: (st) => { if (st.state === 'done') this.connections._cache.clear(); this.emit('event', { type: 'ai-login', provider: st.provider }); } });
     this.tasks = new Tasks(store);
     this.tasks.backfill();
+    this.finishAsking = new Set();
     this.curTask = new Map();   // agent id -> the task it is working on right now
     this.tickets = new Tickets(store);
     this.repos = new Repos(store, () => this.connections.get('github'), path.join(path.dirname(store.file), 'repos'));
@@ -1564,9 +1565,44 @@ export class Engine extends EventEmitter {
     this.emit('event', { type: 'agent', agent: root }); this.store.save();
     return root;
   }
+  // When the work looks finished the project is not closed behind your back: you are asked. Yes puts it at 100% and in
+  // Maintenance. No keeps it going and asks what the team should do now.
   _planDone(root) {
     const plan = root?.plan;
-    if (plan && plan.phases.length && plan.phases.every((p) => p.status === 'done') && this.stageOf(root) === 'building') this.setStage(root.id, 'maintenance', 'All phases are done. From now on it is kept up to date: fixes, security updates and small changes.', 'automatic');
+    if (!(plan && plan.phases.length)) return;
+    if (!plan.phases.every((p) => p.status === 'done')) { delete root.finishDeclined; return; }
+    if (this.stageOf(root) !== 'building' || root.finishDeclined) return;
+    if (this.tasks.list.some((t) => t.project === root.id && (t.status === 'inprogress' || t.status === 'todo' || t.status === 'blocked'))) return;   // work is still waiting
+    this._finishAsk(root);
+  }
+  _finishAsk(root, { said = false } = {}) {
+    if (!root || root.kind === 'general' || root.parentId || this.stageOf(root) !== 'building' || this.finishAsking.has(root.id)) return null;
+    if (Object.values(this.store.data.approvals).some((r) => r.status === 'pending' && r.kind === 'complete' && r.projectId === root.id)) return null;
+    this.finishAsking.add(root.id);
+    return this._ask(root, { kind: 'complete', title: `${root.name} looks finished. Close it out?`, detail: `${said ? 'You said it is done. ' : 'Everything in the plan is done and no tasks are waiting. '}**Yes:** it goes to 100% and moves to Maintenance (fixes, security updates and small changes). **No:** it stays in progress and you tell the team what to do next.` }).then((r) => {
+      if (r.decision === 'approve') { this._completePlan(root); this.setStage(root.id, 'maintenance', 'You confirmed it is finished.', 'you'); }
+      else { root.finishDeclined = true; this._msg(root, { role: 'system', text: 'Okay, it stays in progress. What does the team need to do now? Tell the lead below.' }); this.store.save(); }
+    }).catch(() => {}).finally(() => this.finishAsking.delete(root.id));
+  }
+  // 100%: every phase and step done, and the tasks that came from them closed.
+  _completePlan(root) {
+    const plan = root.plan; if (!plan) return;
+    for (const ph of plan.phases) { ph.status = 'done'; for (const st of ph.steps) st.done = true; }
+    try { this._syncPlanTasks(plan); } catch { /* the plan is still complete */ }
+    plan.updatedAt = Date.now(); this.store.save();
+  }
+  // You said a task or the project is done: close the task you are on, or ask to close the project, instead of only noting it.
+  _doneIntent(agentId, text, taskId) {
+    const t = String(text || '');
+    const says = /\b(?:this|the|that)\s+(?:task|project|work|job|ticket)\s+(?:is|was|has been)\s+(?:now\s+)?(?:all\s+)?(?:done|complete|completed|finished|closed)\b|\b(?:mark|consider|treat|call)\s+(?:it|this|that|the\s+(?:task|project))\s+(?:as\s+)?(?:done|complete|completed|finished|closed)\b|\bclose\s+(?:this|the|it)(?:\s+(?:task|project))?\b|^\W*(?:it'?s\s+|all\s+|we'?re\s+)?(?:done|finished)\W*$/i.test(t);
+    if (!says) return;
+    const task = taskId && this.tasks.all[taskId];
+    if (task) {
+      if (task.status !== 'done') { this.tasks.update(task.id, { status: 'done' }, 'you'); this._msg(this.agents[agentId], { role: 'system', text: `${task.code} is closed, because you said it is done.` }); }
+      return;
+    }
+    const root = this.agents[agentId] && this.rootOf(this.agents[agentId]);
+    if (root && root.kind !== 'general' && /\bproject\b|^\W*(?:it'?s\s+|all\s+|we'?re\s+)?(?:done|finished)\W*$/i.test(t)) this._finishAsk(root, { said: true });
   }
   // ----- project plans: big projects are done in phases, and the human can see where they stand -----
   _planOwner(agent) { const r = this.rootOf(agent); return r.kind === 'general' ? null : r; }
@@ -2061,6 +2097,7 @@ export class Engine extends EventEmitter {
     if (!me) throw httpErr(404, 'No such agent');
     const { found, problems, clean, rest } = this.findMentions(String(text), this.mentionables(agentId));
     if (problems.length) throw httpErr(400, problems[0]);
+    if (!found.length) this._doneIntent(agentId, text, opts.taskId);
     if (!found.length) { const tk = opts.taskId && this.tasks.all[opts.taskId] ? opts.taskId : undefined; this.send(agentId, text, null, { ...(images.length ? { images } : {}), ...(tk ? { taskId: tk } : {}) }).catch(() => {}); return { tagged: [] }; }
     if (!rest.replace(/[\s,;:.!?-]/g, '')) throw httpErr(400, `Say what ${found.map((f) => f.name).join(' and ')} should do, for example "@${found[0].name} please look at this".`);
     for (const t of found) {

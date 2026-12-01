@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.77.0
+
+- New: when a project looks finished (every phase done, no tasks waiting) Apiary no longer moves it to Maintenance behind your back. It tells you and asks. "Yes, close it out" takes it to 100% and Maintenance. "No, there is more to do" keeps it going and asks what the team should do now.
+- New: say "the project is done" in a project chat and you get the same question, even if the plan was not finished.
+- Fixed: telling a task "this task is done, close it" on its page now really closes it. Before, the decision was only noted and the status stayed In progress.
+- Changed: the morning brief and the weekly report now list every connected AI (Claude Code and Codex) with its own token count, and a total.
+
 ## 0.76.0
 
 - New: a Tasks tab between Chat and Plan in every project. It lists every task of that project, grouped by status, with the reason when one is blocked.

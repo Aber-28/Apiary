@@ -23,3 +23,7 @@ Press **Start** on a card to send the task to its agent now. It moves to *In pro
 ## Tasks inside a project, and for each agent
 
 Every project has a **Tasks** tab between Chat and Plan. It lists the project's tasks grouped by status, and for a blocked task it shows why. Select an agent in the Team list and the same tab shows the tasks in that agent's name.
+
+## Closing a task or a project by saying so
+
+Tell an agent on a task page that the task is done ("this task is done, close it") and the task closes. For a project, when everything looks finished, or when you say "the project is done", Apiary asks whether to close it out. Yes puts it at 100% and in Maintenance. No keeps it going and asks what the team should do now.

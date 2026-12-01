@@ -1059,8 +1059,24 @@ let orgIds;
   // finishing the last phase moves a project that is being built into maintenance by itself
   const root = engine.agents[proj.id];
   root.plan = { goal: 'g', phases: [{ id: 1, title: 'One', status: 'active', steps: [{ text: 'a', done: false }] }] };
+  for (const t of engine.tasks.list.filter((x) => x.project === proj.id && x.status !== 'done')) engine.tasks.update(t.id, { status: 'done' });
   engine.editPlan(proj.id, { phase: 1, step: 1, done: true });
-  assert.equal(engine.stageOf(root), 'maintenance'); assert.equal(root.stageLog.at(-1).by, 'automatic');
+  // the project is not closed behind your back: you are asked
+  const askRec = () => Object.values(engine.store.data.approvals).find((r) => r.status === 'pending' && r.kind === 'complete' && r.projectId === proj.id);
+  assert.equal(engine.stageOf(root), 'building', 'finishing the last phase does not move it by itself'); assert.ok(askRec(), 'it asks whether to close the project out');
+  engine.decide(askRec().id, { decision: 'deny' }); await until(() => root.finishDeclined);
+  assert.equal(engine.stageOf(root), 'building', 'No keeps it going'); assert.ok(engine.messages(proj.id).some((m) => /What does the team need to do now/.test(m.text || '')), 'and asks what to do next');
+  engine.editPlan(proj.id, { phase: 1, step: 1, done: true }); assert.ok(!askRec(), 'it does not ask again for the same finished plan');
+  delete root.finishDeclined; engine._planDone(root); assert.ok(askRec());
+  engine.decide(askRec().id, { decision: 'approve' }); await until(() => engine.stageOf(root) === 'maintenance');
+  assert.equal(root.stageLog.at(-1).by, 'you'); assert.ok(root.plan.phases.every((p) => p.status === 'done'), 'at 100%');
+  // "the project is done" in the chat asks the same question, even with the plan unfinished
+  engine.setStage(proj.id, 'building'); root.plan.phases.push({ id: 2, title: 'Two', status: 'active', steps: [{ text: 'b', done: false }] });
+  await call(`/api/agents/${proj.id}/messages`, 'POST', { text: 'I think the project is done now' }); await until(() => askRec());
+  engine.decide(askRec().id, { decision: 'approve' }); await until(() => engine.stageOf(root) === 'maintenance'); assert.ok(root.plan.phases.every((p) => p.status === 'done' && p.steps.every((x) => x.done)), 'everything goes to 100%');
+  // telling a task it is done closes it
+  { const dt = engine.tasks.add({ title: 'say done', status: 'inprogress', assignee: { id: proj.id, name: root.name }, project: proj.id });
+    await call(`/api/agents/${proj.id}/messages`, 'POST', { taskId: dt.id, text: 'This task is done, close it.' }); await until(() => engine.tasks.get(dt.id).status === 'done'); }
   assert.equal((await call(`/api/projects/${(await engine.general()).id}/stage`, 'PUT', { stage: 'closed' })).status, 400);
 
   // export, then import into a different home
@@ -2692,7 +2708,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.equal(rep.usage.weeks[rep.usage.weeks.length - 1].limitHit.length, 0);
   assert.ok(rep.usage.topAgents[0].name === 'CEO' && rep.usage.topAgents[0].tokens === 3000);
   assert.ok(rep.stats.tasksDone.includes('Ship the thing') && rep.stats.tasksStuck.includes('Waiting on DNS'));
-  const text = rep.summary.join('\n'); assert.match(text, /Tokens used: 4\.0k this week, up 100% from 2\.0k last week/); assert.ok(text.includes(`Tasks: ${rep.stats.tasksDone.length} task`) && /stuck or blocked/.test(text)); assert.match(text, /Approvals:/); assert.match(text, /Health:/); assert.match(text, /Next week:/);
+  const text = rep.summary.join('\n'); assert.match(text, /Tokens used: 4\.0k this week \([^)]*\), up 100% from 2\.0k last week/); assert.ok(text.includes(`Tasks: ${rep.stats.tasksDone.length} task`) && /stuck or blocked/.test(text)); assert.match(text, /Approvals:/); assert.match(text, /Health:/); assert.match(text, /Next week:/);
   assert.equal((await call('/api/reports')).body.list.length >= 1, true); assert.equal((await call('/api/reports/' + rep.id)).body.id, rep.id); assert.equal((await call('/api/reports/nope')).status, 404);
   // the Telegram version has counts only, never titles
   const dg = R.digest(rep); assert.match(dg, new RegExp(`Weekly report: ${rep.stats.tasksDone.length} tasks? finished, ${rep.stats.tasksStuck.length} stuck`)); assert.ok(!/Ship the thing|Waiting on DNS/.test(dg));
@@ -3179,6 +3195,14 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.ok(/const TABS = \{ chat: 'Chat', tasks: 'Tasks', plan: 'Plan'/.test(src), 'Tasks sits between Chat and Plan');
   assert.ok(src.includes("(general ? (S.orgDone ? ['chat', 'tasks', 'org']"), 'the CEO view has it too');
   assert.ok(src.includes('drawTasksTab') && src.includes('Tasks for ${a.name}') && src.includes('Tasks in this project'), 'the tab lists the project or the selected agent');
+}
+
+// ---- reports list every connected AI ----
+{
+  const { buildBrief } = await import('../src/brief.js').catch(() => ({}));
+  const src = fsRead(new URL('../src/brief.js', import.meta.url), 'utf8'), rsrc = fsRead(new URL('../src/report.js', import.meta.url), 'utf8');
+  assert.ok(src.includes('engine.available') && src.includes('Total: '), 'the brief names every connected AI and a total');
+  assert.ok(rsrc.includes('pids.map') , 'the weekly report splits tokens by AI');
 }
 
 console.log('all e2e checks passed');

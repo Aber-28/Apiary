@@ -63,3 +63,7 @@ The vault locks every time Apiary restarts, and updates restart it. To avoid unl
 * This protects the vault if someone gets a copy of your backup or export. It does **not** protect against someone who is signed in to this computer as you, because they can read the key file too. Leave it off if that matters more to you than convenience.
 * Turn it off from the same card. That deletes the key file.
 * On a new computer, or after an import, the vault stays locked until you enter the passphrase.
+
+## When the agent uses the wrong name
+
+If an agent asks for a secret by a name that does not exist, you get an approval with a dropdown of your secrets. Choose the right one, then **Allow once** or **Always allow**. The agent is told the correct name for next time.

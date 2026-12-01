@@ -1,8 +1,13 @@
 # Changelog
 
+## 0.87.1
+
+- Fixed: the line breaks and paragraphs you type in a ticket reply stay as you typed them, instead of running together on one line.
+- Changed: a ticket says "Ada is working on this…" with just the agent's name, without the ticket's title in brackets.
+
 ## 0.87.0
 
-- Changed: while a ticket is being worked on, it names who is working on it (for example "Ada (checking the router) and Bob are working on this…") instead of "An agent".
+- Changed: while a ticket is being worked on, it names who is working on it (for example "Ada and Bob are working on this…") instead of "An agent".
 - New: an approval that is waiting for you because of a ticket is shown inside the ticket, with its Approve and Deny buttons, and the ticket shows a "Needs your approval" tag.
 - Changed: opening a ticket from its number shows just that ticket, without the "new ticket" form, and a link back to all tickets.
 

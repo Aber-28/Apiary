@@ -1499,11 +1499,11 @@ function richInline(str) {
   out.push(...chipsIn(str.slice(last)));
   return out;
 }
-function rich(text, cls = '') {
-  const src = String(text ?? '').replace(/\r\n/g, '\n').trim();
+function rich(text, cls = '', keep = false) {   // keep: the writer's own line breaks stay as typed
+  const src = String(text ?? '').replace(/\r\n/g, '\n').replace(/\n[ \t]+(?=\n)/g, '\n').trim();
   if (!src) return null;
   const root = h('div', { class: ('rich ' + cls).trim() });
-  const para = (t) => { for (const x of unwall(t.trim()).split(/\n{2,}/)) if (x.trim()) root.append(h('p', {}, ...richInline(x.trim()))); };
+  const para = (t) => { for (const x of (keep ? t.trim() : unwall(t.trim())).split(/\n{2,}/)) if (x.trim()) root.append(h('p', {}, ...(keep ? x.trim().split('\n').flatMap((ln, k) => [...(k ? [h('br')] : []), ...richInline(ln.trim())]) : richInline(x.trim())))); };
   const list = (tag, items) => root.append(h(tag, {}, items.map((x) => h('li', {}, ...richInline(x.trim())))));
   const blockOf = (blk) => {
     const lines = blk.split('\n').filter((l) => l.trim());
@@ -1514,8 +1514,8 @@ function rich(text, cls = '') {
       if (/^\s*\d+[.)]\s+/.test(ln)) { const it = []; while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) it.push(lines[i++].replace(/^\s*\d+[.)]\s+/, '')); list('ol', it); continue; }
       if (/^#{1,4}\s+/.test(ln)) { root.append(h('h4', {}, ...richInline(ln.replace(/^#{1,4}\s+/, '')))); i++; continue; }
       const buf = []; while (i < lines.length && !/^\s*([-*•]|\d+[.)]|#{1,4})\s+/.test(lines[i])) buf.push(lines[i++]);
-      const t = buf.join(' ');
-      const u = unwall(t);
+      const t = buf.join(keep ? '\n' : ' ');
+      const u = keep ? t : unwall(t);
       if (u !== t) u.split(/\n{2,}/).forEach((x) => blockOf(x)); else para(t);
     }
   };
@@ -2154,9 +2154,9 @@ function sessionStorageSet(k, v) { try { sessionStorage.setItem(k, v); } catch {
 
 // ---------- support tickets ----------
 const TICKET_LABEL = { open: ['info', 'Open'], working: ['work', 'An agent is working'], resolved: ['ok', 'Fixed. Please check'], closed: ['', 'Closed'] };
-// "Ada is working on this" or "Ada (checking the router) and Bob are working on this": real names, never just "an agent".
+// "Ada is working on this" or "Ada and Bob are working on this": real names, never just "an agent".
 function workerLine(ws) {
-  const names = (ws || []).map((w) => (w.doing ? `${w.name} (${w.doing})` : w.name));
+  const names = (ws || []).map((w) => w.name);
   if (!names.length) return 'Someone is working on this…';
   const who = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
   return `${who} ${names.length === 1 && !(ws[0].name || '').startsWith('The ') ? 'is' : names.length === 1 ? 'is' : 'are'} working on this…`;
@@ -2178,7 +2178,7 @@ function pageTickets(focus = null) {
       reply.value = drafts[t.id] || ''; reply.addEventListener('input', () => { drafts[t.id] = reply.value; });
       const sendReply = guard(async () => { const text = reply.value.trim(); if (!text) return; await api(`/api/tickets/${t.id}/comment`, 'POST', { text }); drafts[t.id] = ''; reply.value = ''; load(); });
       reply.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendReply(); } });
-      const bubble = (who, at, text, kind, mine) => h('div', { class: 'tk-msg ' + (mine ? 'you' : kind === 'error' ? 'bad' : 'them') }, h('small', {}, `${mine ? 'You' : who} · ${ago(at)}${kind === 'resolution' ? ' · fixed' : kind === 'question' ? ' · needs you' : ''}`), rich(text));
+      const bubble = (who, at, text, kind, mine) => h('div', { class: 'tk-msg ' + (mine ? 'you' : kind === 'error' ? 'bad' : 'them') }, h('small', {}, `${mine ? 'You' : who} · ${ago(at)}${kind === 'resolution' ? ' · fixed' : kind === 'question' ? ' · needs you' : ''}`), rich(text, '', true));
       const chat = isOpen ? h('div', { class: 'tk-chat', role: 'log', 'aria-live': 'polite', 'aria-label': 'Ticket conversation, newest message at the bottom', tabindex: '0' },
         t.description ? bubble('You', t.createdAt || t.updatedAt, t.description, 'note', true) : null,
         ...t.comments.map((c) => bubble(c.who, c.at, c.text, c.kind, c.kind === 'human')),

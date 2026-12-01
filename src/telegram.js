@@ -1,13 +1,14 @@
-// Telegram alerts: short messages to your own Telegram bot chat when something needs you.
-// Alerts only. A message never contains command output, file contents or secrets: just a short title
-// (who, which project, what is waiting). The bot token is kept in the secrets vault. Only the one chat
-// you linked is ever answered; anyone else who finds the bot is ignored.
+// Telegram: short messages to your own Telegram bot chat when something needs you, and (if you turn on two-way)
+// a way to answer from there: talk to your CEO, reply to a support ticket, list what is open.
+// Secrets are never sent (everything goes through the vault's redaction). The bot token is kept in the secrets vault.
+// Only the one chat you linked is ever answered; anyone else who finds the bot is ignored.
 import crypto from 'node:crypto';
 
 const API = () => (process.env.APIARY_TELEGRAM_API || 'https://api.telegram.org').replace(/\/$/, '');
 const err = (status, message) => Object.assign(new Error(message), { status });
 export const TOKEN_NAME = 'Telegram bot token';
-const DEFAULTS = { enabled: false, chatId: '', events: { approvals: true, health: true, tasks: true }, longTaskMinutes: 10 };
+const DEFAULTS = { enabled: false, chatId: '', twoWay: false, events: { approvals: true, health: true, tasks: true, tickets: true }, longTaskMinutes: 10 };
+const HELP = 'Commands:\n/status: what is going on\n/tickets: open support tickets\n/down: devices that are not answering\n/help: this list\n\nAnything else you write goes to your CEO, and the answer comes back here. Reply to a ticket message to answer that ticket.';
 const clip = (t, n = 220) => String(t).replace(/\s+/g, ' ').trim().slice(0, n);
 // Keeps the layout of a message: each bullet and numbered step on its own line, blank lines between parts, nothing squashed into one paragraph.
 export function tgText(t, max = 1500) {
@@ -31,6 +32,7 @@ export class Telegram {
     engine.on?.('event', (ev) => this._onEvent(ev));
     engine.on?.('health-new', (i) => this._health(i));
     engine.on?.('task-done', (d) => this._taskDone(d));
+    engine.on?.('ticket', (d) => this._ticket(d));
   }
   get st() { return (this.engine.store.data.settings.telegram ||= {}); }
   get config() { const c = { ...DEFAULTS, ...this.st, events: { ...DEFAULTS.events, ...(this.st.events || {}) } }; return c; }
@@ -54,7 +56,8 @@ export class Telegram {
       this.offset = 0;
     }
     if (b.enabled !== undefined) st.enabled = !!b.enabled;
-    if (b.events && typeof b.events === 'object') st.events = { ...c.events, ...Object.fromEntries(['approvals', 'health', 'tasks'].filter((k) => k in b.events).map((k) => [k, !!b.events[k]])) };
+    if (b.events && typeof b.events === 'object') st.events = { ...c.events, ...Object.fromEntries(['approvals', 'health', 'tasks', 'tickets'].filter((k) => k in b.events).map((k) => [k, !!b.events[k]])) };
+    if (b.twoWay !== undefined) { st.twoWay = !!b.twoWay; this.engine.audit?.add('system', { actor: 'You', action: `turned two-way Telegram ${st.twoWay ? 'on' : 'off'}` }); }
     if (b.longTaskMinutes !== undefined) { const n = Math.round(Number(b.longTaskMinutes)); if (!(n >= 1 && n <= 600)) throw err(400, 'Long task time must be between 1 and 600 minutes'); st.longTaskMinutes = n; }
     if (st.enabled && !this.hasToken) throw err(400, 'Add the bot token first.');
     this.engine.store.save();
@@ -104,12 +107,37 @@ export class Telegram {
     const extra = secret ? (a.kind === 'pickSecret' ? '\nChoose the secret in Apiary (Approvals page), not here.' : '\nThe value is typed in Apiary (Approvals page), not here.') : '';
     this.alert(`🔔 Approval waiting${p ? ` (${this.engine._pname(p) || 'CEO'})` : ''}: ${a.title}${extra}`, { markup: { inline_keyboard: [row] }, onSent: (r, text) => { const id = r?.message_id ?? r?.result?.message_id; if (id) { ((this.engine.store.data.telegramMsgs ||= {})[a.id] = { id, text }); this.engine.store.save(); } } });
   }
+  // Approvals that ended while Telegram could not be reached (for example expired at a restart, with the vault still locked):
+  // their buttons are taken off as soon as the bot token can be read again.
+  settleLater(a) {
+    (this.toSettle ||= []).push(a);
+    clearTimeout(this._settleT); this._settleT = setTimeout(() => this.flushSettle(), Number(process.env.APIARY_SETTLE_MS ?? 8000)); this._settleT.unref?.();
+  }
+  async flushSettle() {
+    if (!this.toSettle?.length || !this._token()) return;
+    const list = this.toSettle.splice(0);
+    for (const a of list) await this._settled(a).catch(() => {});
+  }
   async _settled(a) {
     const book = this.engine.store.data.telegramMsgs, m = book?.[a.id], chat = this.config.chatId;
     if (!m || !chat) return;
     delete book[a.id]; this.engine.store.save();
     const word = { approved: '✅ Approved in Apiary', denied: '⛔ Denied in Apiary', cancelled: 'Cancelled (no longer needed)', expired: 'Expired' }[a.status] || 'Answered in Apiary';
     await this._call('editMessageText', { ...body(chat, `${m.text}\n\n${word}`.slice(0, 4000), { reply_markup: { inline_keyboard: [] } }), message_id: m.id }).catch(() => this._call('editMessageText', { chat_id: chat, message_id: m.id, text: `${m.text}\n\n${word}`.slice(0, 4000), reply_markup: { inline_keyboard: [] } })).catch(() => {});
+  }
+  // Which ticket a message we sent is about, so a reply to it goes to that ticket. Kept for 30 days.
+  _remember(msgId, what) {
+    if (!msgId) return; const book = (this.engine.store.data.telegramReplies ||= {}), now = Date.now();
+    book[msgId] = { ...what, t: now };
+    for (const [k, v] of Object.entries(book)) if (now - v.t > 30 * DAY) delete book[k];
+    this.engine.store.save();
+  }
+  _ticket({ ticket, kind, text, by }) {
+    if (!ticket || !this.config.events.tickets) return;
+    const code = `TK-${String(ticket.num).padStart(4, '0')}`;
+    const head = kind === 'solved' ? `✅ ${code} solved: ${ticket.title}` : kind === 'opened' ? `🛠 ${code} opened: ${ticket.title}` : `🎫 ${code} needs you: ${ticket.title}`;
+    const tail = kind === 'needs-you' && this.config.twoWay ? '\n\nReply to this message to answer.' : '';
+    this.alert(`${head}${by ? `\n${by}:` : ''}\n${String(text || '').slice(0, 900)}${tail}`, { onSent: (r) => this._remember(r?.message_id ?? r?.result?.message_id, { ticket: ticket.id }) });
   }
   _health(i) { if (this.config.events.health && (i.level === 'warn' || i.level === 'err')) this.alert(`${i.level === 'err' ? '🔴' : '🟠'} Health: ${i.title}. Open Apiary > Health for what to do.`); }
   _taskDone({ agent, ms, failed }) {
@@ -125,6 +153,7 @@ export class Telegram {
   unlink() { this.st.chatId = ''; this.linking = null; this.engine.store.save(); return this.status; }
   // Long polling, only while enabled or linking. Replies only to the linked chat.
   async poll() {
+    this.flushSettle().catch(() => {});
     if (this.polling) return; const want = () => (this.config.enabled || this.linking) && this._token();
     if (!want()) return;
     this.polling = true;
@@ -169,8 +198,10 @@ export class Telegram {
       if (/^\/status\b/i.test(text)) {
         const e = this.engine, pend = e.approvals().filter((a) => a.status === 'pending').length, work = Object.values(e.agents).filter((a) => a.status === 'working').length;
         await this._call('sendMessage', { chat_id: chat, text: `Apiary: ${work} working, ${pend} approval${pend === 1 ? '' : 's'} waiting, ${e.health.count} health warning${e.health.count === 1 ? '' : 's'}.` });
+        return;
       }
-      return;
+      if (!c.twoWay) { if (text.startsWith('/') || text) await this.say(chat, 'Two-way chat is off. Turn it on in Apiary (Settings > Telegram) to talk to your CEO or answer tickets from here. /status works any time.'); return; }
+      return this._twoWay(chat, m, text);
     }
     if (this.linking && text === this.linking.code) {
       this.st.chatId = chat; this.linking = null; this.engine.store.save();
@@ -178,5 +209,55 @@ export class Telegram {
       await this._call('sendMessage', { chat_id: chat, text: '✅ Linked. Apiary will send alerts to this chat. Send /status any time.' });
       this.engine.emit('event', { type: 'telegram' });
     }
+  }
+  // Sends a reply in this chat, formatted (lists stay lists), split into parts if it is long.
+  async say(chat, text, extra = {}) {
+    const all = tgText(this.engine._redact(String(text || '')), 12000), parts = [];
+    for (let rest = all; rest.length;) { if (rest.length <= 3500) { parts.push(rest); break; } let cut = rest.lastIndexOf('\n', 3500); if (cut < 2000) cut = 3500; parts.push(rest.slice(0, cut)); rest = rest.slice(cut).replace(/^\n+/, ''); }
+    let last = null;
+    for (const p of parts) last = await this._call('sendMessage', body(chat, p, extra)).catch(() => this._call('sendMessage', { chat_id: chat, text: p, disable_web_page_preview: true, ...extra }));
+    return last;
+  }
+  // Two-way: commands, a reply to a ticket message, or anything else to the CEO.
+  async _twoWay(chat, m, text) {
+    const e = this.engine;
+    if (!text) return this.say(chat, 'Only text messages can be sent from here for now.');
+    if (/^\/(help|start)\b/i.test(text)) return this.say(chat, HELP);
+    if (/^\/tickets\b/i.test(text)) {
+      const open = e.tickets.list.filter((t) => t.status === 'open' || t.status === 'working');
+      return this.say(chat, open.length ? `Open support tickets:\n${open.slice(0, 15).map((t) => `- TK-${String(t.num).padStart(4, '0')} ${t.title} (${t.status === 'working' ? 'being worked on' : 'waiting'})`).join('\n')}\n\nReply to a ticket message, or write "TK-0004 your answer".` : 'No open support tickets.');
+    }
+    if (/^\/down\b/i.test(text)) {
+      const down = e.infra.items.filter((i) => i.state !== 'proposed' && i.status && !i.status.ok);
+      return this.say(chat, down.length ? `Not answering:\n${down.map((i) => `- ${i.name}${i.status.since ? ` since ${new Date(i.status.since).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}`).join('\n')}` : 'Every device is answering.');
+    }
+    if (text.startsWith('/')) return this.say(chat, `I do not know that command.\n\n${HELP}`);
+    // a ticket: by replying to its message, or "TK-0004 ..." at the start
+    const ref = m.reply_to_message?.message_id && (e.store.data.telegramReplies || {})[m.reply_to_message.message_id];
+    const named = /^TK-?(\d{1,6})\b[\s:,-]*([\s\S]*)$/i.exec(text);
+    let ticket = ref?.ticket && e.tickets.all[ref.ticket];
+    let answer = text;
+    if (!ticket && named) { ticket = Object.values(e.tickets.all).find((t) => t.num === Number(named[1])); answer = named[2].trim(); if (!ticket) return this.say(chat, `There is no ticket TK-${named[1].padStart(4, '0')}.`); }
+    if (ticket) {
+      if (!answer) return this.say(chat, 'Write your answer after the ticket number.');
+      const code = `TK-${String(ticket.num).padStart(4, '0')}`;
+      e.tickets.comment(ticket.id, 'You', answer, 'human');
+      if (ticket.status === 'resolved' || ticket.status === 'closed') e.tickets.setStatus(ticket.id, 'open');
+      e.audit?.add('system', { actor: 'You', action: `answered ${code} from Telegram` });
+      e.emit('event', { type: 'ticket', id: ticket.id });
+      if (ticket.status === 'working') return this.say(chat, `Added to ${code}. An agent is already working on it and will see it.`);
+      try { const j = await e.runTicket(ticket.id, answer); j.done.catch(() => {}); return this.say(chat, `Sent to ${code}. ${j.agent} is on it; you will get the answer here.`); }
+      catch (err2) { return this.say(chat, `Added to ${code}, but it could not be started: ${err2.message}`); }
+    }
+    // everything else: the CEO, in the general chat, and the answer comes back here
+    let gen; try { gen = await e.general(); } catch (err2) { return this.say(chat, err2.message); }
+    this._call('sendChatAction', { chat_id: chat, action: 'typing' }).catch(() => {});
+    e.audit?.add('system', { actor: 'You', action: 'wrote to the CEO from Telegram' });
+    const opts = { via: 'telegram' };
+    e.send(gen.id, text, null, opts).then((reply) => {
+      const st = opts.status, ask = st?.state === 'needs-you' && st.choices?.length ? `\n\nAnswer with one of: ${st.choices.join(' / ')}` : '';
+      return this.say(chat, `${gen.name}:\n${reply || '(no reply)'}${ask}`);
+    }).catch((err2) => this.say(chat, `${gen.name} could not answer: ${err2.message}`).catch(() => {}));
+    return null;
   }
 }

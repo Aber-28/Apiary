@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.91.0
+
+- New: two-way Telegram, off until you turn it on (Settings > Telegram). What you write to the bot goes to your CEO and the answer comes back. Reply to a ticket message, or write "TK-0004 your answer", to answer a support ticket. Commands: /status, /tickets, /down, /help. Only your linked chat is listened to.
+- New: Telegram tells you when a support ticket needs you, is solved, or was opened by itself, with what the agent said.
+- Fixed: Telegram buttons for approvals that expired at a restart are now cleared even if the vault was locked at the time, as soon as it is unlocked.
+
 ## 0.90.0
 
 - New: device history. Each device card shows the last 14 days as a coloured strip and how many outages it had in the last 30 days. Click it to see every outage: when it started, how long it lasted and why.

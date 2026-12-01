@@ -152,7 +152,7 @@ export class Engine extends EventEmitter {
     this.seedTeams();
     const expired = []; for (const r of Object.values(store.data.approvals)) if (r.status === 'pending') { r.status = 'expired'; expired.push(r); } // nobody is waiting any more
     // ...so their Telegram messages lose the buttons too (shortly, once the vault and Telegram are ready)
-    if (expired.length) setTimeout(() => { for (const r of expired) this.telegram?._settled(r).catch(() => {}); }, Number(process.env.APIARY_SETTLE_MS ?? 8000)).unref?.();
+    for (const r of expired) this.telegram?.settleLater(r);
     this._afterRestart();
     try { this.archiveMessages(); } catch { /* best effort */ }
     setInterval(() => { try { this.archiveMessages(); } catch { /* best effort */ } }, 6 * 3600e3).unref?.();
@@ -1825,13 +1825,13 @@ export class Engine extends EventEmitter {
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
     const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
     this.turnStatus.delete(agent.id);
-    try { const r = await this._converseRun(agent, userText, from, opts.images); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
+    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
     finally { this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
   }
-  async _converseRun(agent, userText, from, images = []) {
+  async _converseRun(agent, userText, from, images = [], via = '') {
     this.stopped.delete(agent.id);
-    this._msg(agent, { role: 'user', text: userText, from: from ? { id: from.id, name: from.name } : null, ...(images?.length ? { images } : {}) });
+    this._msg(agent, { role: 'user', text: userText, from: from ? { id: from.id, name: from.name } : null, ...(images?.length ? { images } : {}), ...(via ? { via } : {}) });
     // A message from a teammate (not the parent handing over a task) is labelled so the agent knows who is asking.
     let prompt = from && from.id !== agent.parentId && from.id !== 'meeting' ? `Message from teammate ${from.name}:\n\n${userText}` : userText, final = '';
     try {

@@ -1,8 +1,6 @@
-# Telegram alerts
+# Telegram
 
-Apiary can message you on Telegram when something needs you, so you do not have to keep the page open. Open **Settings > Telegram alerts**.
-
-This first version is **alerts only**. You cannot approve or command anything from Telegram yet.
+Apiary can message you on Telegram when something needs you, so you do not have to keep the page open. If you turn on **two-way**, you can also answer from Telegram: talk to your CEO and reply to support tickets. Open **Settings > Telegram**.
 
 ## Set it up
 
@@ -16,6 +14,7 @@ This first version is **alerts only**. You cannot approve or command anything fr
 - An approval is waiting for you.
 - A health warning appears (see [Health](health.md)). Only the title is sent.
 - A long task finishes (you choose how many minutes counts as long, default 10).
+- A support ticket needs you, is solved, or was opened by itself (see [Infrastructure](infrastructure.md), "Troubleshoot by itself"). The message includes what the agent said, with lists kept as lists.
 
 Messages are short titles such as "Approval waiting (Website): Review the deployment plan". **Command output, file contents and secrets are never sent**, and anything matching a known secret value is masked. Alerts are never repeated just because Apiary restarted. An approval is announced once. Any other alert may come again after 24 hours, once more after a further 48 hours, and then never again for that event, and at most 30 are sent an hour.
 
@@ -30,3 +29,15 @@ Only the chat you linked. Anyone else who finds your bot is ignored: no reply, n
 ## Answered in one place, settled in both
 
 An approval you answer in Telegram disappears from the Approvals page. An approval you answer in Apiary loses its buttons in Telegram, and the message says it was approved or denied there. Pressing an old button afterwards just tells you it was already answered.
+
+## Two-way: answer from Telegram
+
+Off until you tick **Two-way** on the Telegram page (step 4). Then, in your linked chat:
+
+- **Anything you write goes to your CEO**, in the general chat (marked "from Telegram" there), and the answer comes back to Telegram. If the CEO needs a decision, its answer choices are listed.
+- **Reply to a ticket message** (swipe it, or long-press and Reply) to answer that ticket. Your answer is added to the ticket and the agent carries on; its reply comes back to you. You can also write `TK-0004 your answer`.
+- **Commands:** `/status` (what is going on), `/tickets` (open tickets), `/down` (devices not answering), `/help`.
+
+Only your linked chat is listened to. Anyone holding your phone with Telegram open could give your CEO work, so keep the phone locked. Approvals that need a secret are still only done in Apiary.
+
+Approvals that expire because Apiary restarted lose their buttons in Telegram too. If the vault is locked at that moment, this happens as soon as it is unlocked.

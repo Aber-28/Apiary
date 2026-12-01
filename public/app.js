@@ -169,7 +169,7 @@ const NAV = [
   { id: 'infra', label: 'Infrastructure', icon: ICON.infra, items: [['#/infrastructure', 'Devices'], ['#/library', 'Library'], ['#/infrastructure/map', 'Map'], ['#/health', 'Health']] },
   { id: 'connections', label: 'Connections', icon: ICON.link, items: [['#/connections', 'Overview'], ['#/usage', 'Usage'], { id: 'ai', label: 'AI tools', items: [['#/connections/claude', 'Claude Code'], ['#/connections/codex', 'Codex']] }, { id: 'github', label: 'GitHub', items: [['#/connections/github', 'Connection'], ['#/repomap', 'GitHub repository map']] }] },
   { id: 'security', label: 'Security', icon: ICON.shield || ICON.sliders, items: [['#/signin', 'Sign-in'], ['#/secrets', 'Secrets vault'], ['#/policy', 'Approval rules'], ['#/access', 'Access and safety'], ['#/audit', 'Audit log']] },
-  { id: 'settings', label: 'Settings', icon: ICON.sliders, items: [['#/appearance', 'Appearance'], ['#/telegram', 'Telegram alerts'],
+  { id: 'settings', label: 'Settings', icon: ICON.sliders, items: [['#/appearance', 'Appearance'], ['#/telegram', 'Telegram'],
     { id: 'data', label: 'Data', items: [['#/backups', 'Backups'], ['#/transfer', 'Export and import'], ['#/reset', 'Factory reset']] },
     { id: 'system', label: 'System', items: [['#/updates', 'Updates'], ['#/startup', 'Startup'], ['#/folders', 'Folders']] }, ['#/setup', 'Setup guide']] },
 ];
@@ -567,7 +567,7 @@ function pageProject(leadId, general = false) {
         if (d && m.agentId) return bubble('them', a.name, colourOf(a.id), t, [h('span', { class: 'cb-mention', style: `color:${colourOf(m.agentId)}` }, `@${d[2]}: `), ...linkify(d[3]), h('small', { class: 'cb-note' }, ` (${d[1].toLowerCase()})`)]);
         return h('div', { class: 'cb-line' + (m.error ? ' error' : '') }, ...linkify(m.text || ''));
       }
-      if (m.role === 'user' && !m.from) return bubble('me', null, null, t, [...linkify(m.text || ''), picStrip(m.images)].filter(Boolean));
+      if (m.role === 'user' && !m.from) return bubble('me', null, null, m.via === 'telegram' ? `${t} · from Telegram` : t, [...linkify(m.text || ''), picStrip(m.images)].filter(Boolean));
       if (m.role === 'user' && m.from) return bubble('them', m.from.name, colourOf(m.from.id), t, [...linkify(m.text || ''), picStrip(m.images)].filter(Boolean));
       if (m.role === 'report') return reportBubbles(m.text, t);
       const who = m.by ? m.by.name : (!a.parentId && !a.kind && !a.member ? ownerOf(a)?.name : null) || a.name;
@@ -2287,20 +2287,21 @@ setInterval(pollSystem, 1000); document.addEventListener('visibilitychange', pol
 
 // ---------- backups ----------
 async function pageTelegram() {
-  crumbs('Settings', 'Telegram alerts');
+  crumbs('Settings', 'Telegram');
   const draw = async () => {
     let d; try { d = await api('/api/telegram'); } catch (e) { view.replaceChildren(h('div', { class: 'card empty' }, e.message)); return; }
     const c = d.config, st = d.status;
     const token = h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: st.hasToken ? 'Saved in the vault. Paste a new one to replace it.' : '123456789:ABC…', 'aria-label': 'Bot token' });
     const on = h('input', { type: 'checkbox', checked: c.enabled, disabled: !st.linked }), ev = {};
-    for (const k of ['approvals', 'health', 'tasks']) ev[k] = h('input', { type: 'checkbox', checked: c.events[k] });
+    for (const k of ['approvals', 'health', 'tasks', 'tickets']) ev[k] = h('input', { type: 'checkbox', checked: c.events[k] });
+    const two = h('input', { type: 'checkbox', checked: !!c.twoWay, disabled: !st.linked });
     const mins = h('input', { class: 'num-inline', type: 'number', min: '1', max: '600', value: c.longTaskMinutes, 'aria-label': 'Minutes' });
     const saveToken = guard(async () => { if (!token.value.trim()) return toast('Paste the bot token first'); await api('/api/telegram', 'PUT', { token: token.value }); toast('Token saved in the vault'); draw(); });
-    const save = guard(async () => { await api('/api/telegram', 'PUT', { enabled: on.checked, events: Object.fromEntries(Object.entries(ev).map(([k, el]) => [k, el.checked])), longTaskMinutes: Number(mins.value) }); toast('Saved'); draw(); });
+    const save = guard(async () => { await api('/api/telegram', 'PUT', { enabled: on.checked, twoWay: two.checked, events: Object.fromEntries(Object.entries(ev).map(([k, el]) => [k, el.checked])), longTaskMinutes: Number(mins.value) }); toast('Saved'); draw(); });
     const link = guard(async () => { await api('/api/telegram/link', 'POST', {}); draw(); });
     const test = guard(async () => { await api('/api/telegram/test', 'POST', {}); toast('Test alert sent'); draw(); });
     const unlink = guard(async () => { await api('/api/telegram/unlink', 'POST', {}); draw(); });
-    view.replaceChildren(h('h1', {}, 'Telegram alerts'), h('p', { class: 'sub-title' }, 'Urgent alerts on your phone: approvals waiting, health warnings, and long tasks finishing. Alerts only. Command output, file contents and secrets are never sent.'),
+    view.replaceChildren(h('h1', {}, 'Telegram'), h('p', { class: 'sub-title' }, 'Alerts on your phone (approvals waiting, health warnings, support tickets, long tasks finishing) and, if you turn it on, a way to answer: talk to your CEO and reply to tickets from Telegram. Secrets are never sent.'),
       st.vaultLocked ? h('div', { class: 'card', role: 'alert', style: 'max-width:680px;margin-bottom:12px' }, 'The secrets vault is locked, so the bot token cannot be read and no alerts go out. Unlock it on the Secrets page.') : null,
       st.lastError ? h('p', { class: 'hint', role: 'alert', style: 'color:var(--err);max-width:680px' }, st.lastError) : null,
       h('div', { class: 'card', style: 'max-width:680px;margin-bottom:12px' }, h('h2', {}, '1. Your bot'),
@@ -2313,8 +2314,13 @@ async function pageTelegram() {
         h('label', { class: 'check' }, on, ' Send alerts', st.linked ? '' : ' (link your chat first)'),
         h('label', { class: 'check' }, ev.approvals, ' An approval is waiting for you'), h('label', { class: 'check' }, ev.health, ' A health warning appears'),
         h('label', { class: 'check' }, ev.tasks, ' A long task finishes, one that took more than ', mins, ' minutes'),
+        h('label', { class: 'check' }, ev.tickets, ' A support ticket needs you, is solved, or was opened by itself'),
+        h('h2', { style: 'margin-top:16px' }, '4. Answer from Telegram'),
+        h('label', { class: 'check' }, two, ' Two-way: what I write to the bot goes to my CEO, and replies to a ticket message go to that ticket'),
+        h('p', { class: 'hint' }, 'Off until you turn it on. Only your linked chat is listened to. Anyone holding your phone with Telegram open could then give your CEO work, so keep your phone locked. Approvals that need a secret are still only done in Apiary. Commands: /status, /tickets, /down, /help.'),
         h('div', { class: 'formrow', style: 'margin-top:10px' }, h('button', { class: 'btn primary', onclick: save }, 'Save'), h('button', { class: 'btn', onclick: test, disabled: !st.linked }, 'Send a test alert')),
         h('p', { class: 'hint' }, 'In Telegram, send /status to the bot for a one-line summary.')));
+    void 0;
   };
   await draw();
   page = { shows: () => true, update: (e) => e.type === 'telegram' && draw() };

@@ -67,6 +67,7 @@ export class SupportMethods {
     tk.reference = { deviceId: it.id, deviceName: it.name, type: it.type, kind: t.kind || r.basic?.kind || 'other', symptom: String(r.basic?.summary || tk.title).slice(0, 300), found: String(r.ai || '').slice(0, 800), how: String(how).slice(0, 300), commands: ran.slice(0, 8), on: t.fixOn || 'device', at: Date.now() };
     this.tickets.comment(tk.id, 'Troubleshooter', this.vault.redact(`Solved. ${how}${ran.length ? ` What worked: ${ran.join('; ')}.` : ''} Kept as reference, so if this happens again the fix is tried first.`), 'note');
     this.tickets.setStatus(tk.id, 'resolved');
+    this.emit('ticket', { ticket: tk, kind: 'solved', text: how, by: 'Troubleshooter' });
   }
   // Solved tickets about this device (or the same kind of device) with what worked, newest first.
   _referenceFor(it) {
@@ -109,6 +110,7 @@ export class SupportMethods {
     if (!up) {
       try {
         this._ticketOpen(it);
+        if (auto && t.ticketId && this.tickets.all[t.ticketId]) this.emit('ticket', { ticket: this.tickets.all[t.ticketId], kind: 'opened', text: `${it.name} stopped answering${it.status?.detail ? ` (${it.status.detail})` : ''}. Apiary started troubleshooting by itself.`, by: 'Apiary' });
         if (auto && t.ticketId && this.tickets.all[t.ticketId]) this.tickets.comment(t.ticketId, 'Apiary', `Started automatically: ${it.name} stopped answering${it.status?.since ? ' at ' + new Date(it.status.since).toLocaleString() : ''} and was still down a minute later. You turned on "Troubleshoot by itself" for it.`, 'note');
       } catch { /* a ticket problem must not stop the repair */ }
     }
@@ -124,7 +126,11 @@ export class SupportMethods {
     this._ticketSync(it);
     const tk = this.tickets.all[t.ticketId]; if (!tk) return;
     if (it.status?.ok) this._ticketResolve(it, t.report?.outcome || t.report?.basic?.summary || `${it.name} is reachable again.`);
-    else if (tk.status === 'working') this.tickets.setStatus(tk.id, 'open');
+    else {
+      if (tk.status === 'working') this.tickets.setStatus(tk.id, 'open');
+      const r = t.report || {}, need = [...(r.needYou || []), ...(r.manual || []).map((c) => `Run: ${c}`)];
+      this.emit('ticket', { ticket: tk, kind: 'needs-you', text: [r.basic?.summary, need.length ? 'What you need to do:\n' + need.map((x) => `- ${x}`).join('\n') : r.outcome].filter(Boolean).join('\n\n'), by: r.by || 'Troubleshooter' });
+    }
   }
   // Wipes the steps and report so the device is clean again. Not while it is being looked at.
   clearTrouble(id) {
@@ -274,6 +280,7 @@ export class SupportMethods {
     const opts = { taskId: task.id };
     const done = this.send(agent.id, prompt, null, opts).then((text) => {
       const resolved = opts.status ? opts.status.state === 'done' : /^\W*RESOLVED/i.test(text || '');   // the old wording still works
+      this.emit('ticket', { ticket: this.tickets.all[id], kind: resolved ? 'solved' : 'needs-you', text: String(text || '').replace(/^\W*(RESOLVED|NEEDS HUMAN):?\s*/i, ''), by: agent.name });
       this.tickets.comment(id, agent.name, String(text || '(no reply)').replace(/^\W*(RESOLVED|NEEDS HUMAN):?\s*/i, ''), resolved ? 'resolution' : 'question');
       this.tickets.setStatus(id, resolved ? 'resolved' : 'open');
       this.tasks.update(task.id, { status: resolved ? 'done' : 'blocked', reason: resolved ? '' : 'Waiting for your answer' }, agent.name);

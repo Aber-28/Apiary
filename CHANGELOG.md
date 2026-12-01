@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.91.1
+
+- Fixed: every message you wrote to the CEO from Telegram opened a new task. Now an answer to a question, a reply to one of the CEO's messages, and a quick follow-up stay in the same task, and the answer ends with the task code. Only something new (or a message after a long gap) opens a new task. `/new` starts a new one on purpose.
+
 ## 0.91.0
 
 - New: two-way Telegram, off until you turn it on (Settings > Telegram). What you write to the bot goes to your CEO and the answer comes back. Reply to a ticket message, or write "TK-0004 your answer", to answer a support ticket. Commands: /status, /tickets, /down, /help. Only your linked chat is listened to.

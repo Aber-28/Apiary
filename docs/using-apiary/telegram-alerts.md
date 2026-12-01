@@ -35,6 +35,7 @@ An approval you answer in Telegram disappears from the Approvals page. An approv
 Off until you tick **Two-way** on the Telegram page (step 4). Then, in your linked chat:
 
 - **Anything you write goes to your CEO**, in the general chat (marked "from Telegram" there), and the answer comes back to Telegram. If the CEO needs a decision, its answer choices are listed.
+- **One task per topic, not per message.** Your answer to a question the CEO asked, a reply to one of its messages, and a quick follow-up right after an answer all stay in the same task. Every answer ends with the task code (for example T-0012) so you can see which one. Something new, or a message after a long gap, opens a new task. Write `/new` (optionally followed by your request) to force a new task.
 - **Reply to a ticket message** (swipe it, or long-press and Reply) to answer that ticket. Your answer is added to the ticket and the agent carries on; its reply comes back to you. You can also write `TK-0004 your answer`.
 - **Commands:** `/status` (what is going on), `/tickets` (open tickets), `/down` (devices not answering), `/help`.
 

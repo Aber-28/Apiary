@@ -8,7 +8,7 @@ const API = () => (process.env.APIARY_TELEGRAM_API || 'https://api.telegram.org'
 const err = (status, message) => Object.assign(new Error(message), { status });
 export const TOKEN_NAME = 'Telegram bot token';
 const DEFAULTS = { enabled: false, chatId: '', twoWay: false, events: { approvals: true, health: true, tasks: true, tickets: true }, longTaskMinutes: 10 };
-const HELP = 'Commands:\n/status: what is going on\n/tickets: open support tickets\n/down: devices that are not answering\n/help: this list\n\nAnything else you write goes to your CEO, and the answer comes back here. Reply to a ticket message to answer that ticket.';
+const HELP = 'Commands:\n/status: what is going on\n/tickets: open support tickets\n/down: devices that are not answering\n/new: start a new task with your next message\n/help: this list\n\nAnything else you write goes to your CEO, and the answer comes back here. An answer to a question, or a quick follow-up, stays in the same task; something new opens a new one. Reply to a ticket message to answer that ticket.';
 const clip = (t, n = 220) => String(t).replace(/\s+/g, ' ').trim().slice(0, n);
 // Keeps the layout of a message: each bullet and numbered step on its own line, blank lines between parts, nothing squashed into one paragraph.
 export function tgText(t, max = 1500) {
@@ -231,7 +231,7 @@ export class Telegram {
       const down = e.infra.items.filter((i) => i.state !== 'proposed' && i.status && !i.status.ok);
       return this.say(chat, down.length ? `Not answering:\n${down.map((i) => `- ${i.name}${i.status.since ? ` since ${new Date(i.status.since).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}`).join('\n')}` : 'Every device is answering.');
     }
-    if (text.startsWith('/')) return this.say(chat, `I do not know that command.\n\n${HELP}`);
+    if (text.startsWith('/') && !/^\/new\b/i.test(text)) return this.say(chat, `I do not know that command.\n\n${HELP}`);
     // a ticket: by replying to its message, or "TK-0004 ..." at the start
     const ref = m.reply_to_message?.message_id && (e.store.data.telegramReplies || {})[m.reply_to_message.message_id];
     const named = /^TK-?(\d{1,6})\b[\s:,-]*([\s\S]*)$/i.exec(text);
@@ -249,14 +249,27 @@ export class Telegram {
       try { const j = await e.runTicket(ticket.id, answer); j.done.catch(() => {}); return this.say(chat, `Sent to ${code}. ${j.agent} is on it; you will get the answer here.`); }
       catch (err2) { return this.say(chat, `Added to ${code}, but it could not be started: ${err2.message}`); }
     }
-    // everything else: the CEO, in the general chat, and the answer comes back here
+    // everything else: the CEO, and the answer comes back here. A reply to an open question or a follow-up stays in the same
+    // task; only something new opens a new one (so Telegram never fills the board with one task per message).
     let gen; try { gen = await e.general(); } catch (err2) { return this.say(chat, err2.message); }
+    const conv = (e.store.data.telegramConv ||= {}), now = Date.now(), fresh = /^\/new\b\s*/i.exec(text);
+    if (fresh) { text = text.slice(fresh[0].length).trim(); delete conv.taskId; if (!text) return this.say(chat, 'Done. Your next message starts a new task.'); }
+    const task = (id) => (id && e.tasks.all[id]) || null;
+    let t = fresh ? null : task(ref?.task), why = t ? 'reply' : '';
+    if (!t && !fresh && task(conv.taskId)) {
+      const c = task(conv.taskId), waiting = c.status === 'blocked' || (c.status === 'inprogress' && now - conv.at < 6 * 3600e3 && conv.asked);
+      const recent = now - conv.at < 10 * 60e3 && text.length <= 240;   // a quick follow-up right after the last answer
+      if (waiting || recent) { t = c; why = waiting ? 'waiting' : 'recent'; }
+    }
     this._call('sendChatAction', { chat_id: chat, action: 'typing' }).catch(() => {});
-    e.audit?.add('system', { actor: 'You', action: 'wrote to the CEO from Telegram' });
-    const opts = { via: 'telegram' };
-    e.send(gen.id, text, null, opts).then((reply) => {
-      const st = opts.status, ask = st?.state === 'needs-you' && st.choices?.length ? `\n\nAnswer with one of: ${st.choices.join(' / ')}` : '';
-      return this.say(chat, `${gen.name}:\n${reply || '(no reply)'}${ask}`);
+    e.audit?.add('system', { actor: 'You', action: t ? `continued ${t.code} from Telegram` : 'wrote to the CEO from Telegram' });
+    if (t && t.status === 'done') e.tasks.update(t.id, { status: 'inprogress' }, 'you');
+    const opts = { via: 'telegram', ...(t ? { taskId: t.id } : {}), onTask: (x) => { t = x; } };
+    e.send(gen.id, text, null, opts).then(async (reply) => {
+      const st = opts.status, asked = st?.state === 'needs-you' || st?.state === 'blocked', ask = st?.state === 'needs-you' && st.choices?.length ? `\n\nAnswer with one of: ${st.choices.join(' / ')}` : '';
+      if (t) { conv.taskId = t.id; conv.at = Date.now(); conv.asked = !!asked; e.store.save(); }
+      const sent = await this.say(chat, `${gen.name}:\n${reply || '(no reply)'}${ask}${t ? `\n\n${t.code}${why ? ' (same conversation)' : ''}` : ''}`);
+      const id = sent?.message_id ?? sent?.result?.message_id; if (id && t) this._remember(id, { task: t.id });
     }).catch((err2) => this.say(chat, `${gen.name} could not answer: ${err2.message}`).catch(() => {}));
     return null;
   }

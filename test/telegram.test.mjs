@@ -49,6 +49,26 @@ await check('a message goes to the CEO in the general chat and the answer comes 
   const msg = engine.messages(gen.id).find((x) => x.role === 'user' && /zztg/.test(x.text)); assert.equal(msg.via, 'telegram'); assert.ok(!msg.room, 'it is in the general chat');
 });
 
+await check('Telegram replies stay in one task; only something new opens another', async () => {
+  const count = () => engine.tasks.list.filter((x) => x.source === 'chat').length;
+  const base = count(), n0 = fake.sent.length; say('Please look at the printer zzone');
+  await until(() => /T-\d+/.test(sentAfter(n0)), 8000);
+  const afterFirst = count(); const first = engine.tasks.all[engine.store.data.telegramConv.taskId];
+  assert.ok(first, 'the conversation remembers its task'); assert.ok(afterFirst <= base + 1, 'one message opens at most one task');
+  // a quick follow-up and a reply to our own message stay in that task
+  const n1 = fake.sent.length; say('and the scanner too'); await until(() => /T-\d+/.test(sentAfter(n1)), 8000);
+  assert.equal(engine.store.data.telegramConv.taskId, first.id, 'a quick follow-up stays in the same task'); assert.equal(count(), afterFirst, 'no new task');
+  const id = Object.entries(engine.store.data.telegramReplies).find(([, v]) => v.task === first.id)?.[0]; assert.ok(id, 'our reply is tied to its task');
+  const n2 = fake.sent.length; say('what did you find?', { reply_to_message: { message_id: Number(id) } }); await until(() => /T-\d+/.test(sentAfter(n2)), 8000);
+  assert.equal(count(), afterFirst, 'a reply to our message stays in the same task');
+  // something new, long after: /new starts another task, and an old conversation is not continued
+  const n3 = fake.sent.length; say('/new Check the garden lights zznew'); await until(() => /T-\d+/.test(sentAfter(n3)), 8000);
+  assert.notEqual(engine.store.data.telegramConv.taskId, first.id, '/new opens a new task'); assert.equal(count(), afterFirst + 1);
+  engine.store.data.telegramConv.at = Date.now() - 3600e3; engine.store.data.telegramConv.asked = false;
+  const cur = engine.store.data.telegramConv.taskId, n4 = fake.sent.length; say('Order new batteries for the doorbell'); await until(() => /T-\d+/.test(sentAfter(n4)), 8000);
+  assert.notEqual(engine.store.data.telegramConv.taskId, cur, 'an hour later, a new topic is a new task'); assert.equal(count(), afterFirst + 2);
+});
+
 await check('commands: /help, /tickets, /down, unknown', async () => {
   const tk = engine.tickets.add({ title: 'NAS is slow' }); engine.infra.add({ name: 'Dead box', type: 'server', address: '127.0.0.1', port: 1 }).status = { ok: false, detail: 'No answer', at: Date.now(), since: Date.now() };
   for (const [cmd, re] of [['/help', /\/tickets/], ['/tickets', /TK-\d{4} NAS is slow/], ['/down', /Dead box/], ['/nope', /do not know that command/]]) {

@@ -4,11 +4,11 @@ import { setup, check } from './harness.mjs';
 
 const { engine, call, until, done } = await setup('apiary-status');
 const { parseSpawns } = await import('../src/engine.js');
-const fence = (o) => '```apiary-status\n' + JSON.stringify(o) + '\n```';
+const fence = (o) => '```apiary-status\n' + JSON.stringify({ job: true, ...o }) + '\n```';   // job: the chat message is work, so it gets a task
 
 await check('the block is read and removed from what you see', async () => {
   const r = parseSpawns('All fixed.\n\n' + fence({ state: 'done', reason: 'restarted nginx' }));
-  assert.equal(r.clean, 'All fixed.'); assert.deepEqual(r.status, { state: 'done', reason: 'restarted nginx', choices: [] });
+  assert.equal(r.clean, 'All fixed.'); assert.deepEqual(r.status, { state: 'done', job: true, reason: 'restarted nginx', choices: [] });
   assert.equal(parseSpawns('x\n' + fence({ state: 'maybe' })).errors.length, 1, 'an unknown state is reported back to the agent');
   assert.equal(parseSpawns('x\n```apiary-status\n{bad\n```').errors.length, 1);
   assert.equal(parseSpawns('no block here').status, null);

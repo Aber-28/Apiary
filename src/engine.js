@@ -142,6 +142,7 @@ export class Engine extends EventEmitter {
     this.tickets = new Tickets(store);
     this.repos = new Repos(store, () => this.connections.get('github'), path.join(path.dirname(store.file), 'repos'));
     this.userLeases = new Map(); // agentId -> Map(secret name -> username), same lifetime as leases
+    this.lazyWork = new Map(); // agentId -> a chat message that has not become a task (yet)
     this.turnStatus = new Map(); // agentId -> the apiary-status the agent gave in its current turn
     this.msgRoom = new Map();  // agentId -> 'task:<id>' or 'ticket:<id>' while it works in that room
     this.projectFor = new Map(); // agentId -> project id, while a specialist is working on a project from another folder
@@ -1099,7 +1100,7 @@ export class Engine extends EventEmitter {
       ? 'Your reply goes back to the agent that gave you this task, not to a human. Be concrete and concise: say what you did, what you found, and where any files are.\n'
       : 'Your replies go to the human you are working for. Be clear and concise.\n';
     s += 'If a message is marked "Message from teammate", your reply goes back to that teammate.\n';
-    s += '\nStatus: when a piece of work ends, say how it stands with ```apiary-status\n{"state":"done","reason":"one short line"}\n``` at the end of your reply. state is one of: done, working (more to do and you are carrying on), blocked (you cannot go on, say why), needs-you (you need the human to decide or do something; put the question in reason and up to 5 short answers in "choices"). Apiary uses it to move tasks and tickets, so the human does not have to guess.\n';
+    s += '\nStatus: when a piece of work ends, say how it stands with ```apiary-status\n{"state":"done","reason":"one short line"}\n``` at the end of your reply. state is one of: done, working (more to do and you are carrying on), blocked (you cannot go on, say why), needs-you (you need the human to decide or do something; put the question in reason and up to 5 short answers in "choices"). Apiary uses it to move tasks and tickets, so the human does not have to guess. In the general chat a plain question or conversation is not a task. If the human\'s message is real work that needs tracking (you hand it on, or it takes more than a quick answer), add "job":true to the block and Apiary opens a task for it; say so in your reply.\n';
     if (this.memoryEnabled) s += 'You have a long-term memory, shown below as MEMORY when there is something to show. To keep something for next time, put ```apiary-remember\n{"text":"what to remember","scope":"agent"}\n``` in your reply (scope: "agent" for you alone, "project" for the whole team on this project, "global" for everyone). Save lasting facts, decisions and preferences, not chatter.\n';
     const roster = this._roster(this._teamRoot(agent));
     if (roster.length && !agent.parentId) {
@@ -1792,18 +1793,31 @@ export class Engine extends EventEmitter {
     }
     if (opts.noTask || (from && from.id === 'meeting')) return null;
     const sender = from && this.agents[from.id] ? this.agents[from.id] : null, root = this.rootOf(agent);
+    // A plain message to the CEO in the general chat (web or Telegram) is a conversation, not a task. A task is opened only once it
+    // turns out to be work: the CEO says so ("job":true in its status) or hands it to someone.
+    if (!sender && !opts.parent && root.kind === 'general' && !agent.parentId) return { task: null, own: true, lazy: { text, opts } };
     const parent = opts.parent || (sender ? this.curTask.get(sender.id) : null) || null;
+    return this._newChatTask(agent, text, sender, parent, root, opts);
+  }
+  _newChatTask(agent, text, sender, parent, root, opts) {
     const text0 = this._redact(String(text)), line = text0.replace(/^Task from [^:\n]+:\s*/i, '').split('\n').map((x) => x.trim()).find(Boolean) || 'Request';
     const task = this.tasks.add({ title: clipText(line, 100), notes: text0.slice(0, 4000), status: 'inprogress', assignee: { id: agent.id, name: agent.name }, project: root.kind === 'general' ? null : root.id, source: sender ? sender.name : 'chat', labels: [sender ? 'handover' : 'chat'], parent });
     this.curTask.set(agent.id, task.id); opts.onTask?.(task);
     this.audit.add('task', { actor: sender ? sender.name : 'You', project: this._pname(agent), action: `opened ${task.code} for ${agent.name}`, detail: clipText(line, 100) });
     return { task, own: true };
   }
+  // The chat message turned out to be work: open its task now (once), so what is handed on hangs under it.
+  _materialize(agent) {
+    const w = this.lazyWork.get(agent.id); if (!w || !w.lazy) return null;
+    const { text, opts } = w.lazy, made = this._newChatTask(agent, text, null, null, this.rootOf(agent), opts);
+    w.task = made.task; w.lazy = null; this._msg(agent, { role: 'system', text: `Opened ${made.task.code} for this.` });
+    return made.task;
+  }
   // How a piece of work ends. A chat request or delegated job closes its own task when the agent finishes, unless the
   // reply says it is stuck or the task still has unfinished subtasks. A task that already existed (Start, carry on,
   // a message on the task page, a reply) is never closed just because the agent answered: the agent or you do that.
   _closeWork(w, agent, ok, e, text = '') {
-    if (!w) return;
+    if (!w || !w.task) return;
     if (this.curTask.get(agent.id) === w.task.id) this.curTask.delete(agent.id);
     if (!w.own) return;
     const t = this.tasks.all[w.task.id]; if (!t || t.status === 'done' || t.status === 'blocked') return;
@@ -1824,10 +1838,10 @@ export class Engine extends EventEmitter {
     // Work for a standalone task or a ticket is kept in that room: it does not show in the agent's chat (the general chat for the CEO).
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
     const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
-    this.turnStatus.delete(agent.id);
+    this.turnStatus.delete(agent.id); if (w?.lazy) this.lazyWork.set(agent.id, w);
     try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
-    finally { this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
+    finally { this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
   }
   async _converseRun(agent, userText, from, images = [], via = '') {
     this.stopped.delete(agent.id);
@@ -1842,6 +1856,7 @@ export class Engine extends EventEmitter {
         const { clean, spawns, sends, assigns, hires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status } = parseSpawns(mem.clean);
         final = clean || final;
         if (status) this.turnStatus.set(agent.id, status);
+        if (status?.job || tasks.length || sends.length || assigns.length || spawns.length || hires.length || plans.length) this._materialize(agent);
         if (clean) this._msg(agent, { role: 'agent', text: clean, ...(status ? { status } : {}) });
         if (tasks.length) this._agentTasks(agent, tasks);
         if (infra.length) this._infra(agent, infra);
@@ -2286,7 +2301,7 @@ export function parseSpawns(reply) {
   const newSecrets = [], spawns = [], sends = [], assigns = [], hires = [], secrets = [], tasks = [], plans = [], progress = [], infra = [], runbooks = [], errors = [], statuses = [];
   // How the work stands, said plainly instead of guessed from the wording: {"state":"done|working|blocked|needs-you","reason":"...","choices":["..."]}
   reply = reply.replace(STATUS_RE, (_, body) => {
-    try { const o = JSON.parse(body.trim()); const state = String(o.state || o.status || '').toLowerCase(); if (!STATUS_STATES.includes(state)) errors.push(`An apiary-status block needs "state": one of ${STATUS_STATES.join(', ')}.`); else statuses.push({ state, reason: String(o.reason || '').slice(0, 300), choices: [].concat(o.choices || []).map((c) => String(c).slice(0, 60)).filter(Boolean).slice(0, 5) }); }
+    try { const o = JSON.parse(body.trim()); const state = String(o.state || o.status || '').toLowerCase(); if (!STATUS_STATES.includes(state)) errors.push(`An apiary-status block needs "state": one of ${STATUS_STATES.join(', ')}.`); else statuses.push({ state, ...(o.job === true ? { job: true } : {}), reason: String(o.reason || '').slice(0, 300), choices: [].concat(o.choices || []).map((c) => String(c).slice(0, 60)).filter(Boolean).slice(0, 5) }); }
     catch (err) { errors.push(`An apiary-status block was not valid JSON (${err.message}).`); }
     return '';
   });

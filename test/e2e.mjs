@@ -3197,8 +3197,9 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   engine.tasks.update(t.id, { status: 'blocked', reason: 'waiting' });
   await call(`/api/agents/${ceo.id}/messages`, 'POST', { taskId: t.id, text: 'It is unblocked now' }); await until(() => engine.tasks.get(t.id).status === 'inprogress'); await idle(ceo.id);
   assert.equal(count(), n);
-  // a plain chat message still makes a task
-  await call(`/api/agents/${ceo.id}/messages`, 'POST', { text: 'a brand new request about something' }); await until(() => count() === n + 1); await idle(ceo.id); n = count();
+  // a plain chat message is only a conversation; it becomes a task when the CEO says it is work
+  await call(`/api/agents/${ceo.id}/messages`, 'POST', { text: 'just a question about something' }); await idle(ceo.id); assert.equal(count(), n, 'a plain question opens no task');
+  await call(`/api/agents/${ceo.id}/messages`, 'POST', { text: 'a brand new request about something\n```apiary-status\n{"state":"working","job":true}\n```' }); await until(() => count() === n + 1); await idle(ceo.id); n = count();
   // replies do not open tasks of their own
   engine._replyBack(ceo, ceo, 'here is the answer', t.id); await new Promise((r) => setTimeout(r, 200)); await idle(ceo.id);
   assert.equal(count(), n, 'a reply with a task keeps to it');

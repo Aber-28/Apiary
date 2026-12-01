@@ -49,9 +49,14 @@ await check('a message goes to the CEO in the general chat and the answer comes 
   const msg = engine.messages(gen.id).find((x) => x.role === 'user' && /zztg/.test(x.text)); assert.equal(msg.via, 'telegram'); assert.ok(!msg.room, 'it is in the general chat');
 });
 
+await check('a plain question from Telegram is a chat, not a task', async () => {
+  const before = engine.tasks.list.length, n = fake.sent.length; say('Is the weather good for cycling zzplain?');
+  await until(() => sentAfter(n).includes('zzplain'), 8000); assert.equal(engine.tasks.list.length, before, 'no task was opened'); assert.ok(!/\bT-\d+/.test(sentAfter(n)), 'no task code in the answer');
+});
+
 await check('Telegram replies stay in one task; only something new opens another', async () => {
   const count = () => engine.tasks.list.filter((x) => x.source === 'chat').length;
-  const base = count(), n0 = fake.sent.length; say('Please look at the printer zzone');
+  const base = count(), n0 = fake.sent.length; say('Please look at the printer zzone\n```apiary-status\n{"state":"working","job":true}\n```');
   await until(() => /T-\d+/.test(sentAfter(n0)), 8000);
   const afterFirst = count(); const first = engine.tasks.all[engine.store.data.telegramConv.taskId];
   assert.ok(first, 'the conversation remembers its task'); assert.ok(afterFirst <= base + 1, 'one message opens at most one task');
@@ -62,10 +67,10 @@ await check('Telegram replies stay in one task; only something new opens another
   const n2 = fake.sent.length; say('what did you find?', { reply_to_message: { message_id: Number(id) } }); await until(() => /T-\d+/.test(sentAfter(n2)), 8000);
   assert.equal(count(), afterFirst, 'a reply to our message stays in the same task');
   // something new, long after: /new starts another task, and an old conversation is not continued
-  const n3 = fake.sent.length; say('/new Check the garden lights zznew'); await until(() => /T-\d+/.test(sentAfter(n3)), 8000);
+  const n3 = fake.sent.length; say('/new Check the garden lights zznew\n```apiary-status\n{"state":"working","job":true}\n```'); await until(() => /T-\d+/.test(sentAfter(n3)), 8000);
   assert.notEqual(engine.store.data.telegramConv.taskId, first.id, '/new opens a new task'); assert.equal(count(), afterFirst + 1);
   engine.store.data.telegramConv.at = Date.now() - 3600e3; engine.store.data.telegramConv.asked = false;
-  const cur = engine.store.data.telegramConv.taskId, n4 = fake.sent.length; say('Order new batteries for the doorbell'); await until(() => /T-\d+/.test(sentAfter(n4)), 8000);
+  const cur = engine.store.data.telegramConv.taskId, n4 = fake.sent.length; say('Order new batteries for the doorbell\n```apiary-status\n{"state":"working","job":true}\n```'); await until(() => /T-\d+/.test(sentAfter(n4)), 8000);
   assert.notEqual(engine.store.data.telegramConv.taskId, cur, 'an hour later, a new topic is a new task'); assert.equal(count(), afterFirst + 2);
 });
 

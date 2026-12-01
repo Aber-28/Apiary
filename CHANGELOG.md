@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.92.0
+
+- Changed: a plain message to your CEO, on Telegram or in the web chat, is now just a conversation. It no longer opens a task. A task is opened only when the message is work: the CEO marks it as a job, or hands it to someone. The chat then says "Opened T-0012 for this", and replies and follow-ups stay in that task.
+
 ## 0.91.1
 
 - Fixed: every message you wrote to the CEO from Telegram opened a new task. Now an answer to a question, a reply to one of the CEO's messages, and a quick follow-up stay in the same task, and the answer ends with the task code. Only something new (or a message after a long gap) opens a new task. `/new` starts a new one on purpose.

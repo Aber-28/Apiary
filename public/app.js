@@ -2174,7 +2174,9 @@ function pageTickets(focus = null) {
   crumbs('Workspace', 'Support tickets');
   let data = { tickets: [], handler: null }, openId = focus, jump = focus, loaded = false; const drafts = {};
   const load = async () => { data = await api('/api/tickets'); loaded = true; draw(); if (jump) { const el = document.getElementById('tk-' + jump); jump = null; el?.scrollIntoView({ block: 'start' }); } };
+  let keepFocus = false;
   const draw = () => {
+    const scrollY = view.scrollTop, typing = document.activeElement?.getAttribute?.('aria-label') === 'Your reply' || keepFocus, caret = typing && document.activeElement?.selectionStart != null ? document.activeElement.selectionStart : null;
     const one = focus && openId === focus ? data.tickets.find((x) => x.id === focus) : null;
     const team = S.agents.filter((a) => a.member || a.kind === 'general');
     const title = h('input', { type: 'text', placeholder: 'What is wrong? One short line', 'aria-label': 'Ticket title' }), desc = h('textarea', { rows: '3', placeholder: 'What happened, and what did you expect? The more detail, the faster the fix.', 'aria-label': 'Details' });
@@ -2185,7 +2187,13 @@ function pageTickets(focus = null) {
       const [tone, label] = TICKET_LABEL[t.status], isOpen = openId === t.id;
       const reply = h('textarea', { rows: '2', placeholder: t.status === 'resolved' ? 'Still broken? Tell the agent what you see.' : 'Reply to the agent', 'aria-label': 'Your reply' });
       reply.value = drafts[t.id] || ''; reply.addEventListener('input', () => { drafts[t.id] = reply.value; });
-      const sendReply = guard(async () => { const text = reply.value.trim(); if (!text) return; await api(`/api/tickets/${t.id}/comment`, 'POST', { text }); drafts[t.id] = ''; reply.value = ''; load(); });
+      const sendReply = guard(async () => {
+        const text = reply.value.trim(); if (!text) return;
+        // like the general chat: your message is on screen at once and the view is already at the bottom; the server catches up behind it
+        drafts[t.id] = ''; t.comments.push({ at: Date.now(), who: 'You', text, kind: 'human' }); if (t.status !== 'working') t.status = 'working'; keepFocus = true; draw();
+        try { await api(`/api/tickets/${t.id}/comment`, 'POST', { text }); } catch (er) { toast(er.message, true); }
+        load();
+      });
       reply.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendReply(); } });
       const bubble = (who, at, text, kind, mine) => h('div', { class: 'tk-msg ' + (mine ? 'you' : kind === 'error' ? 'bad' : 'them') }, h('small', {}, `${mine ? 'You' : who} · ${ago(at)}${kind === 'resolution' ? ' · fixed' : kind === 'question' ? ' · needs you' : ''}`), rich(text, '', true));
       const chat = isOpen ? h('div', { class: 'tk-chat', role: 'log', 'aria-live': 'polite', 'aria-label': 'Ticket conversation, newest message at the bottom', tabindex: '0' },
@@ -2203,6 +2211,9 @@ function pageTickets(focus = null) {
       openId || (focus && !loaded) ? h('p', {}, h('a', { href: '#/tickets', onclick: (e) => { if (!focus) { e.preventDefault(); openId = null; draw(); } } }, '← All tickets')) : null,
       openId || (focus && !loaded) ? null : h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, pri, who), h('div', { style: 'margin-top:8px' }, desc), h('div', { style: 'margin-top:8px' }, send)),
       one ? item(one) : data.tickets.length ? data.tickets.map(item) : h('div', { class: 'card empty' }, 'No tickets yet.'));
+    // the new view is built from scratch: put the page and the conversation back where they were, with no scrolling to watch
+    view.scrollTop = scrollY; view.querySelectorAll('.tk-chat').forEach((c) => { c.scrollTop = c.scrollHeight; });
+    if (typing) { const r = view.querySelector('textarea[aria-label="Your reply"]'); if (r) { r.focus({ preventScroll: true }); if (caret != null && !keepFocus) r.setSelectionRange(caret, caret); } keepFocus = false; }
   };
   load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message', 'approval', 'task', 'infra'].includes(ev.type)) load().catch(() => {}); }, 1000) };
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.93.3
+
+- Fixed: sending a reply in a ticket no longer reloads the view and scrolls the whole conversation down. Your message shows at once, the conversation is already at the bottom, the page stays where it was, and the cursor stays in the reply box, like the general chat.
+
 ## 0.93.2
 
 - Fixed: the "new ticket" fields are hidden whenever a ticket is open, not only when you arrive from a ticket number. A "← All tickets" link brings the list and the form back.

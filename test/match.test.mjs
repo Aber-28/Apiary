@@ -44,5 +44,10 @@ await check('opening any ticket hides the new-ticket form', async () => {
   const { readFileSync } = await import('node:fs'); const ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(ui.includes('openId || (focus && !loaded) ? null : h(') && ui.includes('openId || (focus && !loaded) ? h(\'p\''));
 });
+await check('a ticket reply shows at once and the conversation stays at the bottom', async () => {
+  const { readFileSync } = await import('node:fs'); const ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8'), css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+  assert.ok(ui.includes("t.comments.push({ at: Date.now(), who: 'You', text, kind: 'human' })") && ui.includes('c.scrollTop = c.scrollHeight') && ui.includes('view.scrollTop = scrollY'));
+  assert.ok(!/\.tk-chat\{[^}]*[;{]scroll-behavior/.test(css), 'no smooth scrolling that makes the chat visibly run down');
+});
 console.log('match checks passed');
 done();

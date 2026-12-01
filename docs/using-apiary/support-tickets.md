@@ -10,3 +10,14 @@ Something wrong? Open **Support tickets**, write a short title and what happened
 ## Who is working, and what needs you
 
 A ticket is a chat: your messages are on the right and the agents' on the left, and it stays scrolled to the newest message. While it is being worked on, it names who is working on it. If something is waiting for your yes, the approval appears inside the ticket with its Approve and Deny buttons, and the ticket shows a "Needs your approval" tag. Opening a ticket from its number (for example from a device) shows just that ticket.
+
+## Tickets for devices that are down
+
+Pressing **Troubleshoot** on a device that is not working opens a ticket for it and logs every check, command and result there (see [Infrastructure map](infrastructure.md)). The Troubleshoot button then becomes the ticket number, which opens that ticket. When the device is back the ticket is marked solved and kept as a **Reference**: if it happens again, the saved fix is tried first, without an AI, to save tokens.
+
+## Writing a reply
+
+Enter sends, Shift+Enter starts a new line, and your line breaks and paragraphs stay as you typed them. Your message appears at once and the conversation is already at the bottom. Code the agents give you is shown on a black background. Telegram can answer a ticket too (see [Telegram](telegram-alerts.md)).
+
+Opening any ticket hides the "new ticket" fields; **← All tickets** brings the list back.
+

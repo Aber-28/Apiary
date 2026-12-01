@@ -39,3 +39,7 @@ A lead can create sub-agents on the other AI, for example Claude as lead and Cod
 ## The All agents page
 
 **Agents → All agents** lists every agent across projects with its role, AI, connection, status and git branch.
+
+## Which model an agent uses
+
+The agents table shows each agent's **AI** (Claude or Codex) and its **Model**. An agent on the AI's own default shows "Default model". Change a model on the agent, or let Apiary suggest the best AI and model for every agent in one go (see [Choosing the right model](model-advice.md)).

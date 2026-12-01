@@ -8,6 +8,12 @@ src/server.js      HTTP + Server-Sent Events, security checks, static files
 src/engine.js      agents, chat, delegation loop, git worktrees
 src/engine/*.js    parts of the engine kept in their own files: support.js (troubleshooting and tickets),
                    secrets.js (secret requests and leases), meetings.js (team meetings)
+src/tickets.js     support tickets, comments and kept references
+src/troubleshoot.js  safe repair list and device checks for Troubleshoot
+src/telegram.js    Telegram alerts, buttons and two-way chat
+src/models.js      which model and which AI suit a role (Best AI for each role)
+src/brief.js, report.js  morning brief and weekly report
+src/memory.js      memory, kept apart per room (general chat, project, task)
 src/safefile.js    reads data files; a damaged file is kept aside and the last good copy is used
 src/providers.js   claude/codex CLI runners, API runners, mock
 src/connections.js connection settings and tests
@@ -16,7 +22,9 @@ src/git.js         worktree, commit, merge, push helpers
 src/service.js     systemd user service (auto-start at login)
 src/store.js       JSON state file (mode 0600)
 bin/apiary.js      the apiary command
+test/run.mjs       runs every test file in its own process; test/*.test.mjs hold one area each (telegram, status, troubleshoot, match, ...)
 test/e2e.mjs       end-to-end tests with a mock AI
+test/browser.smoke.mjs  real-browser check of the map, tickets and dashboard (CI)
 ```
 
 ## Providers

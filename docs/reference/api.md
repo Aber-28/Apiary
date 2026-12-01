@@ -142,3 +142,26 @@ Tasks returned by `GET /api/tasks` have `code` (for example `T-0042`), `num`, `p
 ## GitHub sign-in
 
 `GET /api/github/login` returns the state: `idle`, `starting`, `waiting` (with `code` and `url`), `done`, `failed` (with `message`) or `cancelled`. `POST` starts the browser sign-in (400 if the GitHub tool is missing), `DELETE` cancels it. The tool can be installed with `POST /api/tools/install` and `{"tools":["gh"]}`.
+
+## Newer endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| PUT | `/api/agents/:id/provider` | Switch an agent to `{provider: claude\|codex}` (starts a fresh conversation, keeps memory) |
+| GET | `/api/model-match` | Best AI and model per agent for its role: `{agents: [{id, name, from, to, tier, why, changes, busy}]}`. Changes nothing |
+| POST | `/api/model-match` | Apply it for `{ids: [...]}`. Returns `{done, skipped}`. Busy agents are skipped |
+| GET | `/api/dashboard` | Dashboard data: needs-you items, offline devices (each with its open `ticket`), project progress (`pct`, `basis`) |
+| GET/PUT | `/api/brief` | Morning brief settings and the latest brief (`closed` hides it for today) |
+| POST | `/api/brief/run` | Make the morning brief now |
+| GET | `/api/refs` | Task, project and device references and internal IPs for links in chat: `{refs, ips}` |
+| GET | `/api/tickets` | Tickets, each with `live: {workers, approvals}` (who is working, and the approval ids waiting for you) and `reference` once solved |
+| POST | `/api/tickets/:id/comment` | Reply `{text, run?}`. Your line breaks are kept |
+| POST | `/api/infra/:id/troubleshoot` | Start troubleshooting (opens a support ticket if the device is down). `/troubleshoot/clear` clears the panel |
+| GET | `/api/infra/:id/history` | Outages of a device: the last 14 days and the last 30 days |
+| GET | `/api/repomap`, `/repomap/local`, `/repomap/github` | The GitHub repository map. `POST /repomap/local/action` and `/repomap/github/action` run an action |
+| GET/POST | `/api/whatsnew`, `/api/whatsnew/seen` | What changed since you last looked |
+
+`POST /api/agents/:id/messages` takes `{text, images, taskId}`; with `taskId` it continues that task instead of opening one.
+
+`GET /api/infra` items carry `ticket` (`{id, num}`) while a support ticket for the device is open. `PUT /api/telegram` also takes `twoWay` (answer from Telegram). Approvals answered with `pick` choose one of the offered secrets.
+

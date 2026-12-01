@@ -19,6 +19,9 @@ It was built to be easy: no accounts, no API keys required, no config files. If 
 * **Never stuck on a limit.** If Claude runs out, Codex picks up exactly where it left off using a short handover note, and the other way round. [How it works](using-apiary/continuity.md)
 * **A real team.** Agents can message each other and hand work across the team.
 * **GitHub built in.** Work on a repository from GitHub; every agent gets its own branch; open a pull request when you are happy.
+* **Support tickets that learn.** A device goes down, you press Troubleshoot, and every step is logged in a ticket. Solved tickets are kept so the same fix is tried first next time.
+* **Best AI for each role.** One click shows the best AI and model for every agent, and you choose what to apply.
+* **Talk from your phone.** Two-way Telegram: approvals, your CEO and ticket replies.
 * **Safe by default.** Listens only on your own computer. Your own working copy is never touched.
 * **Take over any time.** Stop an agent and continue its session in your own terminal.
 * **Dark and light mode,** a sidebar with sub-menus, and a layout that works on a phone.

@@ -45,3 +45,12 @@ Good to know:
 ## Code you can copy
 
 When an agent gives you a command to paste into SSH or a terminal, it appears in a dark code box with a **Copy** button, one command per line. Short names and file paths inside a sentence show as `inline code`.
+
+## A chat is not a task
+
+A plain question or conversation with your CEO stays in the chat and opens no task. A task is opened only when the message is work: the CEO marks it as a job, or hands it to someone. The chat then says "Opened T-0012 for this", and your follow-ups stay in that task. The same goes for Telegram. If your CEO treats real work as a chat, ask it to make it a task.
+
+## Long chats
+
+Chats stay fast however long they get. Above 1,500 messages, older ones move to an archive file. The chat shows the newest messages, and **Show earlier messages** loads older ones, including from the archive. The general chat, each project and each standalone task or ticket are separate rooms: what is said in one does not appear in another (see [Memory](memory.md)).
+

@@ -38,6 +38,10 @@ Then open <http://127.0.0.1:7777>. A short setup wizard finds your AI logins and
 | **Model suggestions** | Suggests a stronger model (or the other AI) when an agent struggles, and a cheaper one when the work is easy. Optional automatic mode with a clear warning. |
 | **Recovery** | Failed jobs retry, switch between Claude and Codex with a handover note so work continues, and explain themselves in plain words. |
 | **GitHub repository map** | See which repository and branch you are on, who is working where, and what is open on GitHub. Click the map or use buttons to merge, pull, push and branch, with live output. |
+| **Support tickets that learn** | Press Troubleshoot on a device that is down: a ticket opens, every step is logged in it, and a solved one is kept so the same fix is tried first next time, saving tokens. |
+| **Best AI for each role** | One click shows the best AI (Claude or Codex) and model for every agent, and you choose what to apply. |
+| **Two-way Telegram** | Alerts and approvals, plus talking to your CEO and answering tickets from your phone. |
+| **Separate rooms** | The general chat, each project and each task keep their own chat and memory. |
 | **Infrastructure map** | Connect your servers, test the links and see how everything fits together. |
 | **Secrets vault** | Logins live in an encrypted vault and are redacted from chat, logs and exports. |
 | **Memory** | Agents remember last night, last week and last year. |

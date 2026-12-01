@@ -210,11 +210,12 @@ export class Engine extends EventEmitter {
     this.store.save();
     return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
   }
-  decide(id, { decision, note, only, names, mode, models, secret, phases } = {}) {
+  decide(id, { decision, note, only, names, mode, models, secret, phases, pick } = {}) {
     const rec = this.store.data.approvals[id];
     if (!rec) throw httpErr(404, 'No such approval');
     if (rec.status !== 'pending' || !this.pending.has(id)) throw httpErr(409, 'This request was already answered or has expired');
     if (!['approve', 'deny'].includes(decision)) throw httpErr(400, 'decision must be approve or deny');
+    if (decision === 'approve' && rec.kind === 'pickSecret' && !(rec.choices || []).some((c) => c.id === pick)) throw httpErr(400, 'Choose which secret it means');
     let editedPhases = null;   // you may edit a plan while approving it; checked before anything changes
     if (decision === 'approve' && rec.kind === 'plan' && Array.isArray(phases)) { editedPhases = cleanPhases(phases); if (!editedPhases.length) throw httpErr(400, 'The plan needs at least one phase with a title'); }
     if (only !== undefined && (!Array.isArray(only) || only.some((i) => !Number.isInteger(i) || i < 0 || i >= (rec.items?.length || 0)))) throw httpErr(400, 'Bad selection');
@@ -231,7 +232,8 @@ export class Engine extends EventEmitter {
     rec.status = decision === 'approve' ? 'approved' : 'denied';
     rec.note = String(note || '').slice(0, 1000);
     if (decision === 'approve' && only) rec.only = only;
-    if (decision === 'approve' && rec.kind === 'secret') rec.mode = mode === 'always' ? 'always' : 'once';
+    if (decision === 'approve' && (rec.kind === 'secret' || rec.kind === 'pickSecret')) rec.mode = mode === 'always' ? 'always' : 'once';
+    if (decision === 'approve' && rec.kind === 'pickSecret') rec.pick = pick;
     if (decision === 'approve' && rec.kind === 'command') rec.mode = ['exact', 'program', 'readonly', 'agent'].includes(mode) ? mode : 'once';
     if (decision === 'approve' && rec.kind === 'hire' && names && typeof names === 'object') {
       rec.names = {};
@@ -248,7 +250,7 @@ export class Engine extends EventEmitter {
     this.emit('event', { type: 'approval', approval: rec });
     this.store.save();
     if (decision === 'deny' && ['plan', 'merge', 'spawn', 'hire'].includes(rec.kind) && this.agents[rec.agentId]) this.noteRun(this.agents[rec.agentId], false);
-    p.resolve({ decision, note: rec.note, only: rec.only, names: rec.names, mode: rec.mode, models: rec.models, phases: rec.kind === 'plan' ? rec.phases : undefined, edited: rec.edited });
+    p.resolve({ decision, pick: rec.pick, note: rec.note, only: rec.only, names: rec.names, mode: rec.mode, models: rec.models, phases: rec.kind === 'plan' ? rec.phases : undefined, edited: rec.edited });
     return rec;
   }
 
@@ -920,12 +922,24 @@ export class Engine extends EventEmitter {
   }
   async _secrets(agent, reqs, notes) {
     for (const r of reqs) {
-      const it = this.vault.byName(r.name);
+      let it = this.vault.byName(r.name), picked = false;
       if (!this.vault.unlocked) { notes.push(`The secrets vault is locked, so "${r.name}" is not available. Ask the human to unlock it (Secrets page).`); continue; }
+      if (!it && (agent.member || !agent.parentId) && this.vault.list().length) {
+        // No secret has that name: the person picks the right one from a list, once or always, instead of looking up names.
+        this._setStatus(agent, 'waiting');
+        this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for you to choose a secret' });
+        const d = await this._ask(agent, { kind: 'pickSecret', title: `${agent.name} needs a secret called "${r.name}"`, detail: `${r.why ? `Reason given: ${r.why}. ` : ''}No secret has that exact name. Choose the one it means, and whether it may use it once or always. Only names are shown here, never values.`, secret: r.name, choices: this.vault.list().map((x) => ({ id: x.id, name: x.name })) });
+        if (d.decision === 'deny') { this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `denied a secret for "${r.name}"` }); notes.push(`The human did not give you a secret for "${r.name}"${d.note ? ': ' + d.note : ''}. Do not look for it elsewhere.`); continue; }
+        it = Object.values(this.vault.data?.items || {}).find((x) => x.id === d.pick);
+        if (!it) { notes.push(`There is no secret called "${r.name}" that you can use.`); continue; }
+        picked = true;
+        notes.push(`The human chose the secret "${it.name}" for what you called "${r.name}". Ask for it by the name "${it.name}" from now on.`);
+        if (d.mode === 'always') this.vault.assign(it.id, this._mkey(agent), this._agentLabel(agent), 'always');
+      }
       if (!it || !(agent.member || !agent.parentId)) { notes.push(`There is no secret called "${r.name}" that you can use.`); continue; }
       const key = this._mkey(agent), asg = it.assigned?.[key] || it.assigned?.[agent.memKey || slug(agent.name)];   // the second is how it was assigned before projects were led by the CEO
-      let asgd = asg;
-      if (!asg) {
+      let asgd = asg || (picked ? { grant: 'ask' } : asg);
+      if (!asg && !picked) {
         // Not assigned to this agent yet (for example you gave it to the CEO and the project's lead is asking). Ask the human on the spot.
         this._setStatus(agent, 'waiting');
         this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for your approval to use a secret' });

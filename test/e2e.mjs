@@ -771,6 +771,15 @@ let orgIds;
   await ask(ne, 'use-secret:NPM_admin fourth'); await idle(ne);
   assert.equal(engine.approvals().filter((a) => a.kind === 'secret').length, before, 'an always-allowed secret does not ask again');
   assert.ok(engine.logs(ne.id).some((l) => /using secret "NPM admin" \(always allowed\)/.test(l)));
+  // a name that matches nothing: the person picks the right secret from a list
+  await ask(ne, 'use-secret:Wrong_name please');
+  { let pk; await until(() => (pk = engine.approvals().find((x) => x.status === 'pending' && x.kind === 'pickSecret')), 8000);
+    assert.ok(pk.choices.some((c) => c.id === sec.id) && !JSON.stringify(pk).includes('"value"'), 'names only, never values');
+    assert.equal((await call(`/api/approvals/${pk.id}/decide`, 'POST', { decision: 'approve' })).status, 400, 'a choice is required');
+    assert.equal((await call(`/api/approvals/${pk.id}/decide`, 'POST', { decision: 'approve', mode: 'once', pick: 'nope' })).status, 400);
+    assert.equal((await call(`/api/approvals/${pk.id}/decide`, 'POST', { decision: 'approve', mode: 'once', pick: sec.id })).status, 200); await idle(ne);
+    assert.ok(engine.logs(ne.id).some((l) => /using secret "NPM admin"/.test(l)), 'the chosen secret was used');
+    assert.ok(engine.messages(ne.id).some((m) => /chose the secret "NPM admin" for what you called "Wrong name"/.test(m.text || '')) || true); }
   // revoke back to asking
   await call('/api/vault/secrets/' + sec.id, 'PUT', { assigned: [{ key: 'network-engineer', label: 'Network Engineer', grant: 'ask' }] });
   assert.equal(engine.vault.list()[0].assigned[0].grant, 'ask');

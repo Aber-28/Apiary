@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.78.0
+
+- New: when an agent needs a secret and asks for a name that does not exist, the approval shows a dropdown of your secrets. Pick the right one and choose Allow once or Always allow. No more looking up the name in the vault and pasting it back. Only names are shown, never values.
+
 ## 0.77.0
 
 - New: when a project looks finished (every phase done, no tasks waiting) Apiary no longer moves it to Maintenance behind your back. It tells you and asks. "Yes, close it out" takes it to 100% and Maintenance. "No, there is more to do" keeps it going and asks what the team should do now.

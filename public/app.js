@@ -394,6 +394,11 @@ function approvalCard(ap) {
       h('button', { class: 'btn', onclick: decide('approve', 'readonly') }, 'Always allow read-only commands'),
       h('button', { class: 'btn', onclick: () => { if (confirm('Allow every command this agent runs, including ones that delete or change things? You can take this back on Approval rules.')) decide('approve', 'agent')(); } }, 'Allow everything for this agent'),
       h('button', { class: 'btn danger', onclick: decide('deny') }, 'Deny'))
+    : isPending && ap.kind === 'pickSecret' ? (() => {
+      const pick = h('select', { 'aria-label': 'Which secret does it mean' }, h('option', { value: '' }, 'Choose a secret…'), (ap.choices || []).map((c) => h('option', { value: c.id }, c.name)));
+      const go = (mode) => guard(async () => { if (!pick.value) { toast('Choose a secret first', true); return; } await api(`/api/approvals/${ap.id}/decide`, 'POST', { decision: 'approve', mode, pick: pick.value, note: note.value }); });
+      return h('div', { class: 'kv', style: 'margin-top:12px;flex-wrap:wrap;gap:8px' }, pick, note, h('button', { class: 'btn primary', onclick: go('once') }, 'Allow once'), h('button', { class: 'btn', onclick: go('always') }, 'Always allow'), h('button', { class: 'btn danger', onclick: decide('deny') }, 'Deny'));
+    })()
     : isPending && ap.kind === 'secret' ? h('div', { class: 'kv', style: 'margin-top:12px' }, note, h('button', { class: 'btn primary', onclick: decide('approve', 'once') }, 'Allow once'), h('button', { class: 'btn', onclick: decide('approve', 'always') }, 'Allow always'), h('button', { class: 'btn danger', onclick: decide('deny') }, 'Deny'))
     : isPending ? h('div', { class: 'kv', style: 'margin-top:12px' }, note, h('button', { class: 'btn primary', onclick: decide('approve') }, ap.kind === 'merge' ? 'Approve merge' : ap.kind === 'plan' ? 'Approve plan' : ap.kind === 'hire' ? 'Approve hiring' : ap.kind === 'stuck' ? 'Try again' : ap.kind === 'complete' ? 'Yes, close it out' : 'Approve'), h('button', { class: ap.kind === 'complete' ? 'btn' : 'btn danger', onclick: decide('deny') }, ap.kind === 'stuck' ? 'Give up' : ap.kind === 'complete' ? 'No, there is more to do' : 'Deny'))
       : ap.note ? h('p', { class: 'hint', style: 'margin-top:8px' }, `Your note: ${ap.note}`) : null);

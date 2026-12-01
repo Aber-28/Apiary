@@ -27,3 +27,7 @@ Every project has a **Tasks** tab between Chat and Plan. It lists the project's 
 ## Closing a task or a project by saying so
 
 Tell an agent on a task page that the task is done ("this task is done, close it") and the task closes. For a project, when everything looks finished, or when you say "the project is done", Apiary asks whether to close it out. Yes puts it at 100% and in Maintenance. No keeps it going and asks what the team should do now.
+
+## When a task is stuck
+
+A blocked task shows **Why it is stuck** and **What to do**, with numbered steps. For example, if the AI ran out of credits it tells you to switch the AI in the chat header, and if the agent is waiting for an answer it points you to Approvals.

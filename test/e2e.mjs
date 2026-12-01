@@ -3259,5 +3259,21 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   engine.infra.remove?.(it.id);
 }
 
+// ---- a blocked task says why and what to do ----
+{
+  const ceo2 = Object.values(engine.agents).find((a) => a.kind === 'general');
+  const mk = (reason, over = {}) => { const x = engine.tasks.add({ title: 'stuck ' + reason, status: 'inprogress', assignee: { id: ceo2.id, name: ceo2.name }, ...over }); engine.tasks.update(x.id, { status: 'blocked', reason }, 'Apiary'); return x; };
+  const help = (x) => engine.tasksView().find((v) => v.id === x.id).help;
+  assert.match(help(mk('Credit balance is too low')).why, /run out of credits/); assert.ok(help(mk('Credit balance is too low')).steps.some((s) => /AI" dropdown/.test(s)));
+  assert.match(help(mk('Claude is not signed in any more')).why, /signed out/);
+  assert.match(help(mk('An update is waiting for the current work to finish, so new messages are held')).why, /update was waiting/);
+  assert.match(help(mk('Stopped')).why, /stopped/);
+  assert.match(help(mk('something odd happened')).why, /something odd happened/); assert.ok(help(mk('x')).steps.length >= 2, 'always steps to follow');
+  assert.match(help(mk('whatever', { assignee: null })).why, /Nobody is assigned/);
+  const holder = mk('Needs an answer'); const aq = engine._ask(ceo2, { kind: 'plan', title: 'Needs the stuck-help check' }).catch(() => {});
+  assert.match(help(holder).why, /waiting for your answer: "Needs the stuck-help check"/); engine.stop(ceo2.id); await aq;
+  const src = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(src.includes('Why it is stuck') && src.includes('stuckBox(t.help)'), 'the task page and tab show it');
+}
+
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

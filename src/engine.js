@@ -1914,7 +1914,24 @@ export class Engine extends EventEmitter {
     return { now, finished, counts: this.tasks.counts(), agents: { working: helpers.filter((a) => a.status === 'working').length, total: helpers.length }, offline, recent, projects,
       usage: u.providers.filter((p) => p.id !== 'mock').map((p) => ({ id: p.id, today: p.today, week: p.week, daily: p.daily, weekly: p.weekly, pctDay: p.pctDay, pctWeek: p.pctWeek, hitAt: p.hitAt })) };
   }
-  tasksView() { return this.tasks.list.map((t) => ({ ...this.tasks.view(t), projectName: t.project ? this.agents[t.project]?.name || '' : '' })); }
+  tasksView() { return this.tasks.list.map((t) => ({ ...this.tasks.view(t), projectName: t.project ? this.agents[t.project]?.name || '' : '', ...(t.status === 'blocked' ? { help: this.stuckHelp(t) } : {}) })); }
+  // Why a blocked task is stuck, and what to do about it, in plain words. Built from what Apiary knows; no AI call.
+  stuckHelp(t) {
+    const who = t.assignee && this.agents[t.assignee.id], name = who?.name || t.assignee?.name || 'Nobody';
+    const last = (t.log || []).at(-1)?.text || '', reason = (/to Blocked:\s*([\s\S]*)$/.exec(last)?.[1] || t.reason || '').trim();
+    const kids = this.tasks.children(t).filter((k) => k.status !== 'done');
+    const asks = Object.values(this.store.data.approvals).filter((r) => r.status === 'pending' && (r.agentId === who?.id || (t.project && r.projectId === t.project)));
+    const ask = (why, steps) => ({ why, steps });
+    if (!who) return ask('Nobody is assigned to this task, so nobody can work on it.', ['Open the task and choose who does it (the "Responsible" list).', 'Press "Start work on this task".']);
+    if (asks.length) return ask(`${name} is waiting for your answer: "${asks[0].title}".`, ['Open Approvals (or the project chat, where the question also appears).', 'Read the request.', 'Press Approve, or Deny if you do not want it. The work carries on right after.']);
+    if (/usage limit|credit|quota|rate.?limit|too many requests/i.test(reason)) return ask(`The AI behind ${name} has run out of credits or reached its limit.`, [`Use the "AI" dropdown in ${name}'s chat header to switch to the other AI (Claude or Codex).`, 'Or wait until the limit clears, or add credits with your AI provider.', 'Then open this task and press "Ask the agent to carry on".']);
+    if (/not signed in|log ?in|unauthori[sz]ed|authenticat/i.test(reason)) return ask(`The AI behind ${name} is signed out.`, ['Open Connections and sign in to that AI again.', 'Then open this task and press "Ask the agent to carry on".']);
+    if (/vault.*locked|locked.*vault/i.test(reason)) return ask('The secrets vault is locked, and this task needs a secret.', ['Open Secrets and unlock the vault.', 'Then open this task and press "Ask the agent to carry on".']);
+    if (/update is waiting|new messages are held/i.test(reason)) return ask('An Apiary update was waiting for work to finish, so the request was held.', ['Let the update install (Settings, Updates).', 'Then open this task and press "Start work on this task".']);
+    if (/^stopped$/i.test(reason)) return ask(`The work was stopped (by you, an update or a restart).`, ['Open this task and press "Ask the agent to carry on" to continue it.']);
+    if (kids.length) return ask(`It is waiting for ${kids.map((k) => k.code).join(', ')} to finish first.`, ['Open the waiting task(s) and see what they need.', 'This task continues by itself when they are done.']);
+    return ask(reason ? `${name} stopped: ${reason}` : `${name} stopped and did not say why.`, ['Open this task and read the conversation to see what happened.', `Tell ${name} what to do next in the box on the task page, or press "Ask the agent to carry on".`, 'If the work is no longer needed, move the task to Done or delete it.']);
+  }
 
   // A ticket goes to the chosen agent, or to the CEO (who can pass it to the right specialist).
   ticketHandler(t) {

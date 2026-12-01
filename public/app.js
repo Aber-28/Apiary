@@ -674,7 +674,7 @@ function pageProject(leadId, general = false) {
       const list = tasks.filter((t) => (mine ? t.assignee?.id === a.id : t.project === leadId));
       const groups = [['inprogress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backburner', 'Back burner'], ['done', 'Done']];
       const row = (t) => h('li', { class: 'tcard', style: 'list-style:none;margin:6px 0' }, h('div', { class: 'kv', style: 'gap:8px;flex-wrap:wrap' }, h('span', { class: 'chip mono' }, t.code || ''), h('a', { href: `#/task/${t.id}` }, h('b', {}, t.title)), h('span', { class: `chip s-${t.status}` }, (TASK_COLS.find((c) => c[0] === t.status) || [0, t.status])[1]), !mine && t.assignee ? h('small', { class: 'hint' }, t.assignee.name) : null),
-        t.status === 'blocked' && t.log?.length ? h('small', { class: 'hint', style: 'display:block' }, t.log[t.log.length - 1].text.replace(/^.*? moved it from .*? to Blocked:?\s*/, '')) : null);
+        t.status === 'blocked' ? stuckBox(t.help) : null);
       box.replaceChildren(h('h2', {}, mine ? `Tasks for ${a.name}` : 'Tasks in this project'), list.length ? groups.map(([k, n]) => { const g = list.filter((t) => t.status === k); return g.length ? h('div', {}, h('h3', {}, `${n} (${g.length})`), h('ul', { style: 'padding:0;margin:0' }, g.map(row))) : null; }) : h('div', { class: 'card empty' }, mine ? `${a.name} has no tasks yet.` : 'This project has no tasks yet. Tasks the team creates for it appear here.'));
     }).catch((e) => box.replaceChildren(h('div', { class: 'card empty' }, e.message)));
     return box;
@@ -1765,6 +1765,8 @@ async function pageHome() {
   page = { update(ev) { if (ev.type === 'brief') loadBrief(); if (['agent', 'approval', 'message', 'removed'].includes(ev.type)) { soon(); if (D && ev.type === 'approval') draw(); } } };
 }
 
+// Why a blocked task is stuck and what to do, in plain steps (built on the server).
+const stuckBox = (help) => help ? h('div', { class: 'card stuck', style: 'margin:8px 0;border-left:4px solid var(--err)' }, h('b', {}, 'Why it is stuck'), h('p', { style: 'margin:4px 0' }, help.why), h('b', {}, 'What to do'), h('ol', { style: 'margin:4px 0 0;padding-left:20px' }, help.steps.map((x) => h('li', {}, x)))) : null;
 function pageTasks() {
   crumbs('Workspace', 'Tasks');
   let tasks = [], showAllDone = false, agents = [];
@@ -1783,6 +1785,7 @@ function pageTasks() {
   const card = (t) => h('div', { class: 'tcard' }, h('b', { class: 'ttl' }, h('span', { class: 'chip mono', title: 'Task ID', style: 'margin-right:6px' }, t.code || ''), h('a', { href: `#/task/${t.id}`, title: 'Open this task' }, t.title)),
     t.parentCode ? h('small', { class: 'hint', style: 'display:block' }, `Subtask of ${t.parentCode}`) : null,
     t.subtasks?.length ? h('small', { class: 'hint tsub', style: 'display:block' }, (t.waitingFor.length ? `Waiting for ${t.waitingFor.join(', ')}. ` : 'All subtasks closed. '), t.subtasks.map((k) => `${k.code} ${k.assignee} (${k.status === 'done' ? 'closed' : k.status})`).join(' · ')) : null,
+    t.status === 'blocked' && t.help ? h('details', {}, h('summary', {}, 'Why is it stuck?'), stuckBox(t.help)) : null,
     t.closure ? h('small', { style: 'display:block;color:var(--ok-text);font-weight:600' }, t.closure) : null, t.notes ? rich(t.notes, 'hint tnote') : null, picStrip(t.images),
     t.labels.length ? h('div', { class: 'chips' }, t.labels.map((l) => h('span', { class: 'chip' }, l))) : null,
     h('small', { class: 'hint tmeta' }, [t.source === 'human' ? '' : t.source === 'system' ? 'Added by Apiary' : t.source === 'ticket' ? 'From a ticket' : `Added by ${t.source}`, t.projectName ? `Project ${t.projectName}` : '', ago(t.updatedAt)].filter(Boolean).join(' · ')),
@@ -1842,6 +1845,7 @@ async function pageTask(id) {
     info.replaceChildren(
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
       h('div', { class: 'chips' }, h('span', { class: `chip s-${t.status}` }, statusLabel), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
+      t.status === 'blocked' ? stuckBox(t.help) : null,
       h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')),
       h('div', { class: 'card', style: 'max-width:760px;margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
         t.closure ? h('p', { style: 'color:var(--ok-text);font-weight:600' }, t.closure) : null,

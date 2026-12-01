@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.82.0
+
+- New: a blocked task now says why it is stuck and what to do, in plain words with numbered steps. It appears on the task page, in the project's Tasks tab and on the board. It recognises a question waiting for your answer, an AI that ran out of credits or is signed out, a locked vault, an update that held a request, a stopped job and tasks waiting on subtasks, and always ends with steps you can follow.
+
 ## 0.81.0
 
 - New: move boxes on the infrastructure map. Drag any box with the mouse and the arrows follow as you go, so overlapping boxes can be pulled apart. A box that runs on another box stays inside it, and moving the outer box takes everything inside with it. Your layout is remembered in this browser, and "Reset boxes" puts everything back.

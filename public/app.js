@@ -233,6 +233,7 @@ const ROUTES = [
   [/^#\/meetings$/, () => pageMeetings()],
   [/^#\/tasks$/, () => pageTasks()],
   [/^#\/tickets$/, () => pageTickets()],
+  [/^#\/tickets\/([\w-]+)$/, (m) => pageTickets(m[1])],
   [/^#\/repositories$/, () => pageRepos()],
   [/^#\/repomap$/, () => pageRepoMap()],
   [/^#\/usage$/, () => pageUsage()],
@@ -1730,7 +1731,7 @@ async function pageHome() {
       ...waiting.slice(0, 4).map((a) => h('a', { class: 'dash-row', href: '#/approvals' }, h('div', { style: 'flex:1;min-width:0' }, a.title || 'Approval', h('small', {}, `${a.agentName || 'An agent'} is waiting for your answer`)), h('span', { class: 'pill warn' }, 'Review'))),
       waiting.length > 4 ? h('a', { class: 'hint', href: '#/approvals' }, `and ${waiting.length - 4} more approvals`) : null,
       ...off.map((d) => h('div', { class: 'dash-row' }, h('span', { class: 'dot err' }), h('div', { style: 'flex:1;min-width:0' }, d.name, h('small', {}, `Not reachable since ${new Date(d.since).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}`)),
-        h('button', { class: 'btn', onclick: guard(async (e) => { e.currentTarget.disabled = true; await api(`/api/infra/${d.id}/troubleshoot`, 'POST', {}); location.hash = '#/infrastructure'; }) }, 'Troubleshoot'))),
+        d.ticket ? h('a', { class: 'btn', href: `#/tickets/${d.ticket.id}`, title: 'Open the support ticket for this' }, `TK-${String(d.ticket.num).padStart(4, '0')}`) : h('button', { class: 'btn', onclick: guard(async (e) => { e.currentTarget.disabled = true; await api(`/api/infra/${d.id}/troubleshoot`, 'POST', {}); location.hash = '#/infrastructure'; }) }, 'Troubleshoot'))),
       warns ? h('a', { class: 'dash-row', href: '#/health' }, h('div', { style: 'flex:1' }, `${warns} health ${warns === 1 ? 'warning' : 'warnings'}`, h('small', {}, 'Open the health check')), h('span', { class: 'pill warn' }, 'Look')) : null,
     ].filter(Boolean);
     const meters = D.usage.length ? D.usage.map((u) => {
@@ -2153,10 +2154,10 @@ function sessionStorageSet(k, v) { try { sessionStorage.setItem(k, v); } catch {
 
 // ---------- support tickets ----------
 const TICKET_LABEL = { open: ['info', 'Open'], working: ['work', 'An agent is working'], resolved: ['ok', 'Fixed. Please check'], closed: ['', 'Closed'] };
-function pageTickets() {
+function pageTickets(focus = null) {
   crumbs('Workspace', 'Support tickets');
-  let data = { tickets: [], handler: null }, openId = null; const drafts = {};
-  const load = async () => { data = await api('/api/tickets'); draw(); };
+  let data = { tickets: [], handler: null }, openId = focus, jump = focus; const drafts = {};
+  const load = async () => { data = await api('/api/tickets'); draw(); if (jump) { const el = document.getElementById('tk-' + jump); jump = null; el?.scrollIntoView({ block: 'start' }); } };
   const draw = () => {
     const team = S.agents.filter((a) => a.member || a.kind === 'general');
     const title = h('input', { type: 'text', placeholder: 'What is wrong? One short line', 'aria-label': 'Ticket title' }), desc = h('textarea', { rows: '3', placeholder: 'What happened, and what did you expect? The more detail, the faster the fix.', 'aria-label': 'Details' });
@@ -2175,7 +2176,7 @@ function pageTickets() {
         ...t.comments.map((c) => bubble(c.who, c.at, c.text, c.kind, c.kind === 'human')),
         t.status === 'working' ? h('div', { class: 'tk-msg them tk-typing', role: 'status' }, h('small', {}, 'An agent is working on this…')) : null) : null;
       if (chat) { const down = () => { chat.scrollTop = chat.scrollHeight; }; requestAnimationFrame(down); setTimeout(down, 60); }
-      return h('div', { class: 'card', style: 'margin-bottom:10px' }, h('button', { class: 'tk-head', 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; draw(); } }, h('b', {}, h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `TK-${String(t.num).padStart(4, '0')}`), t.title), h('span', { class: 'pill ' + tone }, label), t.priority === 'high' ? h('span', { class: 'pill err' }, 'Urgent') : null, t.reference ? h('span', { class: 'pill', title: 'Kept so the fix is tried first if this happens again' }, 'Reference') : null, h('small', { class: 'hint', style: 'margin-left:auto' }, ago(t.updatedAt))),
+      return h('div', { class: 'card', id: 'tk-' + t.id, style: 'margin-bottom:10px' }, h('button', { class: 'tk-head', 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; draw(); } }, h('b', {}, h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `TK-${String(t.num).padStart(4, '0')}`), t.title), h('span', { class: 'pill ' + tone }, label), t.priority === 'high' ? h('span', { class: 'pill err' }, 'Urgent') : null, t.reference ? h('span', { class: 'pill', title: 'Kept so the fix is tried first if this happens again' }, 'Reference') : null, h('small', { class: 'hint', style: 'margin-left:auto' }, ago(t.updatedAt))),
         isOpen ? h('div', { style: 'margin-top:10px' }, chat,
           t.status !== 'closed' ? h('div', {}, reply, h('div', { class: 'kv', style: 'margin-top:8px' }, h('button', { class: 'btn primary', onclick: sendReply }, 'Send reply'), t.status !== 'working' ? h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'closed' }); load(); }) }, 'Close ticket') : null, h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete')))
             : h('div', { class: 'kv' }, h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'open' }); load(); }) }, 'Reopen'), h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete'))) : null);
@@ -2703,10 +2704,10 @@ async function pageInfra(tab) {
       const discover = i.secret && i.via !== 'token' && i.secretKind !== 'token' ? h('button', { class: 'btn', title: 'Reads which virtual machines and containers this device runs. It never changes anything.', onclick: guard(async (e) => { const b = e.currentTarget; b.disabled = true; b.textContent = 'Looking…'; try { discoveryDialog(await api(`/api/infra/${i.id}/discover`, 'POST', {}), draw); } finally { b.disabled = false; b.textContent = 'Discover'; } }) }, 'Discover') : null;
       const test = h('button', { class: 'btn', onclick: guard(async (e) => { e.target.disabled = true; e.target.textContent = 'Testing…'; try { await api(`/api/infra/${i.id}/test`, 'POST', {}); } finally { draw(); } }) }, 'Test connection');
       const tr = i.trouble, working = tr?.state === 'working';
-      const fixBtn = (i.status && !i.status.ok) || (tr && !tr.healthy) ? h('button', { class: 'btn primary', disabled: working, title: 'Checks it itself with the logins it has, starts it again if it is simply stopped, and tells you only what it could not do', onclick: guard(async (e) => { e.currentTarget.disabled = true; try { await api(`/api/infra/${i.id}/troubleshoot`, 'POST', {}); } finally { draw(); } }) }, working ? 'Troubleshooting…' : 'Troubleshoot') : null;
+      const fixBtn = i.ticket ? h('a', { class: 'btn primary', href: `#/tickets/${i.ticket.id}`, title: 'Open the support ticket for this' }, `TK-${String(i.ticket.num).padStart(4, '0')}`) : (i.status && !i.status.ok) || (tr && !tr.healthy) ? h('button', { class: 'btn primary', disabled: working, title: 'Checks it itself with the logins it has, starts it again if it is simply stopped, and tells you only what it could not do', onclick: guard(async (e) => { e.currentTarget.disabled = true; try { await api(`/api/infra/${i.id}/troubleshoot`, 'POST', {}); } finally { draw(); } }) }, working ? 'Troubleshooting…' : 'Troubleshoot') : null;
       const rep = tr?.report, panel = tr && (rep || working) ? h('div', { class: 'trouble' },
         h('b', {}, tr.healthy ? 'All good' : 'Troubleshooting'),
-        tr.ticketNum ? h('p', { class: 'hint', style: 'margin:4px 0' }, 'Support ticket ', h('a', { href: '#/tickets' }, `TK-${String(tr.ticketNum).padStart(4, '0')}`), ' logs every step. Once solved it is kept as reference.') : null,
+        tr.ticketNum ? h('p', { class: 'hint', style: 'margin:4px 0' }, 'Support ticket ', h('a', { href: `#/tickets/${tr.ticketId}` }, `TK-${String(tr.ticketNum).padStart(4, '0')}`), ' logs every step. Once solved it is kept as reference.') : null,
         working && !rep ? h('p', { class: 'hint' }, 'Looking at it…') : null,
         rep?.basic?.summary ? h('p', { style: 'margin:6px 0' }, rep.basic.summary) : null,
         rep?.by ? h('p', { class: 'hint', style: 'margin:6px 0' }, working && !rep.ai ? `${rep.by} is investigating. ${rep.byWhy || ''}` : `Investigated by ${rep.by}. ${rep.byWhy || ''}`) : null,

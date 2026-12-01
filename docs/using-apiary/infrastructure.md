@@ -37,7 +37,7 @@ Names and addresses shrink to fit their box. If one is still too long it is shor
 
 ## Troubleshoot a device that is down
 
-**A support ticket is opened for you.** When you press Troubleshoot on a device that is not working, Apiary opens a ticket ("<device> is not reachable") on the Support tickets page and logs every check, command and result in it. The Troubleshoot panel links to it. When the device is back, the ticket is marked solved and kept as a **Reference**: what the problem looked like and what fixed it.
+**A support ticket is opened for you.** When you press Troubleshoot on a device that is not working, Apiary opens a ticket ("<device> is not reachable") on the Support tickets page and logs every check, command and result in it. The Troubleshoot panel links to it. While the ticket is open, the **Troubleshoot** button on the device, and on the Dashboard under "Needs you", turns into the ticket number (for example TK-0004). Click it to go straight to that ticket. When the device is back, the ticket is marked solved and kept as a **Reference**: what the problem looked like and what fixed it.
 
 **It learns from past tickets.** If the same device breaks again, the saved fix is tried first, without calling an AI, which saves tokens. You are still asked once for the yes before anything runs. If the old fix does not work this time, the agent starts from scratch, with the earlier tickets as hints. Reference tickets also help with other devices of the same kind.
 
@@ -57,4 +57,4 @@ When an agent writes an internal IP address that belongs to a device on the map,
 
 ## Moving boxes on the map
 
-Drag a box with the mouse to move it; the arrows re-route as you drag. A box that runs on another one cannot leave it, and the outer box takes everything inside it along. Drag the empty background to move around. The layout is remembered in this browser only. **Reset boxes** puts everything back where Apiary placed it. On a touch screen the map scrolls instead of dragging boxes.
+Drag a box with the mouse to move it; the arrows re-route as you drag. A box that runs on another one cannot leave it, and the outer box takes everything inside it along. Drag the empty background to move around. The layout is remembered in this browser only. **Reset boxes** puts everything back where Apiary placed it. On a touch screen the map scrolls instead of dragging boxes. Boxes never sit on top of each other: if you drop one onto another, the one you are not holding moves out of the way, and an outer box grows to hold whatever is pushed inside it.

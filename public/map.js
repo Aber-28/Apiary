@@ -105,6 +105,38 @@ export function applyOffsets(L, items, offs) {
     shift(i.id, nx - b.x, ny - b.y);
   }
 }
+// Boxes never sit on top of each other. When one is moved onto another, the one you are NOT moving gets out of the way
+// (a box you moved earlier stays put before an untouched one does). Boxes inside a group are only pushed right or down and the
+// group grows to hold them; top-level boxes can go any way that stays on the map. Pure, so it can be tested.
+export function separateBoxes(L, items, offs = {}, focusId = null) {
+  const { box, kids, roots } = L, GAPB = 24;
+  const has = (id, f) => f(id) || (kids.get(id) || []).some((c) => has(c.id, f));
+  const pri = (id) => (focusId && has(id, (x) => x === focusId) ? 3 : has(id, (x) => offs[x]) ? 2 : 1);
+  const shift = (id, dx, dy) => { const b = box.get(id); b.x += dx; b.y += dy; (kids.get(id) || []).forEach((c) => shift(c.id, dx, dy)); };
+  const sep = (list, inside) => {
+    for (let n = 0; n < 80; n++) {
+      let hit = false;
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+        const A = box.get(list[i].id), B = box.get(list[j].id);
+        if (Math.min(A.x + A.w, B.x + B.w) - Math.max(A.x, B.x) + GAPB <= 0 || Math.min(A.y + A.h, B.y + B.h) - Math.max(A.y, B.y) + GAPB <= 0) continue;
+        hit = true;
+        const pa = pri(A.id), pb = pri(B.id), mv = pa > pb ? B : pb > pa ? A : B, st = mv === A ? B : A;
+        const opts = [['x', st.x + st.w + GAPB - mv.x], ['y', st.y + st.h + GAPB - mv.y]];
+        if (!inside) { const l = mv.x + mv.w + GAPB - st.x, u = mv.y + mv.h + GAPB - st.y; if (mv.x - l >= 8) opts.push(['x', -l]); if (mv.y - u >= 8) opts.push(['y', -u]); }
+        opts.sort((p, q) => Math.abs(p[1]) - Math.abs(q[1]));
+        const [ax, d] = opts[0]; shift(mv.id, ax === 'x' ? d : 0, ax === 'y' ? d : 0);
+      }
+      if (!hit) break;
+    }
+  };
+  const fix = (i) => {
+    const ch = kids.get(i.id) || []; ch.forEach(fix);
+    if (!ch.length) return;
+    sep(ch, true);
+    const b = box.get(i.id); b.w = Math.max(b.w, Math.max(...ch.map((c) => box.get(c.id).x + box.get(c.id).w)) + PAD - b.x); b.h = Math.max(b.h, Math.max(...ch.map((c) => box.get(c.id).y + box.get(c.id).h)) + PAD - b.y);
+  };
+  roots.forEach(fix); sep(roots, false);
+}
 export function routeLinks(items, boxes, W, H) {
   const links = [];
   for (const i of items) for (const l of i.links || []) { const a = boxes.get(i.id), c = boxes.get(l.to); if (a && c && a !== c) links.push({ from: i.id, to: l.to, label: l.label || '', a, c }); }
@@ -258,7 +290,8 @@ export function infraMap(items, types, onOpen, deps) {
   let offs = {}; try { offs = JSON.parse(localStorage.getItem(OFFKEY) || '{}') || {}; } catch { offs = {}; }
   const saveOffs = () => { try { if (Object.keys(offs).length) localStorage.setItem(OFFKEY, JSON.stringify(offs)); else localStorage.removeItem(OFFKEY); } catch { /* storage may be off */ } };
   let L, box, links, W, H, svgEl, nodes, edges, light, unlight, scroller, zoom = 1, apply;
-  const moveBoxes = () => applyOffsets(L, items, offs);
+  let dragging = null;
+  const moveBoxes = () => { applyOffsets(L, items, offs); separateBoxes(L, items, offs, dragging); };
   const build = () => {
   L = layoutMap(items); box = L.box; moveBoxes();
   W = Math.max(L.W, ...[...box.values()].map((b) => b.x + b.w + MARGIN)); H = Math.max(L.H, ...[...box.values()].map((b) => b.y + b.h + MARGIN));
@@ -356,10 +389,10 @@ export function infraMap(items, types, onOpen, deps) {
   function startDrag(e, id) {
     if (e.pointerType === 'touch' || e.button !== 0) return;
     e.stopPropagation();
-    const sx = e.clientX, sy = e.clientY, base = { ...(offs[id] || { dx: 0, dy: 0 }) }; let moved = false;
+    const sx = e.clientX, sy = e.clientY, base = { ...(offs[id] || { dx: 0, dy: 0 }) }; let moved = false; dragging = id;
     const mv = (ev) => { const dx = (ev.clientX - sx) / zoom, dy = (ev.clientY - sy) / zoom; if (!moved && Math.hypot(dx, dy) * zoom < 5) return; moved = true; offs[id] = { dx: base.dx + dx, dy: base.dy + dy }; rebuild(); };
     const up = () => {
-      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); dragging = null; if (moved) rebuild();
       if (moved) { saveOffs(); const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); }; scroller.addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => scroller.removeEventListener('click', stop, true), 0); }
     };
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);

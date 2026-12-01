@@ -567,6 +567,8 @@ export class Engine extends EventEmitter {
     return null;
   }
   // ---- a support ticket for every outage you press Troubleshoot on: all the work is logged in it, and when it is solved it is kept as reference ----
+  // The support ticket for this device while it is still being worked on, so the page can link to it instead of offering Troubleshoot again.
+  openTicket(it) { const tk = it?.trouble?.ticketId && this.tickets.all[it.trouble.ticketId]; return tk && (tk.status === 'open' || tk.status === 'working') ? { id: tk.id, num: tk.num } : null; }
   _ticketOpen(it) {
     const t = it.trouble; if (!t) return null;
     let tk = t.ticketId && this.tickets.all[t.ticketId];
@@ -2005,7 +2007,7 @@ export class Engine extends EventEmitter {
       const mine = all.filter((t) => t.project === p.id), ps = this.planStats(p.plan), td = mine.filter((t) => t.status === 'done').length;
       return { id: p.id, name: p.name, total: ps ? ps.total : mine.length, done: ps ? ps.done : td, pct: ps ? ps.pct : (mine.length ? Math.round((td / mine.length) * 100) : 0), basis: ps ? 'steps' : 'tasks', working: this.tree(p.id).some((id) => this.agents[id]?.status === 'working') };
     }).filter((p) => p.total || p.working).slice(0, 8);
-    const offline = this.infra.items.filter((i) => i.state !== 'proposed' && i.status && i.status.ok === false).map((i) => ({ id: i.id, name: i.name, since: i.status.since || i.status.at, detail: i.status.detail || '' }));
+    const offline = this.infra.items.filter((i) => i.state !== 'proposed' && i.status && i.status.ok === false).map((i) => ({ id: i.id, name: i.name, since: i.status.since || i.status.at, detail: i.status.detail || '', ticket: this.openTicket(i) }));
     const u = this.usage.summary(7);
     return { now, finished, counts: this.tasks.counts(), agents: { working: helpers.filter((a) => a.status === 'working').length, total: helpers.length }, offline, recent, projects,
       usage: u.providers.filter((p) => p.id !== 'mock').map((p) => ({ id: p.id, today: p.today, week: p.week, daily: p.daily, weekly: p.weekly, pctDay: p.pctDay, pctWeek: p.pctWeek, hitAt: p.hitAt })) };

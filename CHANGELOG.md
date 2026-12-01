@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.86.0
+
+- Fixed: map boxes can no longer be dropped on top of each other. The box you are not holding moves out of the way, and an outer box grows to hold whatever is pushed inside it.
+- Changed: while a device has an open support ticket, its Troubleshoot button (on the device and on the Dashboard) becomes the ticket number, such as TK-0004. Click it to open that ticket.
+
 ## 0.85.0
 
 - Changed: a support ticket is now a chat. Your messages are on the right, the agents' on the left. The conversation scrolls to the newest message when you open it and whenever something new arrives, and your half-typed reply is kept. Enter sends, Shift+Enter makes a new line.

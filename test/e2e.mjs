@@ -445,6 +445,19 @@ assert.ok(engine2.agents[lead2.id]);
   const items = [it('h1', 'Host 1', { type: 'proxmox' }), it('h2', 'Host 2', { type: 'proxmox' }), it('h3', 'Host 3', { type: 'proxmox' }), it('v1', 'V1', { parentId: 'h1' }), it('v2', 'V2', { parentId: 'h2' }), it('v3', 'V3', { parentId: 'h3', links: [{ to: 'v1' }] }), it('s', 'Solo', { type: 'service' })];
   const L = map.layoutMap(items), b = (id) => L.box.get(id), inside = (c, p) => c.x >= p.x && c.y >= p.y && c.x + c.w <= p.x + p.w && c.y + c.h <= p.y + p.h;
   assert.ok(inside(b('v1'), b('h1')) && inside(b('v3'), b('h3')), 'children are drawn inside their host');
+  { // boxes never overlap: the one you are not moving gets out of the way, and a group grows to hold what is pushed inside it
+    const singles = [it('s1', 'S1'), it('s2', 'S2'), it('s3', 'S3')], overlap = (A, B, g = 0) => A.x < B.x + B.w + g && B.x < A.x + A.w + g && A.y < B.y + B.h + g && B.y < A.y + A.h + g;
+    const Ls = map.layoutMap(singles), s2 = { ...Ls.box.get('s2') }, s1 = { ...Ls.box.get('s1') };
+    map.applyOffsets(Ls, singles, { s1: { dx: s2.x - s1.x, dy: s2.y - s1.y } }); map.separateBoxes(Ls, singles, { s1: { dx: s2.x - s1.x, dy: s2.y - s1.y } }, 's1');
+    const bx = (id) => Ls.box.get(id);
+    assert.equal(bx('s1').x, s2.x, 'the box being moved stays where it was dropped'); assert.ok(bx('s2').x !== s2.x || bx('s2').y !== s2.y, 'the other box moved');
+    for (const [a1, b1] of [['s1', 's2'], ['s1', 's3'], ['s2', 's3']]) assert.ok(!overlap(bx(a1), bx(b1)), `${a1} and ${b1} do not overlap`);
+    const Lg = map.layoutMap(items); map.applyOffsets(Lg, items, {}); map.separateBoxes(Lg, items, {}, null);
+    const all = [...Lg.box.values()].filter((x) => !x.item.parentId); for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) assert.ok(!overlap(all[i], all[j]), 'groups do not overlap');
+    // dropping one host on another: the other host and its children move, nobody overlaps
+    const Lh = map.layoutMap(items), o = { h1: { dx: Lh.box.get('h2').x - Lh.box.get('h1').x, dy: 0 } }; map.applyOffsets(Lh, items, o); map.separateBoxes(Lh, items, o, 'h1');
+    assert.ok(!overlap(Lh.box.get('h1'), Lh.box.get('h2')), 'hosts do not overlap'); assert.ok(inside(Lh.box.get('v2'), Lh.box.get('h2')), 'the pushed host keeps its child inside');
+  }
   { // boxes the person moved: a host moves with everything inside it; a child cannot leave its host
     const L2 = map.layoutMap(items), v1 = { ...L2.box.get('v1') }, h1 = { ...L2.box.get('h1') }, h2 = { ...L2.box.get('h2') };
     map.applyOffsets(L2, items, { h1: { dx: 300, dy: 40 } });
@@ -1954,8 +1967,10 @@ let orgIds;
         d3.port = 1; await engine.testDevice(d3.id);
         await call(`/api/infra/${d3.id}/troubleshoot`, 'POST', {}); await until(() => pend().length === 1, 8000);
         const tk = engine.tickets.all[d3.trouble.ticketId]; assert.ok(tk && /Ticket web is not reachable/.test(tk.title), 'a ticket is opened');
+        { const row = (await call('/api/infra')).body.items.find((x) => x.id === d3.id); assert.deepEqual(row.ticket, { id: tk.id, num: tk.num }, 'the device row points at its open ticket'); assert.deepEqual((await call('/api/dashboard')).body.offline.find((x) => x.id === d3.id)?.ticket, { id: tk.id, num: tk.num }, 'so does the dashboard'); }
         await call(`/api/approvals/${pend()[0].id}/decide`, 'POST', { decision: 'approve' }); await until(() => d3.trouble.state === 'done', 8000);
         await until(() => tk.status === 'resolved', 8000);
+        assert.ok(!(await call('/api/infra')).body.items.find((x) => x.id === d3.id).ticket, 'once solved, no ticket link: Troubleshoot is offered again if it breaks');
         assert.ok(tk.comments.length >= 2, 'the work is logged in the ticket'); assert.ok(tk.reference && tk.reference.commands.includes('systemctl restart nginx'), 'what worked is kept as reference');
         // it happens again: the known fix is tried first, with no approval and no AI
         d3.port = livePort; await engine.testDevice(d3.id); d3.status.since = Date.now() - 16 * 60000;
@@ -3352,5 +3367,6 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.ok(/\.tk-msg\.you\{align-self:flex-end/.test(css) && /\.codeblock\{background:#0d1117/.test(css), 'your messages on the right, code on black everywhere');
 }
 
+{ const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes('#/tickets/${d.ticket.id}') && ui.includes('#/tickets/${i.ticket.id}') && /\\^#\\\\\/tickets\\\\\/\(/.test(ui.replace(/\\/g, '\\\\')) || ui.includes('pageTickets(m[1])'), 'the button becomes a link to its ticket'); }
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

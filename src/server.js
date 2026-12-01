@@ -274,7 +274,7 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
       }
       if ((r = m(/^\/api\/repos\/([\w-]+)\/sync$/)) && req.method === 'POST') return json(res, 200, await engine.repos.sync(r[1]));
       // ----- support tickets -----
-      if (url.pathname === '/api/tickets' && req.method === 'GET') return json(res, 200, { tickets: engine.tickets.list, handler: engine.ticketHandler({})?.name || null });
+      if (url.pathname === '/api/tickets' && req.method === 'GET') return json(res, 200, { tickets: engine.tickets.list.map((t) => ({ ...t, live: engine.ticketLive(t) })), handler: engine.ticketHandler({})?.name || null });
       if (url.pathname === '/api/tickets' && req.method === 'POST') {
         const b = await readBody(req), t = engine.tickets.add({ title: b.title, description: b.description, priority: b.priority, assignee: b.assignee || null });
         if (b.run !== false) { const j = await engine.runTicket(t.id).catch((e) => { engine.tickets.comment(t.id, 'Apiary', e.message, 'error'); return null; }); j?.done.catch(() => {}); }

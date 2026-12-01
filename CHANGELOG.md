@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.87.0
+
+- Changed: while a ticket is being worked on, it names who is working on it (for example "Ada (checking the router) and Bob are working on this…") instead of "An agent".
+- New: an approval that is waiting for you because of a ticket is shown inside the ticket, with its Approve and Deny buttons, and the ticket shows a "Needs your approval" tag.
+- Changed: opening a ticket from its number shows just that ticket, without the "new ticket" form, and a link back to all tickets.
+
 ## 0.86.0
 
 - Fixed: map boxes can no longer be dropped on top of each other. The box you are not holding moves out of the way, and an outer box grows to hold whatever is pushed inside it.

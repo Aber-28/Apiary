@@ -694,7 +694,7 @@ export class Engine extends EventEmitter {
       if (!safe.length || !target) { if (safe.length) report.manual.push(...safe.map(red)); report.note = safe.length ? 'Apiary has no SSH login it can use for these, so they are listed for you to run.' : ''; return 'skipped'; }
       if (t.approved === undefined || t.approved === false) {
         if (t.denied) { report.manual.push(...safe.map(red)); report.note = 'You declined repairs for this problem, so they are listed for you to run.'; return 'skipped'; }
-        const d = await this._ask(await this.general(), { kind: 'troubleshoot', title: `Let the troubleshooter try to fix ${it.name}`, detail: `It would run on ${target.item.name} (through its saved login):\n${safe.map((c) => '• ' + c).join('\n')}\n\nWhy: ${fix.why || 'to bring it back'}.\nOnly restarting or starting things, rebooting and read-only checks are ever allowed. You are asked once for this problem; it ends after ${it.name} has been back up for 15 minutes.` });
+        const d = await this._ask(await this.general(), { kind: 'troubleshoot', ticketId: t.ticketId || undefined, title: `Let the troubleshooter try to fix ${it.name}`, detail: `It would run on ${target.item.name} (through its saved login):\n${safe.map((c) => '• ' + c).join('\n')}\n\nWhy: ${fix.why || 'to bring it back'}.\nOnly restarting or starting things, rebooting and read-only checks are ever allowed. You are asked once for this problem; it ends after ${it.name} has been back up for 15 minutes.` });
         if (d.decision === 'deny') { t.denied = true; report.manual.push(...safe.map(red)); report.note = 'You declined, so the repairs are listed for you to run.'; return 'skipped'; }
         t.approved = true; t.approvedAt = Date.now();
       }
@@ -2032,6 +2032,22 @@ export class Engine extends EventEmitter {
   }
 
   // A ticket goes to the chosen agent, or to the CEO (who can pass it to the right specialist).
+  // Who is working on a ticket right now (by name) and which approvals are waiting for you because of it.
+  ticketLive(t) {
+    const ids = new Map(), add = (a, doing) => { if (a && !ids.has(a.id)) ids.set(a.id, { id: a.id, name: a.name, doing: doing || '' }); };
+    if (t.status === 'working') {
+      const root = this.tasks.byRef(`ticket:${t.id}`);
+      if (root) {
+        const walk = (task, depth) => { if (task.status === 'inprogress' && task.assignee) add(this.agents[task.assignee.id], task.title.replace(/^Ticket #\d+:\s*/, '').slice(0, 80)); if (depth < 6) this.tasks.list.filter((x) => x.parent === task.id).forEach((c) => walk(c, depth + 1)); };
+        walk(root, 0);
+      }
+      const dev = this.infra.items.find((i) => i.trouble?.ticketId === t.id && i.trouble.state === 'working');
+      if (dev) { const by = dev.trouble.report?.by, ag = by && Object.values(this.agents).find((a) => a.name.toLowerCase() === String(by).toLowerCase()); if (ag) add(ag, `checking ${dev.name}`); else ids.set('troubleshooter', { id: 'troubleshooter', name: 'The troubleshooter', doing: `checking ${dev.name}` }); }
+      if (!ids.size) add(this.ticketHandler(t), '');
+    }
+    const approvals = Object.values(this.store.data.approvals || {}).filter((a) => a.status === 'pending' && (a.ticketId === t.id || ids.has(a.agentId))).map((a) => a.id);
+    return { workers: [...ids.values()], approvals };
+  }
   ticketHandler(t) {
     const given = t.assignee && this.agents[t.assignee];
     if (given) return given;

@@ -519,3 +519,5 @@ input.num-inline{width:84px;min-height:38px;padding:6px 8px;text-align:center;di
 
 .mapsvg .node.found>rect:first-of-type{stroke:var(--accent)!important;stroke-width:3.2!important}
 .ipref{white-space:nowrap}.ipref a{text-decoration:underline dotted}
+
+.tk-approval{align-self:stretch;margin:4px 0}.tk-approval small{display:block;margin-bottom:4px;font-weight:600}

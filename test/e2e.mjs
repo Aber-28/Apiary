@@ -1967,6 +1967,7 @@ let orgIds;
         d3.port = 1; await engine.testDevice(d3.id);
         await call(`/api/infra/${d3.id}/troubleshoot`, 'POST', {}); await until(() => pend().length === 1, 8000);
         const tk = engine.tickets.all[d3.trouble.ticketId]; assert.ok(tk && /Ticket web is not reachable/.test(tk.title), 'a ticket is opened');
+        { const live = (await call('/api/tickets')).body.tickets.find((x) => x.id === tk.id).live; assert.ok(live.approvals.includes(pend()[0].id), 'the approval it is waiting for is shown inside the ticket'); assert.ok(live.workers.length >= 1 && live.workers.every((w) => w.name && !/^an agent$/i.test(w.name)), 'the ticket names who is working on it'); }
         { const row = (await call('/api/infra')).body.items.find((x) => x.id === d3.id); assert.deepEqual(row.ticket, { id: tk.id, num: tk.num }, 'the device row points at its open ticket'); assert.deepEqual((await call('/api/dashboard')).body.offline.find((x) => x.id === d3.id)?.ticket, { id: tk.id, num: tk.num }, 'so does the dashboard'); }
         await call(`/api/approvals/${pend()[0].id}/decide`, 'POST', { decision: 'approve' }); await until(() => d3.trouble.state === 'done', 8000);
         await until(() => tk.status === 'resolved', 8000);
@@ -3368,5 +3369,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 }
 
 { const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes('#/tickets/${d.ticket.id}') && ui.includes('#/tickets/${i.ticket.id}') && /\\^#\\\\\/tickets\\\\\/\(/.test(ui.replace(/\\/g, '\\\\')) || ui.includes('pageTickets(m[1])'), 'the button becomes a link to its ticket'); }
+{ const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes('← All tickets') && ui.includes('one || (focus && !loaded) ? null'), 'opening one ticket hides the new-ticket form'); }
+{ const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes('function workerLine') && ui.includes('tk-approval') && !ui.includes('An agent is working on this'), 'the ticket names the agents and shows approvals inside it'); }
 console.log('all e2e checks passed');
 server.close(); process.exit(0);

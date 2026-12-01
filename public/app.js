@@ -2154,11 +2154,19 @@ function sessionStorageSet(k, v) { try { sessionStorage.setItem(k, v); } catch {
 
 // ---------- support tickets ----------
 const TICKET_LABEL = { open: ['info', 'Open'], working: ['work', 'An agent is working'], resolved: ['ok', 'Fixed. Please check'], closed: ['', 'Closed'] };
+// "Ada is working on this" or "Ada (checking the router) and Bob are working on this": real names, never just "an agent".
+function workerLine(ws) {
+  const names = (ws || []).map((w) => (w.doing ? `${w.name} (${w.doing})` : w.name));
+  if (!names.length) return 'Someone is working on this…';
+  const who = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  return `${who} ${names.length === 1 && !(ws[0].name || '').startsWith('The ') ? 'is' : names.length === 1 ? 'is' : 'are'} working on this…`;
+}
 function pageTickets(focus = null) {
   crumbs('Workspace', 'Support tickets');
-  let data = { tickets: [], handler: null }, openId = focus, jump = focus; const drafts = {};
-  const load = async () => { data = await api('/api/tickets'); draw(); if (jump) { const el = document.getElementById('tk-' + jump); jump = null; el?.scrollIntoView({ block: 'start' }); } };
+  let data = { tickets: [], handler: null }, openId = focus, jump = focus, loaded = false; const drafts = {};
+  const load = async () => { data = await api('/api/tickets'); loaded = true; draw(); if (jump) { const el = document.getElementById('tk-' + jump); jump = null; el?.scrollIntoView({ block: 'start' }); } };
   const draw = () => {
+    const one = focus ? data.tickets.find((x) => x.id === focus) : null;
     const team = S.agents.filter((a) => a.member || a.kind === 'general');
     const title = h('input', { type: 'text', placeholder: 'What is wrong? One short line', 'aria-label': 'Ticket title' }), desc = h('textarea', { rows: '3', placeholder: 'What happened, and what did you expect? The more detail, the faster the fix.', 'aria-label': 'Details' });
     const pri = h('select', { 'aria-label': 'How urgent' }, [['normal', 'Normal'], ['high', 'Urgent'], ['low', 'Can wait']].map(([v, t]) => h('option', { value: v }, t)));
@@ -2174,18 +2182,20 @@ function pageTickets(focus = null) {
       const chat = isOpen ? h('div', { class: 'tk-chat', role: 'log', 'aria-live': 'polite', 'aria-label': 'Ticket conversation, newest message at the bottom', tabindex: '0' },
         t.description ? bubble('You', t.createdAt || t.updatedAt, t.description, 'note', true) : null,
         ...t.comments.map((c) => bubble(c.who, c.at, c.text, c.kind, c.kind === 'human')),
-        t.status === 'working' ? h('div', { class: 'tk-msg them tk-typing', role: 'status' }, h('small', {}, 'An agent is working on this…')) : null) : null;
+        ...(t.live?.approvals || []).map((id) => S.approvals.find((a) => a.id === id && a.status === 'pending')).filter(Boolean).map((ap) => h('div', { class: 'tk-approval' }, h('small', { class: 'hint' }, 'Needs your approval'), approvalCard(ap))),
+        t.status === 'working' ? h('div', { class: 'tk-msg them tk-typing', role: 'status' }, h('small', {}, workerLine(t.live?.workers))) : null) : null;
       if (chat) { const down = () => { chat.scrollTop = chat.scrollHeight; }; requestAnimationFrame(down); setTimeout(down, 60); }
-      return h('div', { class: 'card', id: 'tk-' + t.id, style: 'margin-bottom:10px' }, h('button', { class: 'tk-head', 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; draw(); } }, h('b', {}, h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `TK-${String(t.num).padStart(4, '0')}`), t.title), h('span', { class: 'pill ' + tone }, label), t.priority === 'high' ? h('span', { class: 'pill err' }, 'Urgent') : null, t.reference ? h('span', { class: 'pill', title: 'Kept so the fix is tried first if this happens again' }, 'Reference') : null, h('small', { class: 'hint', style: 'margin-left:auto' }, ago(t.updatedAt))),
+      return h('div', { class: 'card', id: 'tk-' + t.id, style: 'margin-bottom:10px' }, h('button', { class: 'tk-head', 'aria-expanded': String(isOpen), onclick: () => { openId = isOpen ? null : t.id; draw(); } }, h('b', {}, h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `TK-${String(t.num).padStart(4, '0')}`), t.title), h('span', { class: 'pill ' + tone }, label), t.priority === 'high' ? h('span', { class: 'pill err' }, 'Urgent') : null, t.reference ? h('span', { class: 'pill', title: 'Kept so the fix is tried first if this happens again' }, 'Reference') : null, t.live?.approvals?.length ? h('span', { class: 'pill warn' }, 'Needs your approval') : null, h('small', { class: 'hint', style: 'margin-left:auto' }, ago(t.updatedAt))),
         isOpen ? h('div', { style: 'margin-top:10px' }, chat,
           t.status !== 'closed' ? h('div', {}, reply, h('div', { class: 'kv', style: 'margin-top:8px' }, h('button', { class: 'btn primary', onclick: sendReply }, 'Send reply'), t.status !== 'working' ? h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'closed' }); load(); }) }, 'Close ticket') : null, h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete')))
             : h('div', { class: 'kv' }, h('button', { class: 'btn', onclick: guard(async () => { await api(`/api/tickets/${t.id}/status`, 'POST', { status: 'open' }); load(); }) }, 'Reopen'), h('button', { class: 'btn danger', onclick: guard(async () => { if (confirm('Delete this ticket?')) { await api('/api/tickets/' + t.id, 'DELETE'); load(); } }) }, 'Delete'))) : null);
     };
     view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Support tickets'), h('p', { class: 'sub-title' }, 'Something wrong? Describe it here. An agent looks into it, fixes what it can, and tells you what to check. If it needs you, it asks.'))),
-      h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, pri, who), h('div', { style: 'margin-top:8px' }, desc), h('div', { style: 'margin-top:8px' }, send)),
-      data.tickets.length ? data.tickets.map(item) : h('div', { class: 'card empty' }, 'No tickets yet.'));
+      one ? h('p', {}, h('a', { href: '#/tickets' }, '← All tickets')) : null,
+      one || (focus && !loaded) ? null : h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, pri, who), h('div', { style: 'margin-top:8px' }, desc), h('div', { style: 'margin-top:8px' }, send)),
+      one ? item(one) : data.tickets.length ? data.tickets.map(item) : h('div', { class: 'card empty' }, 'No tickets yet.'));
   };
-  load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message'].includes(ev.type)) load().catch(() => {}); }, 1000) };
+  load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message', 'approval', 'task', 'infra'].includes(ev.type)) load().catch(() => {}); }, 1000) };
 }
 
 // ---------- settings ----------

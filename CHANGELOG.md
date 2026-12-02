@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.100.0
+
+- A standing team: agents are reused instead of created for every job. The CEO is shown who already exists (who is free, what each did before) and gives work to them by name. Creating a new agent is the fallback and needs a "why_new" reason; Apiary holds back a new agent that looks like a duplicate of a free one. An agent the CEO created is promoted to the standing team the first time it is reused, and can then be given work from any project.
+- A reused agent starts each job with a fresh conversation and is shown its past jobs; its messages, logs and memory are kept.
+- Retire and Restore on an agent's page. Retired agents get no work and are not listed, but their record and audit trail stay. The CEO can ask to retire an agent; you always decide.
+- Idle agents now show as "Available".
+- Creating, reusing, joining the standing team, retiring and restoring are all in the audit log.
+- Changed: an "allow anything from <agent>" rule no longer lets that agent create, hire or retire agents. Add a rule for that kind of request if you want it automatic. Reusing an existing agent needs no approval.
+
 ## 0.99.2
 
 - New: problems that come back get a deeper look. If the same problem on the same device returns after it was fixed (default: the second time within 30 days), Apiary still brings it back up with the saved quick fix, then the most capable model investigates for the root cause and a permanent fix, without offering the same restart again. The ticket says it is a repeat and names the earlier tickets. Set it under Delegation rules, "Problems that come back" (0 turns it off).

@@ -42,6 +42,7 @@
 * [Tasks](using-apiary/tasks.md)
 * [Live activity](using-apiary/live-activity.md)
 * [Support tickets](using-apiary/support-tickets.md)
+* [The standing team](using-apiary/standing-team.md)
 * [Repositories](using-apiary/repositories.md)
 * [GitHub repository map](using-apiary/repository-map.md)
 * [Usage](using-apiary/usage.md)

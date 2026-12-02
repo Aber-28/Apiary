@@ -1170,6 +1170,11 @@ export class Engine extends EventEmitter {
         `Rules: "provider" is optional (one of: ${names}; default is yours). Sub-agents cannot see this conversation, so the task must stand alone. ` +
         'Several blocks in one reply run in parallel. When they finish you will receive their reports as your next message; use them to write the final answer. ' +
         'Only delegate when it genuinely helps (parallel work, a second opinion from another model, a self-contained subtask). Do small things yourself.\n';
+      // Agents are a standing team, not one-off helpers: look at who exists before creating anyone.
+      const people = this._reusable(agent);
+      s += '\nREUSE BEFORE YOU CREATE: agents are permanent members of the team, not one-off helpers. Before creating a new agent, look at this list. If one fits, give them the work with {"agent":"<name>","task":"..."} in a block (no new agent is made, and they remember their earlier jobs). Creating a new agent is the last choice: only when nobody fits, and then add "why_new":"one line saying why nobody on the list fits". Apiary holds back a new agent that looks like a duplicate.\n' +
+        (people.length ? 'Agents you can reuse (✔ = free now):\n' + people.slice(0, 25).map((a) => { const w = this._pastWork(a, 2); return `- ${a.status === 'idle' ? '✔' : '…busy'} ${a.name}: ${a.role || a.title || 'no role set'}${w.length ? `. Did: ${w.map((t) => `${t.code} ${clipText(t.title, 45)}`).join('; ')}` : ''}`; }).join('\n') + (people.length > 25 ? `\n(and ${people.length - 25} more; ask for one by name)` : '') + '\n' : 'There is nobody to reuse yet, so a new agent is fine. Give it a role that will still make sense for a later job, not just this one.\n') +
+        'If an agent is no longer needed, you can ask to retire it with ```apiary-retire\n{"agent":"Name","reason":"Why"}\n``` (the human always decides). Retiring hides it from this list; its record is kept.\n';
       const defs = Object.values(this.defs);
       if (defs.length) {
         s += `\nThe human has saved agents you can reuse by name: put {"agent":"<name>","task":"..."} in a block. Saved agents:\n` +

@@ -106,5 +106,14 @@ await check('a working agent cannot be retired', async () => {
 const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 assert.ok(/'Retire'/.test(app) && /'Restore'/.test(app) && /retired: \['', 'Retired'\]/.test(app) && /idle: \['ok', 'Available'\]/.test(app), 'the UI shows Available and Retired, with Retire and Restore buttons');
 
+await check('the CEO is shown the team before it creates anyone', async () => {
+  const r = Object.values(engine.agents).find((a) => a.name === 'Researcher' && a.parentId === lead.id);
+  const sys = engine._system(lead);
+  assert.ok(/REUSE BEFORE YOU CREATE/.test(sys) && /why_new/.test(sys) && /apiary-retire/.test(sys));
+  assert.ok(sys.includes('Researcher') && /✔ Researcher/.test(sys), 'the roster is listed with who is free');
+  assert.ok(/Did: T-\d+/.test(sys), 'with what each one did before');
+  engine.retire(r.id, { by: 'You' }); assert.ok(!/- ✔ Researcher/.test(engine._system(lead)) && !engine._system(lead).includes('- …busy Researcher'), 'a retired agent is not listed'); engine.unretire(r.id);
+});
+
 console.log('team checks passed');
 await t.done();

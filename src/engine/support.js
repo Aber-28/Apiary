@@ -179,7 +179,7 @@ export class SupportMethods {
   }
   // Who investigates: the agent that mapped the device (it knows it best), else an infrastructure specialist, else the CEO.
   async _troubleAgent(it) {
-    const live = Object.values(this.agents).filter((a) => !this._isProject(a) && !a.removed && a.provider && a.id !== 'interview');
+    const live = Object.values(this.agents).filter((a) => !this._isProject(a) && !a.removed && !a.retired && a.provider && a.id !== 'interview');
     const proposer = it.by && live.find((a) => a.name.toLowerCase() === String(it.by).toLowerCase());
     if (proposer) return { agent: proposer, why: `${proposer.name} mapped this device and knows it best.` };
     const re = /infra|devops|sysadmin|sre\b|network|systems|platform|server|home ?lab|operations|\bops\b/i;

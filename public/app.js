@@ -83,7 +83,7 @@ const copy = async (text) => {
 };
 const cmdBox = (text) => h('div', { class: 'cmd mono' }, h('code', {}, text), h('button', { type: 'button', onclick: () => copy(text) }, 'Copy'));
 const ago = (ts) => { const s = (Date.now() - ts) / 1000; return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`; };
-const STATUS = { idle: ['ok', 'Idle'], working: ['work', 'Working'], waiting: ['info', 'Waiting for team'], error: ['err', 'Error'] };
+const STATUS = { retired: ['', 'Retired'], idle: ['ok', 'Available'], working: ['work', 'Working'], waiting: ['info', 'Waiting for team'], error: ['err', 'Error'] };
 const STAGES = { building: ['Building', 'Being made for the first time', 'work'], maintenance: ['Maintenance', 'Finished. Fixes, security updates and small changes', 'ok'], closed: ['Closed', 'Finished for good. Kept, but not worked on', ''] };
 const stageOf = (a) => a.stage || 'building';
 const stagePill = (a) => h('span', { class: 'pill ' + STAGES[stageOf(a)][2], title: STAGES[stageOf(a)][1] }, STAGES[stageOf(a)][0]);
@@ -533,7 +533,7 @@ function pageProjects() {
         h('button', { class: 'btn primary big', onclick: () => openNewProject() }, svg(ICON.plus, 16, 2.2), 'New project')),
       ls.length ? Object.keys(STAGES).map((k) => { const g = ls.filter((a) => stageOf(a) === k); if (!g.length) return null;
         const grid = h('div', { class: 'grid' }, g.map((a) => h('a', { class: 'card', href: `#/project/${a.id}`, style: 'display:block' },
-        h('div', { class: 'kv', style: 'justify-content:space-between' }, h('b', {}, a.name), h('span', { class: 'kv' }, stagePill(a), pill(a.status))),
+        h('div', { class: 'kv', style: 'justify-content:space-between' }, h('b', {}, a.name), h('span', { class: 'kv' }, stagePill(a), pill(a.retired ? 'retired' : a.status))),
         h('p', { class: 'hint', style: 'margin:8px 0' }, `${PNAME[a.provider] || a.provider} · ${modelOf(a)} · ${kidsOf(a.id).length} sub-agents`), h('div', { class: 'hint' }, `Responsible: ${ownerOf(a)?.name || 'not set'}`),
         a.git ? h('div', { class: 'mono hint' }, a.git.branch) : h('div', { class: 'hint' }, 'Plain folder'),
         a.plan ? (() => { const st = planStats(a.plan); return h('div', { style: 'margin-top:10px' }, bar(st.pct, `${a.name} progress`), h('small', { class: 'hint' }, `${st.pct}% · ${st.current ? `Phase ${st.index} of ${st.phases}: ${st.current.title}` : 'All phases done'}`)); })() : null,
@@ -607,7 +607,7 @@ function pageProject(leadId, general = false) {
       h('a', { class: 'btn only-small chat-back', href: '#/projects', 'aria-label': 'Back to all projects' }, '‹ All chats'),
       h('div', { class: 't' }, h('h1', {}, a.name), h('div', { class: 'hint' }, `${!a.parentId && !a.kind && !a.member ? `Led by ${ownerOf(a)?.name || 'your CEO'}` : a.role || ''} · ${PNAME[a.provider] || a.provider} · ${modelOf(a)}`, a.git ? h('span', { class: 'mono' }, ` · ${a.git.branch}`) : '')),
       !a.parentId && a.plan ? (() => { const st = planStats(a.plan); return h('a', { class: 'chip s-inprogress', href: '#', onclick: (e) => { e.preventDefault(); S.tab = 'plan'; drawTabs(); drawBody(); }, 'aria-label': `Project ${st.pct} percent done. Open the plan` }, `${st.pct}% done`); })() : null,
-      pill(a.status),
+      pill(a.retired ? 'retired' : a.status),
       h('button', { class: 'btn only-small ch-toggle', 'aria-expanded': String(el.head.classList.contains('more')), onclick: () => { el.head.classList.toggle('more'); drawHead(); } }, el.head.classList.contains('more') ? 'Hide details' : 'Details'),
       h('div', { class: 'ch-more' }, ...[
       providerPicker(a),
@@ -616,6 +616,8 @@ function pageProject(leadId, general = false) {
       !a.parentId && !a.kind ? ownerPicker(a) : null,
       a.kind === 'general' || a.title || a.mdFile ? h('button', { class: 'btn', onclick: () => openProfile(a) }, 'Edit profile') : null,
       a.status !== 'idle' ? h('button', { class: 'btn', onclick: guard(() => api(`/api/agents/${a.id}/stop`, 'POST', {})) }, 'Stop') : null,
+      a.parentId && !a.kind && !a.retired ? h('button', { class: 'btn', title: 'Hide from routing. Their record and history are kept', onclick: guard(async () => { const why = prompt(`Retire ${a.name}? They stop getting work, and their record is kept. Reason (optional):`); if (why === null) return; await api(`/api/agents/${a.id}/retire`, 'POST', { reason: why }); toast(`${a.name} retired`); }) }, 'Retire') : null,
+      a.retired ? h('button', { class: 'btn primary', onclick: guard(async () => { await api(`/api/agents/${a.id}/unretire`, 'POST', {}); toast(`${a.name} restored`); }) }, 'Restore') : null,
       a.git ? h('button', { class: 'btn', onclick: () => openReview(a) }, 'Review changes') : null,
       a.method !== 'api' ? h('button', { class: 'btn', onclick: guard(() => takeOver(a)) }, 'Take over') : null,
       l.git && a.id === l.id ? (l.git.prUrl ? h('a', { class: 'btn', href: l.git.prUrl, target: '_blank', rel: 'noopener' }, 'View pull request') : h('button', { class: 'btn', onclick: () => openPrDialog(l) }, 'Open pull request')) : null,
@@ -1334,7 +1336,7 @@ function pageTerminals() {
   const draw = () => view.replaceChildren(
     h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Terminal sessions'), h('p', { class: 'sub-title' }, 'Every agent that runs through a terminal CLI. Take over any of them in your own terminal.'))),
     h('div', { class: 'card scroll-x', style: 'padding:0' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Agent', 'AI', 'Status', 'Folder', ''].map((t) => h('th', {}, t)))),
-      h('tbody', {}, S.agents.filter((a) => a.method !== 'api').map((a) => h('tr', {}, h('td', {}, h('b', {}, a.name)), h('td', {}, PNAME[a.provider] || a.provider), h('td', {}, pill(a.status)), h('td', { class: 'mono hint' }, a.cwd),
+      h('tbody', {}, S.agents.filter((a) => a.method !== 'api').map((a) => h('tr', {}, h('td', {}, h('b', {}, a.name)), h('td', {}, PNAME[a.provider] || a.provider), h('td', {}, pill(a.retired ? 'retired' : a.status)), h('td', { class: 'mono hint' }, a.cwd),
         h('td', {}, h('div', { class: 'kv' }, h('a', { class: 'btn', href: `#/project/${rootOf(a).id}`, onclick: () => (S.sel = a.id) }, 'Open'), h('button', { class: 'btn', onclick: guard(() => takeOver(a)) }, 'Take over'))))))),
       S.agents.length ? null : h('div', { class: 'empty' }, 'No sessions yet.')),
     h('div', { class: 'card' }, h('h2', {}, 'Watch from a terminal'), h('p', { class: 'hint' }, 'Read-only live log of any agent:'), cmdBox('apiary attach <agent-name>')));
@@ -1349,7 +1351,7 @@ function pageAgents() {
     const walk = (a, d) => { if (!hide(a)) rows.push([a, d, hide(a.parentId ? rootOf(a) : a) ? rootOf(a) : null]); kidsOf(a.id).forEach((k) => walk(k, hide(a) ? 0 : d + 1)); }; S.agents.filter((a) => !a.parentId).sort((a, b) => (b.kind === 'general') - (a.kind === 'general') || a.createdAt - b.createdAt).forEach((l) => walk(l, 0));
     view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'All agents'), h('p', { class: 'sub-title' }, S.orgDone ? `${rows.length} ${rows.length === 1 ? 'agent' : 'agents'}.` : `${S.agents.length} agents across ${S.agents.filter((a) => !a.parentId).length} ${S.agents.filter((a) => !a.parentId).length === 1 ? 'group' : 'groups'}.`))),
       rows.length ? h('div', { class: 'card scroll-x', style: 'padding:0' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Name', 'Role', 'AI', 'Model', 'Status', 'Branch'].map((t) => h('th', {}, t)))),
-        h('tbody', {}, rows.map(([a, d, proj]) => h('tr', {}, h('td', { style: `padding-left:${16 + d * 22}px` }, h('a', { href: `#/project/${rootOf(a).id}`, onclick: () => (S.sel = a.id), style: 'font-weight:600' }, a.name)), h('td', { class: 'hint' }, a.role, proj ? ` · Project: ${proj.name}` : ''), h('td', {}, PNAME[a.provider] || a.provider), h('td', { class: 'mono' }, modelOf(a)), h('td', {}, pill(a.status)), h('td', { class: 'mono hint' }, a.git?.branch || '—')))))) : h('div', { class: 'card empty' }, 'No agents yet.'));
+        h('tbody', {}, rows.map(([a, d, proj]) => h('tr', {}, h('td', { style: `padding-left:${16 + d * 22}px` }, h('a', { href: `#/project/${rootOf(a).id}`, onclick: () => (S.sel = a.id), style: 'font-weight:600' }, a.name)), h('td', { class: 'hint' }, a.role, proj ? ` · Project: ${proj.name}` : ''), h('td', {}, PNAME[a.provider] || a.provider), h('td', { class: 'mono' }, modelOf(a)), h('td', {}, pill(a.retired ? 'retired' : a.status)), h('td', { class: 'mono hint' }, a.git?.branch || '—')))))) : h('div', { class: 'card empty' }, 'No agents yet.'));
   };
   draw(); page = { update: (ev) => ['agent', 'removed'].includes(ev.type) && draw() };
 }
@@ -2536,7 +2538,7 @@ function pageActivity() {
       const root = rootOf(a), lines = (S.logs[a.id] || tails[a.id] || []).slice(-8);
       const where = a.member ? `${a.title || a.role || 'Specialist'}` : a.kind === 'general' ? 'CEO' : !a.parentId ? 'Project' : (a.role || 'Helper');
       return h('div', { class: 'card', style: 'margin-bottom:12px' },
-        h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' }, h('div', {}, h('b', {}, a.name), ' ', h('span', { class: 'pill' }, where), root.id !== a.id ? h('small', { class: 'hint' }, ` in ${root.name}`) : null), pill(a.status)),
+        h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' }, h('div', {}, h('b', {}, a.name), ' ', h('span', { class: 'pill' }, where), root.id !== a.id ? h('small', { class: 'hint' }, ` in ${root.name}`) : null), pill(a.retired ? 'retired' : a.status)),
         h('p', { style: 'margin:6px 0;font-weight:600' }, h('span', { class: 'dot work pulse' }), ' ', S.activity[a.id] || (a.status === 'waiting' ? 'Waiting for the team…' : 'Working…')),
         lines.length ? h('pre', { class: 'mono', style: 'max-height:150px;overflow:auto;margin:6px 0;padding:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap' }, lines.join('\n')) : h('p', { class: 'hint' }, 'No terminal output yet.'),
         h('div', { class: 'formrow' }, h('button', { class: 'btn', onclick: () => openAgent(a.id) }, 'Open chat'), h('button', { class: 'btn', onclick: guard(() => api(`/api/agents/${a.id}/stop`, 'POST', {})) }, 'Stop')));

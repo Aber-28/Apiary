@@ -66,6 +66,7 @@ const LIMIT_RANGE = { maxDepth: [0, 4], maxAgents: [1, 40], maxRounds: [0, 10], 
 const STOP_WORDS = new Set(['this', 'that', 'with', 'from', 'task', 'agent', 'helper', 'work', 'check', 'does', 'make', 'into', 'your', 'their', 'good', 'what', 'when', 'will', 'have', 'been', 'about', 'only', 'the', 'and']);
 const SPAWN_RE = /```apiary-spawn\s*([\s\S]*?)```/g;
 const SEND_RE = /```apiary-send\s*([\s\S]*?)```/g;
+const RETIRE_RE = /```apiary-retire\s*([\s\S]*?)```/g;
 const HIRE_RE = /```apiary-hire\s*([\s\S]*?)```/g;
 export const TYPE_LABEL = { login: 'login', ssh: 'SSH login', token: 'API key or token' };
 const SECRET_RE = /```apiary-secret\s*([\s\S]*?)```/g;
@@ -882,7 +883,7 @@ export class Engine extends EventEmitter {
     return t;
   }
   removeTeam(id) { if (!this.teams[id]) throw httpErr(404, 'No such team'); delete this.teams[id]; this.store.save(); }
-  _roster(lead) { return Object.values(this.agents).filter((a) => a.parentId === lead.id && a.member); }
+  _roster(lead) { return Object.values(this.agents).filter((a) => a.parentId === lead.id && a.member && !a.retired); }
 
   // ---------- public API ----------
   async createLead({ name, provider, model, cwd, access, goal, source, base, approvals, team }) {
@@ -953,6 +954,7 @@ export class Engine extends EventEmitter {
   send(agentId, text, from = null, opts = {}) {
     const agent = this.agents[agentId];
     if (!agent) throw httpErr(404, 'No such agent');
+    if (agent.retired) throw httpErr(409, `${agent.name} is retired. Bring them back first (Restore on their page) to give them work. Their record is kept.`);
     if (this.updateHold) throw httpErr(409, 'An update is waiting for the current work to finish, so new messages are held. Send it again after the update has installed.');
     const rt = this.rootOf(agent);
     if (rt.kind !== 'general' && this.stageOf(rt) === 'closed') throw httpErr(409, 'This project is closed. Reopen it (Projects page) to continue. Nothing has been deleted.');
@@ -1148,12 +1150,13 @@ export class Engine extends EventEmitter {
     if ((agent.member || !agent.parentId) && this.vault.exists) s += this._secretsNote(agent);
     if ((agent.member || !agent.parentId) && this.vault.exists) s += '\nSECRETS YOU MAKE: if you create a password, key or token that must be kept, do not print it. Ask to save it with ```apiary-newsecret\n{"name":"Short name","type":"login|token|ssh","username":"","host":"","why":"What it is for"}\n```. Never include the value; the person types it on the Approvals page.\n';
     if (agent.member || !agent.parentId) s += this._ownerNote(agent);
+    s += this._pastWorkNote(agent);
     if (agent.member) {
       const lead = this.agents[agent.parentId];
       s += `\nYou are a standing member of the team "${lead?.team?.name || 'team'}" led by ${lead?.name || 'the lead'}. Before a teammate does a task, Apiary may ask you for a pre-check from your area. Then reply in exactly this shape and do no work yet:\nVERDICT: GO | CONDITIONS | BLOCK\nREASON: one or two sentences\nPREREQUISITE: something that must be done first (one line per item, only with CONDITIONS)\n` +
         'Use CONDITIONS when something in your area must be done or checked first; use BLOCK only if the task should not happen at all. If you are asked to complete a prerequisite, do it fully now and begin your reply with DONE or FAILED. Your work is on your own branch; Apiary merges it into the lead\'s.\n';
     }
-    const mates = [...new Set([...this.tree(this.rootOf(agent).id), ...(!agent.parentId ? this._roster(this._teamRoot(agent)).map((m) => m.id) : [])])].map((i) => this.agents[i]).filter((a) => a && a.id !== agent.id);
+    const mates = [...new Set([...this.tree(this.rootOf(agent).id), ...(!agent.parentId ? this._roster(this._teamRoot(agent)).map((m) => m.id) : [])])]    .map((i) => this.agents[i]).filter((a) => a && a.id !== agent.id && !a.retired);
     if (mates.length && this.limits.maxPeerMessages > 0) {
       s += '\nYou can talk to or hand work to any teammate by name. Put a block like this in your reply:\n\n' +
         '```apiary-send\n{"to":"Teammate name","text":"Your question or the task, written so it stands alone","wait":true}\n```\n\n' +
@@ -1913,7 +1916,7 @@ export class Engine extends EventEmitter {
         const raw = await this._exec(agent, prompt, round === 0 ? images : []);
         const mem = parseRemember(raw);
         if (this.memoryEnabled) for (const n of mem.notes) this.memory.add({ kind: 'note', text: this._redact(n.text), who: agent.name, agent: n.scope === 'agent' ? this._mkey(agent) : null, project: n.scope === 'project' ? this._room(agent) : null });
-        const { clean, spawns, sends, assigns, hires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status } = parseSpawns(mem.clean);
+        const { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status } = parseSpawns(mem.clean);
         final = clean || final;
         if (status) this.turnStatus.set(agent.id, status);
         if (status?.job || tasks.length || sends.length || assigns.length || spawns.length || hires.length || plans.length) this._materialize(agent);
@@ -1954,6 +1957,7 @@ export class Engine extends EventEmitter {
           }
         }
         if (hires.length) await this._hire(agent, hires, notes);
+        if (retires.length) await this._retireAsk(agent, retires, notes);
         if (secrets.length) await this._secrets(agent, secrets, notes);
         if (newSecrets.length) await this._newSecret(agent, newSecrets, notes);
         if (agent.git) await this._commit(agent, 'work before delegating');
@@ -2135,6 +2139,52 @@ export class Engine extends EventEmitter {
   _codeNote(code) { if (!code) return ''; const t = this.tasks.byCode(code); return ` (${code}${t?.status === 'done' ? ', closed' : t?.status === 'blocked' ? ', blocked' : ''})`; }
   _edge(a, b) { (this.waitingOn.get(a) || this.waitingOn.set(a, new Set()).get(a)).add(b); }
 
+  // ----- a standing team: lifecycle -----
+  // A reused agent starts each job with a fresh conversation (no old task leaking into the new one, and fewer tokens),
+  // while its record stays: its memory, its messages and logs, and its past jobs, which it is shown in its instructions.
+  _freshJob(a) { a.reused = true; a.sessionId = null; a.history = []; }
+  // What an agent is told about its own earlier jobs.
+  _pastWorkNote(a) {
+    if (!a.reused) return '';
+    const w = this._pastWork(a, 6); if (!w.length) return '';
+    return `\nYOUR PAST WORK (you are a standing member of the team, reused for new jobs; each job starts a fresh conversation, so rely on this list and your memory for what you did before):\n${w.map((t) => `- ${t.code} ${clipText(t.title, 90)} (${t.status})`).join('\n')}\n`;
+  }
+  // Retired agents leave routing (nobody can give them work and they are not listed to the CEO). Their record, messages, logs and audit trail stay.
+  retire(id, { by = 'You', reason = '' } = {}) {
+    const a = this.agents[id]; if (!a) throw httpErr(404, 'No such agent');
+    if (!a.parentId || a.kind) throw httpErr(400, 'Only team members and helpers can be retired, not the CEO or a project lead');
+    if (a.retired) return a;
+    if (a.status !== 'idle') throw httpErr(409, `${a.name} is working. Wait until they have finished, or stop them first.`);
+    if (this.tree(a.id).some((x) => x !== a.id && this.agents[x]?.status !== 'idle')) throw httpErr(409, `${a.name} has helpers that are still working.`);
+    a.retired = { at: Date.now(), by, reason: String(reason || '').slice(0, 300) };
+    this.audit.add('agent', { actor: by, project: this._pname(a), action: `retired ${a.name}`, detail: a.retired.reason || 'no reason given' });
+    this._msg(a, { role: 'system', text: `Retired by ${by}${a.retired.reason ? `: ${a.retired.reason}` : ''}. Their record is kept.` });
+    this.emit('event', { type: 'agent', agent: a }); this.store.save(); return a;
+  }
+  unretire(id, { by = 'You' } = {}) {
+    const a = this.agents[id]; if (!a) throw httpErr(404, 'No such agent');
+    if (!a.retired) return a;
+    delete a.retired;
+    this.audit.add('agent', { actor: by, project: this._pname(a), action: `restored ${a.name}`, detail: 'back in routing' });
+    this._msg(a, { role: 'system', text: `Restored by ${by}. Available for work again.` });
+    this.emit('event', { type: 'agent', agent: a }); this.store.save(); return a;
+  }
+  // The CEO asks to retire someone: always your decision, whatever the rules say.
+  async _retireAsk(agent, retires, notes) {
+    const all = this._reusable(agent), targets = [];
+    for (const r of retires) {
+      const t = all.find((a) => a.name.toLowerCase() === r.agent.toLowerCase());
+      if (!t) { notes.push(`Cannot retire "${r.agent}": no active agent with that name.${all.length ? ` Active agents: ${all.map((a) => a.name).join(', ')}.` : ''}`); continue; }
+      if (t.status !== 'idle') { notes.push(`Cannot retire ${t.name} now: they are working.`); continue; }
+      targets.push({ t, reason: r.reason });
+    }
+    if (!targets.length) return;
+    this._setStatus(agent, 'waiting');
+    const d = await this._ask(agent, { kind: 'retire', title: `${agent.name} wants to retire ${targets.map((x) => x.t.name).join(', ')}`, items: targets.map(({ t, reason }) => ({ name: t.name, role: t.role, reason })) });
+    if (d.decision === 'deny') { notes.push(`The human did not approve retiring ${targets.map((x) => x.t.name).join(', ')}${d.note ? ': ' + d.note : ''}.`); return; }
+    for (const { t, reason } of targets) { try { this.retire(t.id, { by: agent.name, reason }); notes.push(`${t.name} was retired.`); } catch (e) { notes.push(`Could not retire ${t.name}: ${e.message}`); } }
+  }
+
   // ----- a standing team: look at who already exists before creating anyone -----
   // The agents this agent may give work to instead of creating a new one: everyone under the same lead, plus agents the CEO
   // (the team owner) created in any chat or project. Never the agent itself, anyone above it, or a retired agent.
@@ -2186,6 +2236,7 @@ export class Engine extends EventEmitter {
     return this._runExisting(parent, target, s);
   }
   async _runExisting(parent, child, spec) {
+    this._freshJob(child);
     this._edge(parent.id, child.id);
     this._msg(parent, { role: 'system', text: `Reusing ${child.name}`, agentId: child.id });
     this._say(parent, child, `Hi ${parent.name}, I'll take this: ${clipText(spec.task, 140)}`);
@@ -2247,6 +2298,7 @@ export class Engine extends EventEmitter {
     const projRoot = this._isProject(this.rootOf(lead)) ? this.rootOf(lead) : null;
     const want = String(a.to).trim().toLowerCase();
     const worker = roster.find((m) => m.id === a.to || m.name.toLowerCase() === want || (m.title || '').toLowerCase() === want);
+    if (worker?.adopted) this._freshJob(worker);
     if (!worker) { notes.push(roster.length ? `No team member called "${a.to}". Your team: ${roster.map((m) => `${m.name} (${m.title || m.role})`).join(', ')}.` : 'You have no team members to assign work to.'); return null; }
     this._edge(lead.id, worker.id);
     this._msg(lead, { role: 'system', text: `Assigned to ${worker.name}: ${a.task.slice(0, 160)}${a.task.length > 160 ? '…' : ''}`, agentId: worker.id });
@@ -2430,7 +2482,7 @@ export function cleanPhases(list) {
   return out;
 }
 export function parseSpawns(reply) {
-  const newSecrets = [], spawns = [], sends = [], assigns = [], hires = [], secrets = [], tasks = [], plans = [], progress = [], infra = [], runbooks = [], errors = [], statuses = [];
+  const newSecrets = [], spawns = [], sends = [], assigns = [], hires = [], retires = [], secrets = [], tasks = [], plans = [], progress = [], infra = [], runbooks = [], errors = [], statuses = [];
   // How the work stands, said plainly instead of guessed from the wording: {"state":"done|working|blocked|needs-you","reason":"...","choices":["..."]}
   reply = reply.replace(STATUS_RE, (_, body) => {
     try { const o = JSON.parse(body.trim()); const state = String(o.state || o.status || '').toLowerCase(); if (!STATUS_STATES.includes(state)) errors.push(`An apiary-status block needs "state": one of ${STATUS_STATES.join(', ')}.`); else statuses.push({ state, ...(o.job === true ? { job: true } : {}), reason: String(o.reason || '').slice(0, 300), choices: [].concat(o.choices || []).map((c) => String(c).slice(0, 60)).filter(Boolean).slice(0, 5) }); }
@@ -2480,6 +2532,15 @@ export function parseSpawns(reply) {
     catch (err) { errors.push(`An apiary-secret block was not valid JSON (${err.message}).`); }
     return '';
   });
+  reply = reply.replace(RETIRE_RE, (_, body) => {
+    try {
+      for (const x of [].concat(JSON.parse(body.trim()))) {
+        if (!x || !String(x.agent || x.name || '').trim()) { errors.push('An apiary-retire block needs an "agent" name.'); continue; }
+        retires.push({ agent: String(x.agent || x.name).slice(0, 60), reason: String(x.reason || '').slice(0, 300) });
+      }
+    } catch (err) { errors.push(`An apiary-retire block was not valid JSON (${err.message}).`); }
+    return '';
+  });
   reply = reply.replace(HIRE_RE, (_, body) => {
     try {
       for (const h of [].concat(JSON.parse(body.trim()))) {
@@ -2527,7 +2588,7 @@ export function parseSpawns(reply) {
     }
     return '';
   }).replace(/\n{3,}/g, '\n\n').trim();
-  return { clean, spawns, sends, assigns, hires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status: statuses.at(-1) || null };
+  return { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status: statuses.at(-1) || null };
 }
 
 const clipText = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };

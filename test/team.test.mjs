@@ -56,5 +56,55 @@ await check('a spawn that looks like a duplicate is held back, unless it says wh
   assert.equal(engine._reuseFor(lead, { agent: 'Writer', name: 'Writer', task: 'x' }).agent?.id, w.id, 'a live agent can be asked for by name');
 });
 
+await check('a finished task leaves the agent available, with its history and past work kept', async () => {
+  const r = Object.values(engine.agents).find((a) => a.name === 'Researcher' && a.adopted);
+  assert.equal(r.status, 'idle', 'available again after the task');
+  const n = engine.messages(r.id).length, mine = engine.tasks.list.filter((x) => x.assignee?.id === r.id);
+  assert.ok(mine.length >= 1 && mine.every((x) => ['done', 'blocked'].includes(x.status)), 'its finished work is on the board');
+  await engine.send(r.id, 'a third job: summarise the notes', lead); await t.until(() => engine.agents[r.id].status === 'idle');
+  assert.ok(engine.messages(r.id).length > n, 'messages from earlier jobs are still there and the new one is added');
+  assert.ok(/YOUR PAST WORK/.test(engine._system(r)), 'it is shown its earlier jobs');
+  engine._freshJob(r); assert.equal(r.sessionId, null, 'each reused job starts a fresh session'); assert.deepEqual(r.history, []);
+});
+
+await check('a retired agent is never assigned, keeps its record, and can be restored', async () => {
+  const w = Object.values(engine.agents).find((a) => a.name === 'Writer' && a.parentId === lead.id), msgs = engine.messages(w.id).length;
+  const r = await call(`/api/agents/${w.id}/retire`, 'POST', { reason: 'Not needed any more' }); assert.equal(r.status, 200);
+  assert.ok(w.retired && /Not needed/.test(w.retired.reason)); assert.equal(engine.messages(w.id).length, msgs + 1, 'nothing was deleted; one note was added');
+  assert.ok(!engine._reusable(lead).some((a) => a.id === w.id), 'not offered for reuse');
+  assert.equal(engine._reuseFor(lead, { agent: 'Writer', name: 'Writer', task: 'x' }).agent, undefined, 'not found by name');
+  const notes = []; assert.equal(await engine._assignJob(lead, { to: w.name, task: 'x' }, notes), null); assert.match(notes[0], /No team member called "Writer"/);
+  assert.throws(() => engine.send(w.id, 'hello'), /retired/);
+  assert.match(auditText(), /retired Writer/);
+  assert.equal((await call('/api/state')).body.agents.find((a) => a.id === w.id).retired.reason, 'Not needed any more');
+  assert.equal((await call(`/api/agents/${lead.id}/retire`, 'POST', {})).status, 400, 'the CEO cannot be retired');
+  assert.equal((await call('/api/agents/nope/retire', 'POST', {})).status, 404);
+  assert.equal((await call(`/api/agents/${w.id}/unretire`, 'POST', {})).status, 200); assert.ok(!w.retired);
+  assert.ok(engine._reusable(lead).some((a) => a.id === w.id), 'back in routing'); assert.match(auditText(), /restored Writer/);
+});
+
+await check('retiring needs you each time, even with an allow-anything rule', async () => {
+  const w = Object.values(engine.agents).find((a) => a.name === 'Writer' && a.parentId === lead.id);
+  const rule = engine.policy.add({ kind: 'any', action: 'allow', agent: lead.id }); const notes = [];
+  const run = engine._retireAsk(lead, [{ agent: 'Writer', reason: 'Quiet' }], notes);
+  await t.until(() => Object.values(engine.store.data.approvals).some((a) => a.kind === 'retire' && a.status === 'pending'));
+  const ap = Object.values(engine.store.data.approvals).find((a) => a.kind === 'retire' && a.status === 'pending');
+  assert.equal((await call(`/api/approvals/${ap.id}/decide`, 'POST', { decision: 'deny' })).status, 200); await run;
+  assert.ok(!w.retired, 'declined: still active'); assert.match(notes.join(' '), /did not approve/);
+  const run2 = engine._retireAsk(lead, [{ agent: 'Writer', reason: 'Quiet' }], []);
+  await t.until(() => Object.values(engine.store.data.approvals).some((a) => a.kind === 'retire' && a.status === 'pending'));
+  const ap2 = Object.values(engine.store.data.approvals).find((a) => a.kind === 'retire' && a.status === 'pending');
+  await call(`/api/approvals/${ap2.id}/decide`, 'POST', { decision: 'approve' }); await run2; assert.ok(w.retired, 'approved: retired');
+  engine.policy.remove(rule.id); engine.unretire(w.id);
+});
+
+await check('a working agent cannot be retired', async () => {
+  const w = Object.values(engine.agents).find((a) => a.name === 'Writer' && a.parentId === lead.id); w.status = 'working';
+  assert.equal((await call(`/api/agents/${w.id}/retire`, 'POST', {})).status, 409); w.status = 'idle';
+});
+
+const app = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+assert.ok(/'Retire'/.test(app) && /'Restore'/.test(app) && /retired: \['', 'Retired'\]/.test(app) && /idle: \['ok', 'Available'\]/.test(app), 'the UI shows Available and Retired, with Retire and Restore buttons');
+
 console.log('team checks passed');
 await t.done();

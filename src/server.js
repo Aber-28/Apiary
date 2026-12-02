@@ -664,6 +664,8 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
         if (what === 'takeover' && req.method === 'POST') return json(res, 200, engine.takeover(id));
         if (what === 'pr' && req.method === 'POST') return json(res, 200, { url: await engine.openPr(id, await readBody(req)) });
       }
+      if ((r = m(/^\/api\/agents\/([\w-]+)\/retire$/)) && req.method === 'POST') { const b = await readBody(req); return json(res, 200, engine.retire(r[1], { by: 'You', reason: b.reason }).retired); }
+      if ((r = m(/^\/api\/agents\/([\w-]+)\/unretire$/)) && req.method === 'POST') { engine.unretire(r[1], { by: 'You' }); return json(res, 200, { ok: true }); }
       if ((r = m(/^\/api\/agents\/([\w-]+)\/stop$/)) && req.method === 'POST') {
         engine.stop(r[1]);
         return json(res, 200, { ok: true });

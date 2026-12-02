@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.100.2
+
+- Task page: the side panel (details, waiting, history) is narrower and uses smaller text and tighter cards, so the conversation stays the main thing.
+
 ## 0.100.1
 
 - Chats: smaller text and tighter bubbles, avatars and spacing, in project chats, the CEO chat, task conversations and tickets, so more of the conversation fits on screen.

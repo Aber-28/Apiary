@@ -493,6 +493,14 @@ assert.ok(engine2.agents[lead2.id]);
   const mk = async (goal) => (await call('/api/agents', 'POST', { provider: 'mock', approvals: false, goal })).body;
   const done = (id, re) => until(() => engine.agents[id].status === 'idle' && engine.messages(id).some((m) => m.role === 'agent' && re.test(m.text)), 8000);
   const a1 = await mk('recover-flaky hello'); await done(a1.id, /You said: recover-flaky/); assert.match(sysText(a1.id), /could not be reached\. Trying again \(1 of 2\)/, 'a network hiccup is retried');
+  { // the retry cap is a setting: it is saved, kept within 0 to 5, and the retry message follows it
+    assert.equal((await call('/api/settings', 'PUT', { limits: { maxRetries: 9 } })).status, 400, 'more than 5 retries is refused');
+    assert.equal((await call('/api/settings', 'PUT', { limits: { maxRetries: -3 } })).status, 400, 'below 0 is refused');
+    assert.equal((await call('/api/settings', 'PUT', { limits: { maxRetries: 0 } })).body.limits.maxRetries, 0, '0 means no retries');
+    await call('/api/settings', 'PUT', { limits: { maxRetries: 1 } });
+    const r1 = await mk('recover-flaky once'); await done(r1.id, /You said: recover-flaky/); assert.match(sysText(r1.id), /Trying again \(1 of 1\)/, 'the retry count follows the setting');
+    await call('/api/settings', 'PUT', { limits: { maxRetries: 2 } });
+  }
   const a2 = await mk('recover-stuck hello'); await done(a2.id, /You said: recover-stuck/); assert.match(sysText(a2.id), /stopped responding\. Trying again/, 'a run that goes quiet is stopped and retried');
   engine._alternate = (a) => (a.provider === 'mock' ? 'mock' : null);
   const a3 = await mk('recover-limit hello'); await done(a3.id, /You said: recover-limit/); assert.match(sysText(a3.id), /has reached its usage limit, so .* takes over this step/, 'a limit hands the step to the other AI');

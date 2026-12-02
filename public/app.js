@@ -1377,8 +1377,8 @@ function pageTemplates() {
 function pageRules() {
   crumbs('Agents', 'Delegation rules');
   const L = S.limits;
-  const field = (k, label, help) => ({ k, el: h('input', { type: 'number', value: L[k], min: '0', max: '40', 'aria-label': label }), node: (el) => h('label', { class: 'f' }, label, el, h('small', {}, help)) });
-  const fs = [field('maxDepth', 'How deep the team can go', '1 = the lead can create sub-agents, 2 = they can create their own. Lower is simpler and cheaper.'), field('maxAgents', 'Maximum agents per project', 'A hard cap on the whole team, including the lead.'), field('maxRounds', 'Delegation rounds per message', 'How many times the lead may hand out work and read reports before it must answer.'), field('maxPeerMessages', 'Agent-to-agent messages per project', 'How many messages agents may send each other. 0 turns teammate messaging off.')];
+  const field = (k, label, help, max = 40) => ({ k, el: h('input', { type: 'number', value: L[k], min: '0', max: String(max), 'aria-label': label }), node: (el) => h('label', { class: 'f' }, label, el, h('small', {}, help)) });
+  const fs = [field('maxDepth', 'How deep the team can go', '1 = the lead can create sub-agents, 2 = they can create their own. Lower is simpler and cheaper.'), field('maxAgents', 'Maximum agents per project', 'A hard cap on the whole team, including the lead.'), field('maxRounds', 'Delegation rounds per message', 'How many times the lead may hand out work and read reports before it must answer.'), field('maxPeerMessages', 'Agent-to-agent messages per project', 'How many messages agents may send each other. 0 turns teammate messaging off.'), field('maxRetries', 'Retries when a run fails or gets stuck', 'How many times Apiary runs the same job again after a short failure (network, overloaded, stuck) before it changes AI or asks you. Every retry spends tokens, so a lower number costs less. 0 means no retries. The most is 5.', 5)];
   const appr = h('input', { type: 'checkbox', checked: S.approvalsDefault, 'aria-label': 'Ask before agents create sub-agents or merge changes' });
   const rev = h('input', { type: 'checkbox', checked: S.reviewWork !== false, 'aria-label': 'A teammate reviews finished work before it counts as done' });
   view.replaceChildren(h('h1', {}, 'Delegation rules'), h('p', { class: 'sub-title' }, 'Guard rails that keep teams small and costs predictable.'),
@@ -1774,10 +1774,25 @@ function usageLine(id) {
 
 // ---------- usage page: tokens per agent ----------
 const PALETTE = ['#f6b73c', '#3b82f6', '#10b981', '#ef4444', '#8b5cf6', '#06b6d4', '#ec4899', '#84cc16'];
+// ---------- where did the tokens go? ----------
+function whereCard(bd) {
+  const pct = (x) => `${Math.round(x * 100)}%`;
+  if (!bd || !bd.runs) return h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, 'Where did the tokens go?'), h('p', { class: 'hint' }, 'Nothing to show yet. After agents have done some work, this shows which jobs and which added instructions cost the most.'));
+  const bar = (v, max) => h('span', { class: 'tbar' }, h('i', { style: `width:${Math.max(2, Math.round((v / Math.max(1, max)) * 100))}%` }));
+  const jobMax = Math.max(...bd.topJobs.map((j) => j.total)), secMax = Math.max(1, ...bd.sections.map((x) => x.avg));
+  return h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, 'Where did the tokens go?'),
+    h('p', { class: 'hint' }, `The last ${bd.runs} runs in the past ${bd.days} days.${bd.estimated ? ' Some numbers are estimates.' : ''}`),
+    h('p', {}, h('b', {}, pct(bd.addedShare)), ` of what was sent to the AI is text Apiary adds to every run (rules, team, memory), about ${fmtTok(bd.avgAdded)} per run. The rest is your messages and the task itself (an estimate, because the AI reports one total).`),
+    h('h3', { style: 'margin:14px 0 6px;font-size:13px' }, 'The five costliest jobs'),
+    h('table', { class: 'tbl' }, h('tbody', {}, bd.topJobs.map((j) => h('tr', {}, h('td', {}, j.task ? h('a', { href: '#/tasks' }, h('span', { class: 'mono' }, j.task), ' ', j.title) : j.title), h('td', { class: 'hint' }, `${j.runs} run${j.runs > 1 ? 's' : ''}`), h('td', {}, fmtTok(j.total)), h('td', { style: 'width:30%' }, bar(j.total, jobMax)))))),
+    bd.sections.length ? [h('h3', { style: 'margin:14px 0 6px;font-size:13px' }, 'Biggest parts of the added instructions (average per run)'),
+      h('table', { class: 'tbl' }, h('tbody', {}, bd.sections.map((x) => h('tr', {}, h('td', {}, x.name), h('td', {}, `${fmtTok(x.avg)} tokens`), h('td', { style: 'width:30%' }, bar(x.avg, secMax))))))] : null);
+}
+
 function pageUsage() {
   crumbs('Connections', 'Usage');
   const draw = async () => {
-    const u = await api('/api/usage?days=14'); S.usage = u; renderSide();
+    const [u, bd] = await Promise.all([api('/api/usage?days=14'), api('/api/usage/breakdown?days=7').catch(() => null)]); S.usage = u; renderSide();
     const top = u.agents.slice(0, 7), colorOf = new Map(top.map((a, i) => [a.id, PALETTE[i]]));
     const W = 760, H = 240, L = 44, B = 28, T = 10, bw = (W - L - 8) / u.series.length;
     const max = Math.max(1, ...u.series.map((d) => d.total)), nice = (() => { const e = Math.pow(10, Math.floor(Math.log10(max))); return Math.ceil(max / e) * e; })();
@@ -1803,6 +1818,7 @@ function pageUsage() {
       h('div', { class: 'card' }, h('h2', {}, 'Tokens per day'), total ? chart : h('p', { class: 'hint' }, 'Nothing has been used yet.'),
         h('div', { class: 'legend' }, [...top.map((a) => [a.name, colorOf.get(a.id)]), ...(u.agents.length > 7 ? [['Others', '#94a3b8']] : [])].map(([n, c]) => h('span', {}, h('i', { style: `background:${c}` }), n)))),
       h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, 'By agent'), u.agents.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Agent', 'AI', 'In', 'Out', 'Total', 'Share'].map((x) => h('th', {}, x)))), h('tbody', {}, u.agents.map((a) => h('tr', {}, h('td', {}, a.name), h('td', {}, PNAME[a.provider] || a.provider), h('td', {}, fmtTok(a.input)), h('td', {}, fmtTok(a.output)), h('td', {}, h('b', {}, fmtTok(a.total))), h('td', {}, `${Math.round((a.total / total) * 100)}%`))))) : h('p', { class: 'hint' }, 'No agent has worked yet.')),
+      whereCard(bd),
       h('h2', { style: 'margin-top:24px' }, 'Limits'), h('p', { class: 'hint' }, 'Apiary cannot see your plan\'s real limit, so set the number you want to stay under. Each AI\'s bar in the sidebar fills as you get close, and Apiary also notices when the AI itself says its limit is reached.'),
       rows.length ? rows : h('div', { class: 'card empty' }, 'No usage yet.'),
       rows.length ? h('button', { class: 'btn primary', onclick: guard(async () => { const limits = {}; for (const [id, [d, w]] of Object.entries(lim)) limits[id] = { daily: d.value, weekly: w.value }; await api('/api/usage/limits', 'PUT', { limits }); toast('Limits saved'); draw(); }) }, 'Save limits') : null,

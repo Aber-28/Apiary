@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.99.1
+
+- New: "Where did the tokens go?" on the Usage page: how much of what is sent to the AI is text Apiary adds to every run, the five costliest jobs, and the biggest parts of the added instructions. Based on a log of the last 200 runs.
+- New: "Retries when a run fails or gets stuck" on Delegation rules (0 to 5, default 2). Every retry spends tokens, so a lower number costs less.
+
 ## 0.99.0
 
 - (Trial release on the redesign branch.) One status vocabulary everywhere: Needs you, Working, Waiting on another task, Not started, Done. Tasks in review used to have no column; they now show under Needs you.

@@ -273,6 +273,7 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
       if (url.pathname === '/api/provider-usage/refresh' && req.method === 'POST') { const b = await readBody(req); await engine.refreshLimits(b.id || null, true); return json(res, 200, engine.limitsView()); }
       if (url.pathname === '/api/dashboard' && req.method === 'GET') return json(res, 200, engine.dashboard());
       if (url.pathname === '/api/usage' && req.method === 'GET') return json(res, 200, engine.usage.summary(Number(url.searchParams.get('days')) || 14));
+      if (url.pathname === '/api/usage/breakdown' && req.method === 'GET') return json(res, 200, engine.usage.breakdown(Number(url.searchParams.get('days')) || 7));
       if (url.pathname === '/api/usage/limits' && req.method === 'PUT') { engine.usage.setLimits((await readBody(req)).limits || {}); return json(res, 200, engine.usage.summary()); }
       // ----- repositories -----
       if (url.pathname === '/api/repos' && req.method === 'GET') return json(res, 200, engine.repos.list);

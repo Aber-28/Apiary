@@ -628,3 +628,4 @@ details.col:not([open]){align-self:start}
 details.new-task{flex:1 1 100%;order:3}details.new-task>summary{display:inline-flex;list-style:none;cursor:pointer;gap:6px;align-items:center}details.new-task>summary::-webkit-details-marker{display:none}
 details.new-task[open]>summary{background:transparent;border:1px solid var(--line);color:var(--text)}details.new-task>.card{margin-top:10px}
 details.col>summary h3{justify-content:flex-start;text-align:left;gap:6px}details.col>summary h3 .count{margin-left:auto}
+.tbar{display:block;height:8px;border-radius:4px;background:var(--hover);overflow:hidden}.tbar i{display:block;height:100%;background:var(--accent,#f5a623)}

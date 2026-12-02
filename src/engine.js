@@ -39,7 +39,7 @@ import { parseCommand, isDangerous, levelAllows, TRUST_LEVELS } from './command-
 import { Backups } from './backup.js';
 import { Vault, envName, redactPairs, typeOf } from './vault.js';
 import * as orgfiles from './orgfiles.js';
-import { Usage, estimateTokens, looksLikeLimit } from './usage.js';
+import { Usage, estimateTokens, looksLikeLimit, sectionSizes } from './usage.js';
 import { Tasks, STATUS_LABELS, STATUSES as TASK_STATUSES } from './tasks.js';
 import { Tickets } from './tickets.js';
 import os from 'node:os';
@@ -1389,6 +1389,11 @@ export class Engine extends EventEmitter {
     this.health.noteSuccess(agent.provider);
     this.noteRun(agent, true);
     const u = res.usage;
+    try {
+      const ct = this.tasks.all[this.curTask.get(agent.id)];
+      this.usage.noteTurn({ agentId: agent.id, name: agent.name, task: ct?.code || '', title: ct?.title || '', sys: estimateTokens(system), prompt: estimateTokens(prompt), sections: sectionSizes(system),
+        input: u && (u.input || u.output) ? u.input : estimateTokens(system, prompt), output: u && (u.input || u.output) ? u.output : estimateTokens(res.text), estimated: !(u && (u.input || u.output)) });
+    } catch { /* a statistic must never break real work */ }
     if (u && (u.input || u.output)) this.usage.record({ agentId: agent.id, name: agent.name, provider: agent.provider, model: agent.model, input: u.input, output: u.output });
     else this.usage.record({ agentId: agent.id, name: agent.name, provider: agent.provider, model: agent.model, input: estimateTokens(system, prompt), output: estimateTokens(res.text), estimated: true });
   }

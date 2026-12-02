@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.100.1
+
+- Chats: smaller text and tighter bubbles, avatars and spacing, in project chats, the CEO chat, task conversations and tickets, so more of the conversation fits on screen.
+
 ## 0.100.0
 
 - A standing team: agents are reused instead of created for every job. The CEO is shown who already exists (who is free, what each did before) and gives work to them by name. Creating a new agent is the fallback and needs a "why_new" reason; Apiary holds back a new agent that looks like a duplicate of a free one. An agent the CEO created is promoted to the standing team the first time it is reused, and can then be given work from any project.

@@ -613,7 +613,7 @@ details.col:not([open]){align-self:start}
 .gr-needs{background:var(--err-bg,rgba(192,57,43,.08))}
 .task-more>summary{cursor:pointer;font-weight:600;margin:0 0 8px;list-style:none}.task-more>summary::before{content:'▸ ';color:var(--muted)}.task-more[open]>summary::before{content:'▾ '}
 /* chat: narration is a quiet line, not a bubble */
-.cb-line.narr{font-size:12px;color:var(--muted);text-align:center;margin:6px 0}.cb-line.narr b{font-weight:600}
+.cb-line.narr{font-size:11px;color:var(--muted);text-align:center;margin:6px 0}.cb-line.narr b{font-weight:600}
 .side-all{display:none}
 /* one main action: the orange button leads, the rest is quiet */
 .btn:not(.primary):not(.danger){background:transparent}
@@ -629,3 +629,23 @@ details.new-task{flex:1 1 100%;order:3}details.new-task>summary{display:inline-f
 details.new-task[open]>summary{background:transparent;border:1px solid var(--line);color:var(--text)}details.new-task>.card{margin-top:10px}
 details.col>summary h3{justify-content:flex-start;text-align:left;gap:6px}details.col>summary h3 .count{margin-left:auto}
 .tbar{display:block;height:8px;border-radius:4px;background:var(--hover);overflow:hidden}.tbar i{display:block;height:100%;background:var(--accent,#f5a623)}
+
+/* chats: smaller text and tighter bubbles so more of the conversation fits */
+.cb-text{font-size:12.5px;line-height:1.4}
+.cb-who{font-size:11px;margin-bottom:1px}
+.cb-bub{padding:6px 10px 4px;border-radius:12px;min-width:70px}
+.cb-av{width:26px;height:26px;font-size:11px}
+.cb-row{gap:6px}
+.cb-time{font-size:9.5px;margin-top:1px}
+.cb-line{font-size:11px}
+.msg{font-size:12.5px;line-height:1.4;padding:8px 12px;border-radius:12px}
+.msg .who{font-size:10.5px}
+.msg.report,.msg.system{font-size:11px}
+.msgs{gap:8px}
+.composer{padding-top:10px;padding-bottom:12px}
+.composer textarea{font-size:13px;min-height:40px}
+@media (max-width:760px){
+ .cb-text,.msg{font-size:12px}
+ .cb-bub{padding:5px 9px 3px}
+ .msg{padding:7px 10px}
+}

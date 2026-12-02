@@ -6,8 +6,9 @@ import { randomUUID } from 'node:crypto';
 import { commandRuleCovers, isDangerous, COMMAND_SCOPES } from './command-rules.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
-export const KINDS = { any: 'anything', secret: 'use a secret', command: 'run a shell command', spawn: 'create sub-agents', hire: 'hire a team member', plan: 'accept a project plan', merge: 'merge code' };
+export const KINDS = { any: 'anything', retire: 'retire an agent', secret: 'use a secret', command: 'run a shell command', spawn: 'create sub-agents', hire: 'hire a team member', plan: 'accept a project plan', merge: 'merge code' };
 export const ACTIONS = { allow: 'Allow without asking', ask: 'Always ask me', deny: 'Block' };
+export const AGENT_KINDS = new Set(['spawn', 'hire', 'retire']);
 const RANK = { deny: 3, ask: 2, allow: 1 };
 
 export class Policy {
@@ -58,6 +59,8 @@ export class Policy {
     let best = null;
     for (const r of this.rules) {
       if (r.kind !== 'any' && r.kind !== ctx.kind) continue;
+      // Creating, hiring or retiring an agent is never covered by a broad "allow anything" rule. Only a rule written for that kind of request can allow it.
+      if (r.kind === 'any' && r.action === 'allow' && AGENT_KINDS.has(ctx.kind)) continue;
       if (r.project && r.project !== ctx.project) continue;
       if (r.agent && r.agent !== ctx.agent) continue;
       if (r.kind === 'command') {

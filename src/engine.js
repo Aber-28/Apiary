@@ -2154,7 +2154,9 @@ export class Engine extends EventEmitter {
         fields.cwd = wt; fields.branch = branch; fields.git = { repo: g.repo, base: g.base, branch, slug: g.slug };
       } catch (e) { this._log(parent, `! could not create a checkout for ${fields.name}: ${e.message}`); }
     }
-    return this._add(fields);
+    const made = this._add(fields);
+    this.audit.add('agent', { actor: parent.name, project: this._pname(parent), action: `created ${made.name}${made.member ? ' (standing team member)' : ' (sub-agent)'}`, detail: `${made.provider}${made.role ? '. ' + clipText(made.role, 120) : ''}` });
+    return made;
   }
 
   // The team talks in plain words in the chat, like a group chat: who takes the job, and who hands it back. No AI call, so no tokens.

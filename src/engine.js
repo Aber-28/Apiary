@@ -63,6 +63,7 @@ const ENV_LIMITS = {
 const PROVIDER_LABEL = { claude: 'Claude', codex: 'Codex', mock: 'The test agent' };
 const abortError = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
 const LIMIT_RANGE = { maxDepth: [0, 4], maxAgents: [1, 40], maxRounds: [0, 10], maxPeerMessages: [0, 200], maxRetries: [0, 5] };
+const STOP_WORDS = new Set(['this', 'that', 'with', 'from', 'task', 'agent', 'helper', 'work', 'check', 'does', 'make', 'into', 'your', 'their', 'good', 'what', 'when', 'will', 'have', 'been', 'about', 'only', 'the', 'and']);
 const SPAWN_RE = /```apiary-spawn\s*([\s\S]*?)```/g;
 const SEND_RE = /```apiary-send\s*([\s\S]*?)```/g;
 const HIRE_RE = /```apiary-hire\s*([\s\S]*?)```/g;
@@ -1927,9 +1928,14 @@ export class Engine extends EventEmitter {
 
         const notes = [...errors, ...planNotes];
         let runnable = [];
+        const reuses = [];
         for (const s of spawns) {
           const label = s.agent || s.name;
-          if (s.agent && !this._findDef(s.agent)) { notes.push(`No saved agent called "${s.agent}".`); continue; }
+          // Look at the people who already exist before creating anyone.
+          const found = this._reuseFor(agent, s);
+          if (found.agent) { reuses.push({ s, target: found.agent, why: found.why }); continue; }
+          if (found.hold) { notes.push(found.hold); continue; }
+          if (s.agent && !this._findDef(s.agent)) { notes.push(`No agent or saved agent called "${s.agent}".${this._reusable(agent).length ? ` Agents you can reuse: ${this._reusable(agent).map((a) => a.name).join(', ')}.` : ''}`); continue; }
           if (!this._canSpawn(agent)) { notes.push(`Could not create "${label}": team size or depth limit reached. Do it yourself.`); continue; }
           runnable.push(s);
         }
@@ -1939,7 +1945,7 @@ export class Engine extends EventEmitter {
           this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for your approval' });
           const r = await this._ask(agent, {
             kind: 'spawn', title: `${agent.name} wants to create ${runnable.length} sub-agent${runnable.length > 1 ? 's' : ''}`,
-            items: runnable.map((s) => { const def = s.agent ? this._findDef(s.agent) : null; const p = [s.provider, def?.provider].find((x) => this.available.some((v) => v.id === x)) || agent.provider; return { name: def?.name || s.name, role: def?.role || s.role, provider: p, task: s.task }; }),
+            items: runnable.map((s) => { const def = s.agent ? this._findDef(s.agent) : null; const p = [s.provider, def?.provider].find((x) => this.available.some((v) => v.id === x)) || agent.provider; return { name: def?.name || s.name, role: def?.role || s.role, provider: p, task: s.task, ...(s.whyNew ? { whyNew: s.whyNew } : {}) }; }),
           });
           if (r.decision === 'deny') { notes.push(`The human declined to create these sub-agents${r.note ? ': ' + r.note : ''}. Continue without them.`); runnable = []; }
           else {
@@ -1955,6 +1961,7 @@ export class Engine extends EventEmitter {
 
         // Messages to teammates run alongside the sub-agents.
         const jobs = runnable.map((s) => this._runChild(agent, s).then((r) => ({ kind: 'report', ...r })));
+        for (const r of reuses) { const job = this._reuseJob(agent, r, notes); if (job) jobs.push(job); }
         for (const m of sends) {
           const job = await this._peerJob(agent, m, notes);
           if (job) jobs.push(job);
@@ -2128,6 +2135,65 @@ export class Engine extends EventEmitter {
   _codeNote(code) { if (!code) return ''; const t = this.tasks.byCode(code); return ` (${code}${t?.status === 'done' ? ', closed' : t?.status === 'blocked' ? ', blocked' : ''})`; }
   _edge(a, b) { (this.waitingOn.get(a) || this.waitingOn.set(a, new Set()).get(a)).add(b); }
 
+  // ----- a standing team: look at who already exists before creating anyone -----
+  // The agents this agent may give work to instead of creating a new one: everyone under the same lead, plus agents the CEO
+  // (the team owner) created in any chat or project. Never the agent itself, anyone above it, or a retired agent.
+  _reusable(agent) {
+    const tr = this._teamRoot(agent), root = this.rootOf(agent), above = new Set();
+    for (let a = agent, n = 0; a && n < 10; a = this.agents[a.parentId], n++) above.add(a.id);
+    const ids = new Set([...Object.values(this.agents).filter((a) => a.parentId === tr.id).map((a) => a.id), ...this.tree(root.id)]);
+    return [...ids].map((i) => this.agents[i]).filter((a) => a && !above.has(a.id) && a.id !== root.id && a.parentId && !a.kind && !a.retired && a.id !== 'interview' && a.provider);
+  }
+  // The last few jobs an agent did (newest first), from the task board.
+  _pastWork(a, n = 3) { return this.tasks.list.filter((t) => t.assignee?.id === a.id).sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0)).slice(0, n).map((t) => ({ code: t.code, title: t.title, status: t.status })); }
+  _words(...texts) { return new Set(String(texts.join(' ')).toLowerCase().match(/[a-z][a-z0-9]{3,}/g)?.filter((w) => !STOP_WORDS.has(w)) || []); }
+  // An agent that looks like a fit for a spawn request: by name, then by role and past work. Idle agents only, since a busy one is not free to take it.
+  _fits(agent, s) {
+    const want = this._words(s.name, s.role);
+    return this._reusable(agent).filter((a) => a.status === 'idle').map((a) => {
+      const have = this._words(a.name, a.title, a.role, ...this._pastWork(a, 5).map((t) => t.title));
+      let hit = 0; for (const w of want) if (have.has(w)) hit++;
+      return { a, hit, score: want.size ? hit / want.size : 0 };
+    }).filter((x) => x.hit >= 2 || x.score >= 0.33).sort((x, y) => y.score - x.score || y.hit - x.hit).slice(0, 3).map((x) => x.a);
+  }
+  // What to do with one spawn request: reuse an agent by name, hold it back when an idle agent looks like a fit, or let it through.
+  _reuseFor(agent, s) {
+    const all = this._reusable(agent), by = (n) => all.find((a) => a.name.toLowerCase() === String(n).trim().toLowerCase());
+    const named = s.agent ? by(s.agent) : by(s.name);
+    if (named) return { agent: named, why: s.agent ? 'asked for by name' : 'a new agent with the same name was requested' };
+    if (s.agent || s.whyNew) return {};   // a saved agent, or the delegator said why nobody fits
+    const fit = this._fits(agent, s);
+    if (!fit.length) return {};
+    return { hold: `Not created: "${s.name}". ${fit.length > 1 ? 'These agents' : 'This agent'} already exist${fit.length > 1 ? '' : 's'} and look${fit.length > 1 ? '' : 's'} like a fit:\n` + fit.map((a) => { const w = this._pastWork(a, 2); return `- ${a.name}: ${a.role || a.title || 'no role set'}${w.length ? `. Did: ${w.map((t) => `${t.code} ${clipText(t.title, 50)}`).join('; ')}` : ''}`; }).join('\n') + `\nGive the work to one of them with {"agent":"<name>","task":"..."}. If none really fits, send the spawn block again with a "why_new" line that says why.` };
+  }
+  // A new agent joins the standing team the first time it is reused: it gets its own place in the CEO's roster, so it can be given work from any project.
+  _adopt(a, by) {
+    if (a.member) return a;
+    const owner = this._teamRoot(a), key = slug(a.name);
+    Object.assign(a, { member: true, adopted: true, consult: false, memKey: a.memKey || key, title: a.title || clipText(a.role || a.name, 60), department: a.department || '', profile: a.profile || { role: a.role }, reportsTo: a.reportsTo || owner.id, hiredAt: a.hiredAt || Date.now() });
+    this.audit.add('agent', { actor: by.name, project: this._pname(by), action: `${a.name} joined the standing team`, detail: 'first time it was given a second job' });
+    this.emit('event', { type: 'agent', agent: a }); this.store.save();
+    return a;
+  }
+  // Give work to an agent that already exists. Agents owned by the CEO go through the team's normal hand-over (a linked task, in any project);
+  // agents that belong to one project are asked directly, inside that project.
+  _reuseJob(parent, { s, target, why }, notes) {
+    this.audit.add('agent', { actor: parent.name, project: this._pname(parent), action: `reused ${target.name} instead of creating a new agent`, detail: `${why}. ${clipText(s.task, 100)}` });
+    if (target.parentId === this._teamRoot(parent).id) {
+      this._adopt(target, parent);
+      return this._assignJob(parent, { to: target.id, task: s.task }, notes);
+    }
+    return this._runExisting(parent, target, s);
+  }
+  async _runExisting(parent, child, spec) {
+    this._edge(parent.id, child.id);
+    this._msg(parent, { role: 'system', text: `Reusing ${child.name}`, agentId: child.id });
+    this._say(parent, child, `Hi ${parent.name}, I'll take this: ${clipText(spec.task, 140)}`);
+    let code = '';
+    try { const text = await this.send(child.id, spec.task, parent, { onTask: (t) => { code = t.code; } }); this._say(parent, child, `Done${code ? ` with ${code}` : ''}. Handing it back to ${parent.name}.`); return { kind: 'report', name: child.name, code, text: text || '(no output)', child }; }
+    catch (e) { this._say(parent, child, `I could not finish this, ${parent.name}: ${clipText(e.message, 120)}`); return { kind: 'report', name: child.name, code, text: `FAILED: ${e.message}`, child }; }
+    finally { this.waitingOn.get(parent.id)?.delete(child.id); }
+  }
   _findDef(name) {
     return Object.values(this.defs).find((d) => d.name.toLowerCase() === String(name).toLowerCase());
   }
@@ -2453,6 +2519,7 @@ export function parseSpawns(reply) {
           task: s.task,
           provider: s.provider,
           agent: s.agent ? String(s.agent) : undefined,
+          whyNew: s.why_new ? String(s.why_new).slice(0, 300) : undefined,
         });
       }
     } catch (e) {

@@ -1922,6 +1922,7 @@ let orgIds;
       const srv = net.createServer((s) => s.destroy()); await new Promise((r) => srv.listen(0, '127.0.0.1', r)); const livePort = srv.address().port;
       process.env.APIARY_FIX_WAIT_MS = '0';
       const ran = [];
+      engine.setRecur({ after: 0 });   // these older checks are about one outage at a time, not repeats
       engine.discoveryRun = async ({ script }) => { if (/apiary-ok/.test(script)) return { code: 0, stdout: 'apiary-ok', stderr: '' }; ran.push(script.trim()); dev.port = livePort; return { code: 0, stdout: 'done', stderr: '' }; };
       engine.troubleProbe = { lookup: async () => ({ address: '127.0.0.1' }), probe: async () => ({ open: false, why: 'refused' }) };
       engine.vault.add('Trouble SSH', 'pw-ts-1', '', 'root', { type: 'ssh', host: '127.0.0.1', port: 22, auth: 'password' });
@@ -1967,6 +1968,7 @@ let orgIds;
         delete engine.troubleViaAgent;
         const ui = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(ui.includes("troubleshoot/clear") && ui.includes('What it could not do') && ui.includes('What you need to do'), 'the panel has Clear and the three report parts');
       }
+      engine.setRecur({ after: 1 });   // from here a repeat of the same problem is looked into for its cause
       { // support ticket: opened for a down device, all work logged, kept as reference, and replayed next time
         const ran3 = []; let d3;
         engine.discoveryRun = async ({ script }) => { if (/apiary-ok/.test(script)) return { code: 0, stdout: 'apiary-ok', stderr: '' }; ran3.push(script.trim()); d3.port = livePort; return { code: 0, stdout: 'done', stderr: '' }; };
@@ -1989,6 +1991,7 @@ let orgIds;
         await call(`/api/infra/${d3.id}/troubleshoot`, 'POST', {}); await until(() => pend().length === 1, 8000);
         await call(`/api/approvals/${pend()[0].id}/decide`, 'POST', { decision: 'approve' }); await until(() => d3.trouble.state === 'done', 8000);
         assert.deepEqual(ran3, ['systemctl restart nginx'], 'the saved fix was replayed'); assert.ok(d3.trouble.report.tried.some((x) => /without asking the AI/.test(x)), 'the saved fix is tried first, with no AI call'); assert.match(d3.trouble.report.outcome, /earlier|reachable again/);
+        assert.ok(d3.trouble.deep && d3.trouble.deep.count === 2, 'the second time is noticed as a repeat'); assert.ok(d3.trouble.report.tried.some((x) => /looking for the cause/.test(x)), 'it goes on to look for the cause'); assert.ok(tk.comments.length && engine.tickets.all[d3.trouble.ticketId].comments.some((c) => /Recurring problem/.test(c.text)), 'the ticket says it is a repeat'); assert.ok(d3.trouble.report.deepModel, 'a deeper look names the model it used');
       }
       delete engine.discoveryRun; delete engine.troubleProbe; delete process.env.APIARY_FIX_WAIT_MS; srv.close();
     }

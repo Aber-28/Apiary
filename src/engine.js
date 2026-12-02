@@ -329,7 +329,7 @@ export class Engine extends EventEmitter {
   get modelAutoOn() { return this.store.data.settings.modelAuto === true; }
   get handoverOn() { return this.store.data.settings.handover !== false; }
   get plainEnglish() { return this.store.data.settings.plainEnglish !== false; }
-  setSettings({ defaultProvider, onboardingDone, autoUpdate, updateCheck, meeting, plainEnglish, usageLimits, handover, modelAuto, modelAutoAck }) {
+  setSettings({ defaultProvider, onboardingDone, autoUpdate, updateCheck, meeting, plainEnglish, usageLimits, handover, modelAuto, modelAutoAck, recur }) {
     if (modelAuto !== undefined) {
       if (modelAuto && modelAutoAck !== true) throw httpErr(400, 'Please confirm that you understand Apiary may change models without asking, which can use more or fewer tokens');
       this.store.data.settings.modelAuto = !!modelAuto; this.audit.add('settings', { actor: 'You', action: `automatic model changes ${modelAuto ? 'turned on' : 'turned off'}`, detail: '' }); this.store.save();
@@ -339,11 +339,21 @@ export class Engine extends EventEmitter {
     if (updateCheck !== undefined) { if (!['daily', 'weekly', 'monthly', 'manual'].includes(updateCheck)) throw httpErr(400, 'updateCheck must be daily, weekly, monthly or manual'); this.store.data.settings.updateCheck = updateCheck; this.store.data.settings.autoUpdate = updateCheck !== 'manual'; }
     if (plainEnglish !== undefined) this.store.data.settings.plainEnglish = !!plainEnglish;
     if (usageLimits) this.usage.setLimits(usageLimits);
+    if (recur) this.setRecur(recur);
     if (meeting) this.setMeeting(meeting);
     const st = this.store.data.settings;
     if (defaultProvider !== undefined) { if (defaultProvider && !['claude', 'codex'].includes(defaultProvider)) throw httpErr(400, 'Unknown provider'); st.defaultProvider = defaultProvider; }
     if (onboardingDone !== undefined) st.onboardingDone = !!onboardingDone;
     this.store.save();
+  }
+  // A problem that keeps coming back is not a problem that was fixed: after it has been fixed `after` times in `days` days,
+  // the troubleshooter stops replaying the quick fix and digs for the cause with the most capable model. after 0 = off.
+  get recur() { const r = this.store.data.settings.recur || {}; return { after: Number.isInteger(r.after) ? r.after : 1, days: Number.isInteger(r.days) ? r.days : 30 }; }
+  setRecur({ after, days } = {}) {
+    const cur = this.recur;
+    if (after !== undefined) { const n = Number(after); if (!Number.isInteger(n) || n < 0 || n > 10) throw httpErr(400, 'How many earlier fixes must be between 0 and 10 (0 turns it off)'); cur.after = n; }
+    if (days !== undefined) { const n = Number(days); if (!Number.isInteger(n) || n < 1 || n > 365) throw httpErr(400, 'The number of days must be between 1 and 365'); cur.days = n; }
+    this.store.data.settings.recur = cur; this.audit.add('settings', { actor: 'You', action: cur.after ? `problems that come back: dig deeper after ${cur.after} earlier fix${cur.after > 1 ? 'es' : ''} within ${cur.days} days` : 'digging deeper into problems that come back turned off', detail: '' }); this.store.save(); return cur;
   }
   // How long attached pictures stay on this machine (days; 0 = never delete). Checked at start and every few hours.
   get imageKeepDays() { const v = this.store.data.settings.imageKeepDays; return KEEP_CHOICES.includes(v) ? v : DEFAULT_DAYS; }

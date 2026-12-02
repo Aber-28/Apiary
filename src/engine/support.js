@@ -2,6 +2,7 @@
 // These are Engine methods (they use `this` the same way); engine.js adds them to the Engine with useMethods().
 import { UP_MS, gatherFacts, basicAdvice, parseFix, stripFix, isSafeFix, triedFromFacts, parseReport, SYSTEM as TROUBLE_SYSTEM } from '../troubleshoot.js';
 import { sshRun } from '../discovery.js';
+import { suggestModel } from '../models.js';
 import { envName } from '../vault.js';
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
@@ -64,7 +65,7 @@ export class SupportMethods {
     const t = it.trouble, tk = t?.ticketId && this.tickets.all[t.ticketId]; if (!tk || tk.status === 'resolved' || tk.status === 'closed') return;
     this._ticketSync(it);
     const r = t.report || {}, ran = (t.log || []).filter((l) => l.code === 0 && l.cmd).map((l) => l.cmd);
-    tk.reference = { deviceId: it.id, deviceName: it.name, type: it.type, kind: t.kind || r.basic?.kind || 'other', symptom: String(r.basic?.summary || tk.title).slice(0, 300), found: String(r.ai || '').slice(0, 800), how: String(how).slice(0, 300), commands: ran.slice(0, 8), on: t.fixOn || 'device', at: Date.now() };
+    tk.reference = { deviceId: it.id, deviceName: it.name, type: it.type, kind: t.kind || r.basic?.kind || 'other', symptom: String(r.basic?.summary || tk.title).slice(0, 300), found: String(r.ai || '').slice(0, 800), how: String(how).slice(0, 300), commands: ran.slice(0, 8), on: t.fixOn || 'device', deep: !!t.deep, at: Date.now() };
     this.tickets.comment(tk.id, 'Troubleshooter', this.vault.redact(`Solved. ${how}${ran.length ? ` What worked: ${ran.join('; ')}.` : ''} Kept as reference, so if this happens again the fix is tried first.`), 'note');
     this.tickets.setStatus(tk.id, 'resolved');
     this.emit('ticket', { ticket: tk, kind: 'solved', text: how, by: 'Troubleshooter' });
@@ -72,6 +73,18 @@ export class SupportMethods {
   // Solved tickets about this device (or the same kind of device) with what worked, newest first.
   _referenceFor(it) {
     return Object.values(this.tickets.all).filter((x) => x.reference && x.status !== 'closed-ignore' && (x.reference.deviceId === it.id || x.reference.type === it.type)).sort((a, b) => b.reference.at - a.reference.at).slice(0, 3).map((x) => ({ num: x.num, ...x.reference }));
+  }
+  // Has this same problem been fixed before, recently? Same device and the same sort of problem (or nearly the same words).
+  // Returns how many times, which tickets, and what was done each time, so the next look can go for the cause instead of repeating the fix.
+  _recurrence(it, kind = it.trouble?.kind) {
+    const { after, days } = this.recur, since = Date.now() - days * 86400000;
+    const words = (x) => new Set(String(x || '').toLowerCase().match(/[a-z0-9]{4,}/g) || []);
+    const mine = words(it.trouble?.report?.basic?.summary || '');
+    const similar = (a) => { const b = words(a); if (!mine.size || !b.size) return false; let n = 0; for (const w of mine) if (b.has(w)) n++; return n / Math.min(mine.size, b.size) >= 0.6; };
+    const past = Object.values(this.tickets.all).filter((x) => x.reference?.deviceId === it.id && x.reference.at >= since && x.id !== it.trouble?.ticketId && ((!kind || !x.reference.kind || x.reference.kind === kind) || similar(x.reference.symptom)))
+      .sort((a, b) => b.reference.at - a.reference.at);
+    const nums = past.map((x) => `TK-${String(x.num).padStart(4, '0')}`);
+    return { on: after > 0 && past.length >= after, after, days, count: past.length, nums, how: [...new Set(past.map((x) => x.reference.how).filter(Boolean))].slice(0, 4), commands: [...new Set(past.flatMap((x) => x.reference.commands || []))] };
   }
   // A saved fix is replayed only on the same device and for the same sort of problem (nothing listening, no answer at all, name not found...).
   _knownFix(it, kind = it.trouble?.kind || it.trouble?.report?.basic?.kind) {
@@ -209,13 +222,22 @@ export class SupportMethods {
       report.outcome = it.status?.ok ? `${it.name} is reachable again.` : `${it.name} is still not reachable after the repair. Follow the checks above.`;
       return it.status?.ok ? 'up' : 'down';
     };
+    // The same problem again? Then the quick fix only treats the symptom: bring it back up if that works, but go on to find the cause.
+    const rec = this._recurrence(it, t.kind), deep = rec.on;
+    if (deep) {
+      t.deep = { count: rec.count + 1, tickets: rec.nums, at: Date.now() };
+      report.tried.push(`This is the ${rec.count + 1}${['st', 'nd', 'rd'][rec.count] || 'th'} time in ${rec.days} days (earlier: ${rec.nums.join(', ')}). Fixing the symptom is not enough, so I am looking for the cause.`);
+      try { this.tickets.comment(t.ticketId, 'Apiary', `Recurring problem: ${it.name} has had this ${rec.count + 1} times in ${rec.days} days (${rec.nums.join(', ')}). Earlier it was handled with: ${rec.how.join('; ') || 'no recorded fix'}. This time the most capable model looks for the root cause instead of just repeating that.`, 'note'); } catch { /* record only */ }
+      sync();
+    }
     // A fix that already worked for this device is tried first, with no AI call at all.
     const known = this._knownFix(it);
     if (known) {
       report.tried.push(`Found a fix from an earlier ticket (TK-${String(known.num).padStart(4, '0')}) and tried it first, without asking the AI.`); sync();
       const r = await tryFix(known); sync();
-      if (r === 'up') { report.outcome = `${it.name} is reachable again, using the fix from ticket TK-${String(known.num).padStart(4, '0')}.`; report.basic = { summary: `${it.name} had the same problem as before and the earlier fix worked.`, checks: [] }; return finish(); }
-      report.tried.push('That earlier fix did not work this time, so I looked into it from scratch.'); report.manual = []; report.note = ''; delete report.outcome; if (t.tlog) t.tlog.outcome = false; sync();
+      if (r === 'up') { report.outcome = `${it.name} is reachable again, using the fix from ticket TK-${String(known.num).padStart(4, '0')}.`; report.basic = { summary: `${it.name} had the same problem as before and the earlier fix worked.`, checks: [] }; if (!deep) return finish(); report.tried.push('The earlier fix brought it back, so the service is up again. Now looking for why it keeps happening.'); sync(); }
+      else {
+      report.tried.push('That earlier fix did not work this time, so I looked into it from scratch.'); report.manual = []; report.note = ''; delete report.outcome; if (t.tlog) t.tlog.outcome = false; sync(); }
     }
     let fix = null;
     try {
@@ -227,7 +249,16 @@ export class SupportMethods {
       if (who && this.troubleViaAgent !== false) {
         const refList = this._referenceFor(it).length ? `PAST SOLUTIONS (from earlier support tickets, so you do not start from zero):\n${this._referenceFor(it).map((r) => `- TK-${String(r.num).padStart(4, '0')} on ${r.deviceName}: ${r.symptom} Fix: ${r.how}${r.commands?.length ? ` (ran: ${r.commands.join('; ')})` : ''}`).join('\n')}\n\n` : '';
         const brief = refList + `TROUBLESHOOTING REQUEST. The person pressed Troubleshoot on "${it.name}" (${it.type}${it.address ? ', ' + it.address : ''}) because it is ${it.status?.ok ? 'reported healthy but they want it checked' : 'not reachable or has a problem'}.\n\nYou know this device best, so investigate it properly like an engineer would, then report back. Look at: the service or VM itself (status, recent logs, disk, memory), the machine it runs on if it is a VM, container or service, and neighbouring devices on the Infrastructure map it depends on (network, DNS, storage). Use your saved logins for READ-ONLY checks only (status, logs, listings); change nothing yourself. Do the checking yourself: never ask the person to look at something you can look at with a login you have. Only list a step for the person when you genuinely cannot do it (no login, physical access, a power cable).\n\n${facts2}\n\n${TROUBLE_SYSTEM}\n\nAnswer in plain words for a non-expert, under exactly these four headings, each on its own line:\nTRIED: what you checked, one line each, with what you saw.\nFOUND: what is wrong and the evidence, plain explanation first.\nCOULD NOT: what you could not check and why (for example, no login for it). Write None if nothing.\nYOU NEED TO: only the steps a person must do. Write None if nothing.`;
-        text = await this.send(who.agent.id, brief, null, {});
+        // A problem that keeps coming back gets the most capable model and a different question: why, not just how to bring it back.
+        let deepBrief = '', prevModel = who.agent.model, strong = '';
+        if (deep) {
+          strong = suggestModel({ provider: who.agent.provider, complexity: 'heavy', models: this._modelList(who.agent.provider) }).model || '';
+          deepBrief = `RECURRING PROBLEM. This is the ${rec.count + 1}${['st', 'nd', 'rd'][rec.count] || 'th'} time in ${rec.days} days that this happened on this device (earlier tickets: ${rec.nums.join(', ')}). Each time it was only treated with: ${rec.how.join('; ') || 'a quick fix'}${rec.commands.length ? ` (commands: ${rec.commands.join('; ')})` : ''}. That treats the symptom and the problem returns. Do NOT offer the same restart or quick fix as your answer. Find the ROOT CAUSE: read the logs around the time of each outage and what happened just before it, look at trends (memory, disk, CPU, temperature, connections), scheduled jobs, updates, expired certificates or leases, and the devices it depends on. In FOUND, state the cause with the evidence you saw, and what would stop it from happening again. If the permanent fix needs a change you cannot make with a read-only check, put exact steps under YOU NEED TO.\n\n`;
+          report.deepModel = strong || '(its usual model)'; this.infra._save();
+          try { this.tickets.comment(t.ticketId, 'Apiary', `Digging deeper: ${who.agent.name} is investigating with ${strong || 'its usual model'} for the root cause.`, 'note'); } catch { /* record only */ }
+        }
+        if (deep && strong) who.agent.model = strong;
+        try { text = await this.send(who.agent.id, deepBrief + brief, null, {}); } finally { if (deep && strong) who.agent.model = prevModel; }
         if (!text || /^\(stopped\)/.test(text)) throw new Error('The agent gave no answer');
       } else {
         text = await this._oneShot(TROUBLE_SYSTEM, `${facts2}\n\nExplain what is probably wrong and what to check.`);
@@ -238,6 +269,7 @@ export class SupportMethods {
     } catch (e) { report.aiNote = 'No agent could investigate, so this is the built-in analysis only.'; }
     this.infra._save(); this.emit('event', { type: 'infra' });
     this.infra._save(); this.emit('event', { type: 'infra' }); sync();
+    if (deep && fix) { fix.commands = (fix.commands || []).filter((c) => !rec.commands.includes(c)); if (!fix.commands.length) fix = null; }   // not the same quick fix again
     if (!fix) return finish();
     await tryFix(fix); sync();
     return finish();

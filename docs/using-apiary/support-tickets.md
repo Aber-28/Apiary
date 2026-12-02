@@ -21,3 +21,14 @@ Enter sends, Shift+Enter starts a new line, and your line breaks and paragraphs 
 
 Opening any ticket hides the "new ticket" fields; **← All tickets** brings the list back.
 
+
+## Problems that come back
+
+A restart can bring a service back without fixing why it stopped. If the same problem on the same device returns (by default the second time within 30 days), Apiary does not just repeat the quick fix as the answer:
+
+1. It still tries the saved fix first, so the service comes back quickly.
+2. The agent that knows the device then investigates with the most capable model for its AI, looking for the cause: logs from around each outage, memory and disk trends, scheduled jobs, updates, certificates, and what the device depends on.
+3. It is told not to offer the same restart again. If the permanent fix needs a change it cannot make itself, the exact steps are listed under "What you need to do".
+4. The ticket says it is a repeat and names the earlier tickets.
+
+Change this under **Agents, Delegation rules, Problems that come back**: how many earlier fixes make a repeat (0 turns it off) and how many days back to count. A deeper look costs more tokens than a restart, but only for problems that keep returning.

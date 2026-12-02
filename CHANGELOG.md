@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.99.2
+
+- New: problems that come back get a deeper look. If the same problem on the same device returns after it was fixed (default: the second time within 30 days), Apiary still brings it back up with the saved quick fix, then the most capable model investigates for the root cause and a permanent fix, without offering the same restart again. The ticket says it is a repeat and names the earlier tickets. Set it under Delegation rules, "Problems that come back" (0 turns it off).
+
 ## 0.99.1
 
 - New: "Where did the tokens go?" on the Usage page: how much of what is sent to the AI is text Apiary adds to every run, the five costliest jobs, and the biggest parts of the added instructions. Based on a log of the last 200 runs.

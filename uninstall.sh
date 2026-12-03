@@ -18,6 +18,7 @@
 #   --keep-program        keep the Apiary program; remove data, service and tools only
 #   --include-backups     also delete Apiary's backup files (with --yes; otherwise it asks)
 #   --force               go ahead even when the program folder has uncommitted changes
+#   --everything          a complete wipe: --tools=all and --include-backups together
 set -uo pipefail
 
 main() {
@@ -26,7 +27,8 @@ main() {
     --yes|-y) YES=1 ;; --dry-run|-n) DRY=1 ;; --tools=auto|--tools=all|--tools=none) TOOLS=${a#--tools=} ;;
     --keep-tool-settings) KEEP_TS=1 ;; --keep-data) KEEP_DATA=1 ;; --keep-program) KEEP_PROG=1 ;;
     --include-backups) INC_BK=1 ;; --force) FORCE=1 ;;
-    --help|-h) sed -n '2,24p' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; return 0 ;;
+    --everything) TOOLS=all; INC_BK=1 ;;
+    --help|-h) sed -n '2,/^set -/{/^set -/!p;}' "${BASH_SOURCE[0]:-$0}" 2>/dev/null | sed 's/^# \{0,1\}//'; return 0 ;;
     *) echo "Unknown option: $a (try --help)" >&2; return 2 ;;
   esac; done
 

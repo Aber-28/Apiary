@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.101.1
+
+- `uninstall.sh --everything` is a complete wipe in one flag (tools you installed yourself and backups included), so the whole job is one line: `curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/main/uninstall.sh | bash -s -- --everything`.
+
 ## 0.101.0
 
 - New: `apiary uninstall` removes Apiary and everything it created on the computer: the running app, the start-at-login service, all data and the vault key, the program, and Claude Code, Codex and the GitHub tool when Apiary installed them from the web interface. It shows the full list first, asks you to type REMOVE, and has `--dry-run`. Your own repositories, tools you installed yourself and your backups are left alone unless you agree. It also works as a standalone `uninstall.sh` for when Apiary itself is broken.

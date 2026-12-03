@@ -57,13 +57,16 @@ If you keep Claude Code, the uninstaller still removes the conversations Apiary'
 | `--keep-data` | Keep your Apiary data and vault key. Removes the program, the service and the tools only. |
 | `--keep-program` | Keep the program. Removes the data, the service and the tools only. |
 | `--include-backups` | Also delete Apiary's backup files (with `--yes`; otherwise it asks). |
+| `--everything` | A complete wipe: `--tools=all` and `--include-backups` together. |
 | `--force` | Remove the program folder even if it has uncommitted changes. |
 
-A complete wipe with no questions:
+A complete wipe, in one line. It shows the list and asks you to type `REMOVE`; nothing stays on the computer afterwards, not even this script:
 
 ```bash
-apiary uninstall --yes --tools=all --include-backups
+curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/main/uninstall.sh | bash -s -- --everything
 ```
+
+Add `--yes` to skip the question (for a script or a machine you cannot type on).
 
 ## Safety
 

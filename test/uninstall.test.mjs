@@ -79,9 +79,9 @@ await check('--yes removes what Apiary created and keeps what the person install
   assert.ok(/revoke the keys and tokens/i.test(r.stdout) && /myaccount\.google\.com/.test(r.stdout), 'it says what only the person can undo');
 });
 
-await check('--include-backups and --tools=all remove everything, run from inside the program folder', async () => {
+await check('--everything removes everything, run from inside the program folder', async () => {
   const m = build(); const inside = path.join(m.prog, 'uninstall.sh'); copyFileSync(SCRIPT, inside);
-  const r = run(m, ['--yes', '--tools=all', '--include-backups'], {}, inside);   // the program folder is found from where the script lives
+  const r = run(m, ['--yes', '--everything'], {}, inside);   // the program folder is found from where the script lives
   assert.equal(r.status, 0, r.stderr + r.stdout);
   for (const p of [m.data, m.prog, path.join(m.bin, 'apiary'), path.join(m.bin, 'claude'), path.join(m.bin, 'codex'), path.join(m.bin, 'gh'), path.join(m.home, '.codex'), path.join(m.home, '.config', 'gh'), path.join(m.home, '.config', 'apiary', 'vault.key')]) assert.ok(!existsSync(p), 'removed: ' + p);
   assert.ok(/npm uninstall -g --prefix .*@openai\/codex/.test(readFileSync(path.join(m.root, 'calls.log'), 'utf8')), 'Codex removed through npm');

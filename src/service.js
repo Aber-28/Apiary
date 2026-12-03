@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from './exec.js';
 import { which } from './providers.js';
+import { note } from './footprint.js';
 
 const BIN = path.resolve(fileURLToPath(new URL('../bin/apiary.js', import.meta.url)));
 export const unitFile = () => path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'systemd', 'user', 'apiary.service');
@@ -39,7 +40,12 @@ export async function install(opts = {}) {
   const r = await sc('enable', 'apiary');
   if (r.code !== 0) throw Object.assign(new Error(`Could not enable the service: ${(r.stderr || r.stdout).trim().slice(0, 300)}`), { status: 500 });
   // keep it running after logout (best effort; may be refused on locked-down systems)
-  if (process.env.APIARY_NO_LINGER !== '1') await run('loginctl', ['enable-linger', os.userInfo().username], { timeout: 10000 });
+  if (process.env.APIARY_NO_LINGER !== '1') {
+    const me = os.userInfo().username;
+    const was = await run('loginctl', ['show-user', me, '-p', 'Linger', '--value'], { timeout: 10000 });
+    const r2 = await run('loginctl', ['enable-linger', me], { timeout: 10000 });
+    if (r2.code === 0 && was.stdout.trim() === 'no') note('linger');   // only if Apiary is the one who turned it on
+  }
   return status();
 }
 

@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { which } from './providers.js';
+import { note } from './footprint.js';
 
 const HOME_BIN = path.join(os.homedir(), '.local', 'bin');
 const LABEL = { claude: 'Claude Code', codex: 'Codex', gh: 'GitHub tool' };
@@ -54,8 +55,8 @@ export function explain(log, code) {
 }
 
 export class ToolInstaller {
-  constructor({ recipes = RECIPES, onDone = () => {}, heartbeat = 8000 } = {}) {
-    this.recipes = recipes; this.onDone = onDone; this.heartbeat = heartbeat;
+  constructor({ recipes = RECIPES, onDone = () => {}, heartbeat = 8000, marker } = {}) {
+    this.recipes = recipes; this.onDone = onDone; this.heartbeat = heartbeat; this.marker = marker;
     this.s = this._idle();
   }
   _idle() { return { state: 'idle', tools: [], steps: [], pct: 0, log: [], failed: null, startedAt: null, finishedAt: null }; }
@@ -95,6 +96,7 @@ export class ToolInstaller {
         try { code = await this._exec(r); } finally { clearInterval(tick); }
         if (code !== 0) { this._step(`${id}:install`, 'fail'); const e = new Error(explain(this.s.log, code)); e.step = `${id}:install`; throw e; }
         this._step(`${id}:install`, 'done'); this._step(`${id}:verify`, 'run');
+        note(id, this.marker);   // remember that Apiary put this here, so the uninstaller may remove it
       }
       this._log(`Checking that ${r.label} starts…`);
       const ver = await this._version(id);

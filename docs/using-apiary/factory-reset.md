@@ -22,3 +22,5 @@ Every project, chat, task and agent, your CEO and team, memory, meetings, the in
 A wrong answer at any step cancels everything and nothing is deleted. The server enforces this, so it cannot be skipped. A started reset also expires after five minutes.
 
 When you answer the sum correctly, Apiary deletes the data, restarts and opens the setup wizard. There is no undo. Use [Export and import](export-import.md) first if you want a copy (include the vault to keep your secrets).
+
+To remove Apiary from the computer altogether, see [Uninstall Apiary completely](../getting-started/uninstall.md).

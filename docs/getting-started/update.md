@@ -12,23 +12,10 @@ Restart Apiary (`systemctl --user restart apiary` if you use the service). Your 
 ## Uninstall
 
 ```bash
-systemctl --user disable --now apiary 2>/dev/null
-rm -f ~/.local/bin/apiary ~/.config/systemd/user/apiary.service
-rm -rf ~/.local/share/apiary
+apiary uninstall
 ```
 
-Your data is kept in `~/.apiary`. Delete it too if you want everything gone:
-
-```bash
-rm -rf ~/.apiary
-```
-
-Git branches that agents created (`apiary/...`) stay in your repositories. List and delete them with:
-
-```bash
-git branch --list 'apiary/*'
-git branch -D <name>
-```
+It shows you everything it will remove, including Claude Code and Codex if Apiary installed them, and asks first. See [Uninstall Apiary completely](uninstall.md) for what it removes and keeps, and its options.
 
 
 ## Updating from inside Apiary

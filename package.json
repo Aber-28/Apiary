@@ -1,6 +1,6 @@
 {
   "name": "apiary",
-  "version": "0.100.2",
+  "version": "0.101.0",
   "description": "Simple, chat-first orchestrator for Claude Code and Codex agents and sub-agents",
   "type": "module",
   "bin": {
@@ -16,6 +16,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "files": [
     "bin",
+    "uninstall.sh",
     "src",
     "public",
     "README.md",

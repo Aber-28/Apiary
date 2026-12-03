@@ -10,6 +10,7 @@
 * [First run and connections](getting-started/first-run.md)
 * [Run it as a service](getting-started/service.md)
 * [Update and uninstall](getting-started/update.md)
+* [Uninstall Apiary completely](getting-started/uninstall.md)
 
 ## Using Apiary
 

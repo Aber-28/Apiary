@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.101.0
+
+- New: `apiary uninstall` removes Apiary and everything it created on the computer: the running app, the start-at-login service, all data and the vault key, the program, and Claude Code, Codex and the GitHub tool when Apiary installed them from the web interface. It shows the full list first, asks you to type REMOVE, and has `--dry-run`. Your own repositories, tools you installed yourself and your backups are left alone unless you agree. It also works as a standalone `uninstall.sh` for when Apiary itself is broken.
+- Apiary now writes a short note (`installed-by-apiary`) when it installs a tool or turns on "keep running after logout", so the uninstaller removes only what Apiary added.
+
 ## 0.100.2
 
 - Task page: the side panel (details, waiting, history) is narrower and uses smaller text and tighter cards, so the conversation stays the main thing.

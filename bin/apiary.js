@@ -18,6 +18,9 @@ Usage:
                                      Choose how a service is reached. For api/token, pipe the key in:
                                        echo "$ANTHROPIC_API_KEY" | apiary connect claude --method api
   apiary attach <agent-name>         Follow an agent's terminal log (read-only)
+  apiary uninstall [--dry-run] [--yes] [--tools=auto|all|none] [--keep-data]
+                                     Remove Apiary and everything it created on this computer. Shows the list
+                                     and asks first. --dry-run only shows it (see the Uninstall docs page)
   apiary --version | --help
 
 Environment: APIARY_PORT, APIARY_HOST, APIARY_TOKEN, APIARY_HOME (see the docs)`;
@@ -144,5 +147,10 @@ try {
       seen = lines.length;
       await new Promise((r) => setTimeout(r, 1000));
     }
+  } else if (cmd === 'uninstall') {
+    const { spawnSync } = await import('node:child_process');
+    const script = new URL('../uninstall.sh', import.meta.url).pathname;
+    if (!existsSync(script)) throw new Error('uninstall.sh was not found next to this Apiary. Get it with: curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/main/uninstall.sh | bash');
+    process.exit(spawnSync('bash', [script, ...args], { stdio: 'inherit' }).status ?? 1);
   } else { console.error(HELP); process.exit(2); }
 } catch (e) { console.error(e.message); process.exit(1); }

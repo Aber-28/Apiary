@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.104.0
+
+- Library: **Notion**, through Notion's official hosted MCP server (`mcp.notion.com`), using an MCP token (Notion Business and Enterprise plans).
+- Library: **Hermes Agent**, reached over SSH, because Hermes has no official MCP server of its own.
+
 ## 0.103.0
 
 - Name your team after characters you like: on the wizard's Your team step, pick comics, films, cartoons or manga, tick titles from a list of 20 (or type your own, separated by commas), and press Auto suggest. The CEO and each team member get a name that fits their job. Without a working AI it falls back to a built-in list.

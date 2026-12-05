@@ -50,3 +50,13 @@ If you need something the API key cannot do, the older **username and password**
 
 Pick **Google** and paste a **service-account key**: in the Google Cloud console create a service account, add a JSON key, and paste the whole file. Apiary checks the key by signing in with it and shows the service account's email. To let agents use a Drive folder, a calendar or a sheet, **share it with that email address**, like sharing with a person. Gmail only works if a Google Workspace admin allows it for the service account. The key is stored in the Secrets vault and only reaches an agent you approve.
 
+## Notion
+
+Pick **Notion** and paste an **MCP token**. A workspace owner creates it in the Notion developer portal with *New MCP token*. Notion offers MCP tokens on the **Business and Enterprise** plans only. Notion's own hosted **MCP server** (`https://mcp.notion.com/mcp`, the official way for AI agents to use Notion) is built in: when an agent needs Notion it asks to use the login, and once you approve, that turn has Notion's tools. The token only travels in an environment variable and is never written to disk.
+
+On a plan without MCP tokens, Notion only offers a browser sign-in (OAuth) for this server, which an unattended agent cannot complete. That case is not covered yet.
+
+## Hermes Agent
+
+Hermes Agent (Nous Research) has no MCP server of its own: its docs only describe it connecting to other MCP servers, and driving it from outside is done through ACP, a JSON-RPC gateway or an OpenAI-compatible HTTP API. So **Hermes Agent** is a Library entry that reaches the computer it runs on over **SSH**, like any Linux server. Using Hermes as one of Apiary's own agents (next to Claude and Codex) is not built yet.
+

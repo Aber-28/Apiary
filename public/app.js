@@ -1954,7 +1954,7 @@ function pageTasks() {
     t.labels.length ? h('div', { class: 'chips' }, t.labels.map((l) => h('span', { class: 'chip' }, l))) : null,
     h('small', { class: 'hint tmeta' }, [t.source === 'human' ? '' : t.source === 'system' ? 'Added by Apiary' : t.source === 'ticket' ? 'From a ticket' : `Added by ${t.source}`, t.projectName ? `Project ${t.projectName}` : '', ago(t.updatedAt)].filter(Boolean).join(' · ')),
     h('label', { class: 'tresp', title: 'Responsible' }, (() => { const x = agentSel(t.assignee?.id, `Who does "${t.title}"`); x.onchange = guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { assignee: x.value }); load(); }); return x; })()),
-    h('div', { class: 'kv tctl' }, h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit'))),
+    h('div', { class: 'kv tctl' }, h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load(); }) }, 'Cancel') : null, h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit'))),
     st.key === 'needs' ? h('a', { class: 'btn primary tgo', href: `#/task/${t.id}` }, 'Open and answer') : null);
   };
   const draw = () => {
@@ -2105,10 +2105,12 @@ async function pageTask(id) {
     send.textContent = who ? `Send to ${who.name}` : 'Send';
     start.textContent = t.status === 'inprogress' ? 'Ask the agent to carry on' : 'Start work on this task';
     start.disabled = t.status === 'done';
+    const cancelBtn = t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;
     const statusSel = h('select', { 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));
     info.replaceChildren(
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
       h('div', { class: 'chips' }, h('span', { class: `chip st-${st.key}` }, statusLabel), h('span', { class: 'nextline' }, st.line), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
+      cancelBtn ? h('div', { class: 'kv', style: 'margin:0 0 6px' }, cancelBtn) : null,
       h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')));
     const sideBody = [
       t.status === 'blocked' ? stuckBox(t.help) : null,

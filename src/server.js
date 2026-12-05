@@ -250,6 +250,7 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
       }
       if (url.pathname === '/api/refs' && req.method === 'GET') return json(res, 200, { refs: engine.refs(), ips: engine.infraIps() });
       if (url.pathname === '/api/tasks' && req.method === 'GET') return json(res, 200, { tasks: engine.tasksView(), counts: engine.tasks.counts() });
+      if ((r = m(/^\/api\/tasks\/([\w-]+)\/cancel$/)) && req.method === 'POST') return json(res, 200, engine.cancelTask(r[1]));
       if (url.pathname === '/api/tasks' && req.method === 'POST') return json(res, 201, engine.createTask(await readBody(req)));
       if (req.method === 'GET' && url.pathname === '/api/tasks/agents') return json(res, 200, engine.assignable());
       if (req.method === 'POST' && (r = m(/^\/api\/tasks\/([\w-]+)\/start$/))) return json(res, 202, engine.startTask(r[1]));

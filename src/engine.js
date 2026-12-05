@@ -54,6 +54,7 @@ import { MeetingMethods } from './engine/meetings.js';
 import { SecretMethods } from './engine/secrets.js';
 import { UnblockMethods } from './engine/unblock.js';
 import { NamingMethods } from './engine/naming.js';
+import { QuickMethods } from './engine/quick.js';
 
 const ENV_LIMITS = {
   maxDepth: Number(process.env.APIARY_MAX_DEPTH || 2),     // lead = depth 0
@@ -963,6 +964,8 @@ export class Engine extends EventEmitter {
     if (!agent) throw httpErr(404, 'No such agent');
     if (agent.retired) throw httpErr(409, `${agent.name} is retired. Bring them back first (Restore on their page) to give them work. Their record is kept.`);
     if (this.updateHold) throw httpErr(409, 'An update is waiting for the current work to finish, so new messages are held. Send it again after the update has installed.');
+    // Plain-word commands that need no AI (cancel, switch everyone to another AI) are done right here, ahead of any queued work.
+    if (!from && !opts.noQuick) { const q = this._quick(agent, text, opts); if (q !== null) return Promise.resolve(q); }
     const rt = this.rootOf(agent);
     if (rt.kind !== 'general' && this.stageOf(rt) === 'closed') throw httpErr(409, 'This project is closed. Reopen it (Projects page) to continue. Nothing has been deleted.');
     const prev = this.chains.get(agentId) || Promise.resolve();
@@ -1176,7 +1179,7 @@ export class Engine extends EventEmitter {
         '```apiary-spawn\n{"name":"Short name","role":"What this agent is good at","task":"Complete, self-contained instructions","provider":"claude"}\n```\n\n' +
         `Rules: "provider" is optional (one of: ${names}; default is yours). Sub-agents cannot see this conversation, so the task must stand alone. ` +
         'Several blocks in one reply run in parallel. When they finish you will receive their reports as your next message; use them to write the final answer. ' +
-        'Only delegate when it genuinely helps (parallel work, a second opinion from another model, a self-contained subtask). Do small things yourself.\n';
+        'Only delegate when it genuinely helps (parallel work, a second opinion from another model, a self-contained subtask). Do small things yourself. Never hand Apiary\'s own settings to teammates (which AI or model an agent uses, names, rules): tell the person where it is changed (the agent\'s page, or Settings), or do it yourself. Do not wake the whole team for a simple request.\n';
       // Agents are a standing team, not one-off helpers: look at who exists before creating anyone.
       const people = this._reusable(agent);
       s += '\nREUSE BEFORE YOU CREATE: agents are permanent members of the team, not one-off helpers. Before creating a new agent, look at this list. If one fits, give them the work with {"agent":"<name>","task":"..."} in a block (no new agent is made, and they remember their earlier jobs). Creating a new agent is the last choice: only when nobody fits, and then add "why_new":"one line saying why nobody on the list fits". Apiary holds back a new agent that looks like a duplicate.\n' +
@@ -2705,5 +2708,5 @@ function useMethods(target, ...sources) {
     Object.defineProperty(target.prototype, k, Object.getOwnPropertyDescriptor(src.prototype, k));
   }
 }
-useMethods(Engine, SupportMethods, MeetingMethods, SecretMethods, UnblockMethods, NamingMethods);
+useMethods(Engine, SupportMethods, MeetingMethods, SecretMethods, UnblockMethods, NamingMethods, QuickMethods);
 

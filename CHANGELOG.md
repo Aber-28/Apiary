@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.105.0
+
+- Cancel a task: a **Cancel** button on tasks stops whoever is working on it, cancels its open parts and closes it as cancelled.
+- Typing **cancel**, **stop** or **never mind** in a chat stops the running work instead of creating a task called "cancel". It is answered by Apiary, not by an AI.
+- "Change all agents to use Codex (or Claude)" is done directly by Apiary, with no agent asked and no tokens spent. The CEO is told not to pass Apiary settings on to teammates.
+- A more compact look: smaller text, buttons, inputs, cards and spacing throughout.
+
 ## 0.104.1
 
 - Setup wizard: when no AI is installed yet, the install buttons appear once, at the top, and not again under each AI.

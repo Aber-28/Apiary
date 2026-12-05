@@ -52,3 +52,11 @@ The **Work in progress** button at the top of every page shows how many agents a
 
 On a task, the Conversation takes the middle of the page. On the right: why it is stuck and what to do, the details, the status, what it waits for, subtasks and history. On a narrow screen the conversation comes first and the rest follows below it. Chats with a team or tasks show the same kind of panel on the right: the team and the open tasks, with a link to the picture.
 
+## Cancelling a task
+
+Press **Cancel** on a task (on the Tasks page or the task's own page). Whoever is working on it is stopped, its open parts are cancelled too, and the task is closed as "Cancelled by you". In a chat, typing just **cancel** (or *stop*, *never mind*) does the same for the work that agent is doing. It never creates a task called "cancel", and it costs nothing because no AI is asked.
+
+## Simple changes are done directly
+
+Some plain requests are done by Apiary itself, instantly, without waking any agent: for example "change all agents to use Codex instead of Claude". Apiary switches every agent's AI and tells you what it changed. This works even when one AI has run out of credits. The CEO is also told not to hand Apiary's own settings to teammates.
+

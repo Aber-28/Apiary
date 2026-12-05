@@ -1073,7 +1073,7 @@ function installOverlay(ids, after) {
         await loadState().catch(() => {}); await refreshConns();
         // the page underneath now knows the tools are installed, so it stops offering to install them
         try { if (after) after(); } catch { /* the overlay still works */ }
-        next.replaceChildren(...ids.flatMap((i) => [h('p', { style: 'margin:10px 0 4px' }, h('b', {}, TOOLNAME[i]), ': sign in here, no terminal needed.'), (i === 'claude' || i === 'codex') ? aiSignIn({ id: i }, () => { refreshConns().then(() => { try { if (after) after(); } catch { /* ignore */ } }); }) : cmdBox(CINFO[i].login), h('details', { style: 'margin-top:6px' }, h('summary', { class: 'hint' }, 'Prefer the terminal?'), cmdBox(CINFO[i].login))]), h('p', { class: 'hint' }, 'You can also use a web API key instead of signing in: open Connections.'));
+        next.replaceChildren(...ids.flatMap((i) => [h('p', { style: 'margin:10px 0 4px' }, h('b', {}, TOOLNAME[i]), ': sign in here, no terminal needed.'), (i === 'claude' || i === 'codex') ? (() => { const res = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' }); const w = h('div', {}, aiSignIn({ id: i }, async () => { res.className = 'hint'; res.textContent = 'Signed in. Testing the connection with a tiny request…'; let r; try { r = await api(`/api/connections/${i}/test`, 'POST', {}); } catch (e) { r = { ok: false, error: e.message }; } await refreshConns(); res.className = r.ok ? 'pill ok' : 'pill err'; res.style.whiteSpace = 'normal'; res.textContent = r.ok ? `✔ ${TOOLNAME[i]} works. You can close this window.` : `The test did not pass: ${r.error || 'unknown reason'}`; try { if (after) after(); } catch { /* ignore */ } }), res); return w; })() : cmdBox(CINFO[i].login), h('details', { style: 'margin-top:6px' }, h('summary', { class: 'hint' }, 'Prefer the terminal?'), cmdBox(CINFO[i].login))]), h('p', { class: 'hint' }, 'You can also use a web API key instead of signing in: open Connections.'));
         actions.replaceChildren(h('button', { class: 'btn', onclick: close }, 'Close'), h('button', { class: 'btn primary', onclick: () => { close(); if (after) after(); else location.hash = `#/connections/${ids[0]}`; route(); } }, 'I have signed in. Check now')); return;
       }
     } catch { /* the page keeps trying */ }
@@ -1441,7 +1441,7 @@ function aiSignIn(c, onDone = () => route()) {
         h('p', { class: 'hint' }, 'Apiary never sees your password. The code goes straight to the sign-in and is not kept.'));
     } else if (st.state === 'checking') box.replaceChildren(h('p', { class: 'hint', role: 'status' }, 'Checking the code…'));
     else if (st.state === 'failed') box.replaceChildren(h('p', { class: 'pill err', role: 'alert', style: 'white-space:normal' }, st.message || 'The sign-in did not finish.'), h('div', { class: 'kv', style: 'margin-top:8px' }, signInBtn('Try again')));
-    else if (st.state === 'done') box.replaceChildren(h('p', { class: 'hint', role: 'status' }, 'Signed in. Checking…'));
+    else if (st.state === 'done') box.replaceChildren(h('p', { class: 'hint', role: 'status' }, 'Signed in. Testing the connection…'));
     else box.replaceChildren(signInBtn(`Sign in to ${CINFO[c.id].title}`), h('p', { class: 'hint' }, c.id === 'codex' ? 'You get a short code and type it on the sign-in page. No terminal needed.' : 'You approve in your browser, then paste the code it shows. No terminal needed.'));
   };
   draw({ state: 'idle' }); poll();

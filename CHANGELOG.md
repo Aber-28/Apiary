@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.102.3
+
+- After you sign in to Claude or Codex in the install window, Apiary now runs the connection test and shows the result (works, or why not), instead of staying on "Checking…".
+
 ## 0.102.2
 
 - Setup wizard: re-reads whether a sign-in exists when it opens, so one created by the installer is never asked for again. The installer now confirms the sign-in was saved.

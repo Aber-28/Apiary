@@ -13,4 +13,7 @@ await check('the install window offers the web sign-in and refreshes the page un
 await check('the GitHub step button changes to Continue as soon as GitHub connects', () => {
   assert.match(src, /const nextBtn = h\('button'/); assert.match(src, /nextBtn\.textContent = W\.tests\.github\?\.ok \? 'Continue' : 'Skip for now'/);
 });
+await check('after signing in, the install window runs the test and shows the result', () => {
+  assert.match(src, /Testing the connection with a tiny request/); assert.match(src, /works\. You can close this window/);
+});
 console.log('wizard checks passed'); process.exit(0);

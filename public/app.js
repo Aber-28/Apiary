@@ -1071,7 +1071,9 @@ function installOverlay(ids, after) {
         if (ids.length === 1 && ids[0] === 'gh') { await loadState().catch(() => {}); await refreshConns(); close(); if (after) after(); else route(); return; }
         stop = true; clearInterval(tick); bar2.style.width = '100%'; title.textContent = 'Installed'; sub.textContent = 'One last step: sign in once, so Apiary can use your account.';
         await loadState().catch(() => {}); await refreshConns();
-        next.replaceChildren(...ids.flatMap((i) => [h('p', { style: 'margin:10px 0 4px' }, h('b', {}, TOOLNAME[i]), ': run this in a terminal on this computer. It shows a link to open in your browser.'), cmdBox(CINFO[i].login)]), h('p', { class: 'hint' }, 'You can also use a web API key instead of signing in: open Connections.'));
+        // the page underneath now knows the tools are installed, so it stops offering to install them
+        try { if (after) after(); } catch { /* the overlay still works */ }
+        next.replaceChildren(...ids.flatMap((i) => [h('p', { style: 'margin:10px 0 4px' }, h('b', {}, TOOLNAME[i]), ': sign in here, no terminal needed.'), (i === 'claude' || i === 'codex') ? aiSignIn({ id: i }, () => { refreshConns().then(() => { try { if (after) after(); } catch { /* ignore */ } }); }) : cmdBox(CINFO[i].login), h('details', { style: 'margin-top:6px' }, h('summary', { class: 'hint' }, 'Prefer the terminal?'), cmdBox(CINFO[i].login))]), h('p', { class: 'hint' }, 'You can also use a web API key instead of signing in: open Connections.'));
         actions.replaceChildren(h('button', { class: 'btn', onclick: close }, 'Close'), h('button', { class: 'btn primary', onclick: () => { close(); if (after) after(); else location.hash = `#/connections/${ids[0]}`; route(); } }, 'I have signed in. Check now')); return;
       }
     } catch { /* the page keeps trying */ }
@@ -3215,6 +3217,7 @@ const settle = (ms) => new Promise((r) => setTimeout(r, ms));
 async function openSetup(startAt = 0) {
   document.querySelector('.wizard')?.remove();
   await refreshConns();
+  try { S.account = await api('/api/account'); } catch { /* keep what we have */ }   // never trust an old copy: the installer may have created the sign-in
   const W = { step: startAt, iv: { answers: [], cur: null, busy: false, result: null, err: '' }, ceoName: S.agents.find((a) => a.kind === 'general' && S.orgDone)?.name || 'Captain Atlas', meet: { frequency: S.meeting?.frequency && S.meeting.frequency !== 'off' ? S.meeting.frequency : 'daily', time: S.meeting?.time || '00:00', weekday: S.meeting?.weekday ?? 0 }, tests: {}, models: {}, pick: {}, other: {}, defAI: S.defaultProvider, svc: null, svcWant: true, startNow: false, github: null };
   const root = h('div', { class: 'wizard', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Set up Apiary' });
   document.body.append(root);
@@ -3252,7 +3255,8 @@ async function openSetup(startAt = 0) {
         h('details', { style: 'margin-top:10px' }, h('summary', { class: 'hint' }, 'Prefer the terminal?'), h('p', { class: 'hint' }, 'Run this once, then press Check again:'), cmdBox(info.login),
           h('div', { class: 'kv', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: guard(test) }, 'I have signed in. Check again'))));
       const terminal = isGh ? ghTerminal() : h('div', {}, c.cli.found ? null : h('div', {}, isGh ? null : h('div', { class: 'kv', style: 'margin-bottom:6px' }, installBtn(id, () => { refreshConns().then(() => go(1)); })), h('p', { class: 'hint' }, `${info.title.replace(' Code', '')} is not installed. ${isGh ? 'Install it:' : 'Or run it yourself:'}`), cmdBox(info.install)),
-        h('p', { class: 'hint' }, isGh ? 'Sign in once in a terminal:' : 'Sign in once in a terminal (Apiary then reuses that login):'), cmdBox(info.login),
+        c.cli.found ? h('div', { style: 'margin-bottom:10px' }, aiSignIn(c, test)) : null,
+        h('p', { class: 'hint' }, c.cli.found ? 'Or sign in once in a terminal (Apiary then reuses that login):' : 'Sign in once in a terminal (Apiary then reuses that login):'), cmdBox(info.login),
         h('div', { class: 'kv', style: 'margin-top:10px' }, h('button', { class: 'btn primary', onclick: guard(test) }, 'I have signed in. Check again')));
       const web = h('div', {}, h('label', { class: 'f' }, info.key, key, h('small', {}, isGh ? 'Needs “repo” access. Stored only on this machine in a private file.' : 'Stored only on this machine in a private file. Web agents can chat but cannot edit files.')),
         h('button', { class: 'btn primary', onclick: guard(async () => { if (!key.value.trim()) { toast('Paste the key first', true); return; } await api('/api/connections/' + id, 'PUT', { method: webM, [isGh ? 'token' : 'apiKey']: key.value }); await refreshConns(); await test(); }) }, 'Save and check'));
@@ -3383,9 +3387,10 @@ async function openSetup(startAt = 0) {
     },
     // 6 GitHub
     () => {
-      const p = connPanel('github'); if (!W.tests.github) { const c = conn('github'); if (c.status?.ok || c.cli.found) p.recheck(); }
+      const nextBtn = h('button', { class: 'btn primary big', onclick: () => go(7) }, W.tests.github?.ok ? 'Continue' : 'Skip for now');
+      const p = connPanel('github', () => { nextBtn.textContent = W.tests.github?.ok ? 'Continue' : 'Skip for now'; }); if (!W.tests.github) { const c = conn('github'); if (c.status?.ok || c.cli.found) p.recheck(); }
       return h('div', {}, h('h1', {}, 'Connect GitHub (optional)'), h('p', { class: 'sub-title' }, 'Lets agents work on your repositories and open pull requests. You can do this later.'), p,
-        h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => go(5) }, 'Back'), h('span', { style: 'flex:1' }), h('button', { class: 'btn primary big', onclick: () => go(7) }, W.tests.github?.ok ? 'Continue' : 'Skip for now')));
+        h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => go(5) }, 'Back'), h('span', { style: 'flex:1' }), nextBtn));
     },
     // 7 Secrets vault
     () => {

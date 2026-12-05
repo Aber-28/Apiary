@@ -74,7 +74,8 @@ if [ "$LAN" = yes ] && { : </dev/tty; } 2>/dev/null && ! "$APIARY" user 2>/dev/n
   printf '\nCreate a username and password for signing in from other devices? [Y/n] ' >/dev/tty; read -r ua </dev/tty || ua=""
   case "$ua" in n|N|no|NO) ;; *)
     printf 'Username: ' >/dev/tty; read -r uname </dev/tty || uname=""
-    [ -n "$uname" ] && { "$APIARY" user set "$uname" </dev/tty || echo "Skipped. You can do it later: apiary user set <name>"; } ;;
+    [ -n "$uname" ] && { "$APIARY" user set "$uname" </dev/tty || echo "Skipped. You can do it later: apiary user set <name>"; }
+    if "$APIARY" user 2>/dev/null | grep -q 'is on'; then echo "✔ Sign-in saved. Setup in the browser will not ask for it again."; else echo "No sign-in was saved yet. The browser setup will ask you to create one." >&2; fi ;;
   esac
 fi
 

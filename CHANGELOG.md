@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.102.2
+
+- Setup wizard: re-reads whether a sign-in exists when it opens, so one created by the installer is never asked for again. The installer now confirms the sign-in was saved.
+- Setup wizard: after Claude or Codex is installed you can sign in on the page (no terminal), both in the wizard and in the install window.
+- Setup wizard: right after an install the page refreshes, so it no longer keeps offering to install what is already installed.
+- Setup wizard: the GitHub step button changes from "Skip for now" to "Continue" the moment GitHub connects.
+
 ## 0.102.1
 
 - The installer asks for the host name (FQDN) you will reach Apiary by, or takes `--name=apiary.example.com`, and saves it in the service so Apiary accepts that name. Enter keeps the IP address.

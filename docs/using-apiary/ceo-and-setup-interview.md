@@ -27,3 +27,8 @@ From version 0.13 your CEO leads every new project and task by default. He does 
 ## Naming your team after characters
 
 On the Your team step you can name everyone after stories you like. Pick comics, films, cartoons or manga, tick titles from the list of 20 (or type your own, separated by commas), and press **Auto suggest names**. The CEO and each team member get a character whose name fits their job. You can change any name afterwards. If the AI cannot be asked, Apiary uses a built-in list of names for the kinds you picked.
+
+
+## Names come first
+
+Before the CEO is created, the setup guide asks what your agents should be called. Pick comics, films, cartoons or manga, tick titles or type your own separated by commas, or skip to keep the default names. On the CEO step, press **Suggest names** to get clickable ideas based on your choice, or type any name. The team step then fills in a fitting name for every job from the same choice; **Suggest the names again** asks for a new set.

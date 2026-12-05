@@ -26,8 +26,10 @@ await check('the token link starts with the host name chosen at install', () => 
   const first = out.split('\n').find((l) => l.startsWith('http'));
   assert.match(first, /^http:\/\/apiary\.example\.com:7777\/\?token=[0-9a-f]+$/);
 });
-await check('the wizard shows the naming step', () => {
+await check('the wizard asks about names before the CEO, then offers suggestions', () => {
   const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.match(src, /Name your team after characters you like/); assert.match(src, /Auto suggest names/); assert.match(src, /separated by commas/);
+  const ask = src.indexOf('What should your agents be called?'), ceo = src.indexOf("'Name your CEO'");
+  assert.ok(ask > 0 && ceo > ask, 'the naming question comes before the CEO name');
+  assert.match(src, /Suggest names/); assert.match(src, /Suggest the names again/); assert.match(src, /separated by commas/);
 });
 console.log('naming checks passed'); done();

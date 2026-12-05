@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.105.1
+
+- Setup guide: the question "What should your agents be called?" (comics, films, cartoons, manga, or your own titles) now comes before you create the CEO. Your CEO step then has a "Suggest names" button with clickable names taken from your choice, or you can type your own. The team's names are filled in from the same choice, and you can ask again or change any of them.
+
 ## 0.105.0
 
 - Cancel a task: a **Cancel** button on tasks stops whoever is working on it, cancels its open parts and closes it as cancelled.

@@ -3226,6 +3226,18 @@ async function openSetup(startAt = 0) {
   const NAMES = ['Welcome', 'Connect your AI', 'Default models', 'Your CEO', 'Your team', 'Meetings', 'GitHub', 'Secrets', 'Sign-in', 'Startup', 'All set'];
   const conn = (id) => S.conns.find((c) => c.id === id);
   const okAI = () => ['claude', 'codex'].filter((id) => W.tests[id]?.ok);
+  // ---- naming themes: asked once, before the CEO is named; the suggestions for the CEO and the team come from it ----
+  const NM = (W.nm ||= { kinds: new Set(), picked: new Set(), typed: '', done: false, applied: false, ceoSet: false, ideas: [], busy: false, msg: '' });
+  const typedList = () => NM.typed.split(',').map((x) => x.trim()).filter(Boolean);
+  const hasPick = () => !!(NM.kinds.size || NM.picked.size || typedList().length);
+  const loadThemes = (then) => { if (W.themes) { then(); return; } api('/api/name-themes').then((t) => { W.themes = t; then(); }).catch(() => then()); };
+  // the kinds of story, the 20 titles of each, and a box to type your own, separated by commas
+  const pickerUI = (redraw, onType) => [
+    h('div', { class: 'choice', role: 'group', 'aria-label': 'Kinds of story' }, (W.themes || []).map((t) => h('button', { type: 'button', 'aria-pressed': String(NM.kinds.has(t.id)), onclick: () => { if (NM.kinds.has(t.id)) NM.kinds.delete(t.id); else NM.kinds.add(t.id); redraw(); } }, h('b', {}, t.label)))),
+    ...(W.themes || []).filter((t) => NM.kinds.has(t.id)).map((t) => h('div', { style: 'margin-top:8px' }, h('b', {}, t.label), h('div', { class: 'choice', role: 'group', 'aria-label': `${t.label} titles`, style: 'margin-top:4px' }, t.titles.map((x) => h('button', { type: 'button', 'aria-pressed': String(NM.picked.has(x)), onclick: () => { if (NM.picked.has(x)) NM.picked.delete(x); else NM.picked.add(x); redraw(); } }, x))))),
+    h('label', { class: 'f', style: 'margin-top:8px' }, 'Or type your own, separated by commas', h('input', { type: 'text', value: NM.typed, placeholder: 'For example: Star Wars, The Matrix', 'aria-label': 'Your own titles, separated by commas', oninput: (e) => { NM.typed = e.target.value; onType?.(); } })),
+  ];
+  const suggest = (jobs) => api('/api/names/suggest', 'POST', { themes: [...NM.kinds], titles: [...NM.picked, ...typedList()], jobs });
   const finish = guard(async () => {
     if (!S.account?.exists) { go(8); throw new Error('Create your sign-in first.'); }
     await api('/api/settings', 'PUT', { onboardingDone: true, ...(W.defAI ? { defaultProvider: W.defAI } : {}) });
@@ -3320,15 +3332,30 @@ async function openSetup(startAt = 0) {
           await api('/api/settings', 'PUT', { defaultProvider: W.defAI || '' }); S.defaultProvider = W.defAI || ''; await refreshConns(); go(3);
         }) }, 'Continue')));
     },
-    // 3 Your CEO: the AI interviews you
+    // 3 Your CEO: first the kind of names, then the AI interviews you
     () => {
+      if (!NM.done && !W.iv.cur && !W.iv.answers.length && !W.iv.result) {
+        const holder = h('div', {});
+        const paint = () => { const cont = h('button', { class: 'btn primary big', onclick: () => { NM.done = true; go(3); } }, hasPick() ? 'Continue' : 'Skip: use the default names'); holder.replaceChildren(...pickerUI(paint, () => { cont.textContent = hasPick() ? 'Continue' : 'Skip: use the default names'; }), h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => go(2) }, 'Back'), h('span', { style: 'flex:1' }), cont)); };
+        loadThemes(paint); holder.replaceChildren(h('p', { class: 'hint' }, 'Loading…'));
+        return h('div', {}, h('h1', {}, 'What should your agents be called?'), h('p', { class: 'sub-title' }, 'Pick a kind of story you like: comics, films, cartoons or manga. Tick titles from the list, or type your own, separated by commas. Next, you get name suggestions for your CEO and your team, taken from your choice. Or skip this and keep the default names.'), holder);
+      }
       const iv = W.iv, box = h('div');
-      const name = h('input', { type: 'text', value: W.ceoName, 'aria-label': 'Name of your CEO', oninput: (e) => (W.ceoName = e.target.value) });
+      const name = h('input', { type: 'text', value: W.ceoName, 'aria-label': 'Name of your CEO', oninput: (e) => { W.ceoName = e.target.value; NM.ceoSet = true; } });
+      const ideas = h('div', { class: 'kv', style: 'margin-top:6px' });
+      const drawIdeas = () => ideas.replaceChildren(...NM.ideas.map((n) => h('button', { type: 'button', class: 'btn', 'aria-pressed': String(W.ceoName === n), onclick: () => { W.ceoName = n; NM.ceoSet = true; name.value = n; drawIdeas(); } }, n)), NM.busy ? h('span', { class: 'hint', role: 'status' }, 'Finding names…') : null, NM.msg ? h('span', { class: 'hint' }, NM.msg) : null);
+      const ideate = guard(async () => {
+        NM.busy = true; NM.msg = ''; drawIdeas();
+        try { const r = await suggest(Array.from({ length: 6 }, (_, i) => ({ key: 'c' + i, title: 'CEO', role: 'Chief executive: leads the whole team' }))); NM.ideas = Object.values(r.names); if (!NM.ideas.length) NM.msg = 'No ideas came back. Type any name you like.'; }
+        catch (e) { NM.msg = e.message; }
+        NM.busy = false; drawIdeas();
+      });
+      drawIdeas();
       const next = async () => {
         iv.busy = true; iv.err = ''; draw2();
         try {
           const r = await api('/api/interview', 'POST', { answers: iv.answers, ceoName: '' });
-          if (r.done) { iv.result = r; if (r.suggestedCeoName && (W.ceoName === 'Captain Atlas')) W.ceoName = r.suggestedCeoName; go(4); return; }
+          if (r.done) { iv.result = r; if (r.suggestedCeoName && W.ceoName === 'Captain Atlas' && !NM.ceoSet) W.ceoName = r.suggestedCeoName; go(4); return; }
           iv.cur = r;
         } catch (e) { iv.err = e.message; }
         iv.busy = false; draw2();
@@ -3353,8 +3380,8 @@ async function openSetup(startAt = 0) {
       draw2();
       if (!iv.cur && !iv.busy && !iv.result) next();
       return h('div', {}, h('h1', {}, 'Create your CEO'), h('p', { class: 'sub-title' }, 'Your CEO runs your organisation: it takes what you ask for and hands it to the right specialist. Answer a few questions about your setup and goals. The AI asks them one at a time, then proposes the team you need. Never type passwords here; secrets go in the vault later.'),
-        h('label', { class: 'f' }, 'Name your CEO', name, h('small', {}, 'A comic-book style name is suggested. Type any name you like. On the next step you can name everyone after films, comics, cartoons or manga.')), box,
-        h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => go(2) }, 'Back'), h('span', { style: 'flex:1' }),
+        h('label', { class: 'f' }, 'Name your CEO', h('div', { class: 'kv', style: 'flex-wrap:nowrap' }, name, hasPick() ? h('button', { type: 'button', class: 'btn primary', onclick: ideate }, 'Suggest names') : null), h('small', {}, hasPick() ? 'Press Suggest names, click one you like, or type your own.' : 'A comic-book style name is suggested. Type any name you like.')), hasPick() ? ideas : null, box,
+        h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => { if (!iv.answers.length) NM.done = false; go(iv.answers.length ? 2 : 3); } }, 'Back'), h('span', { style: 'flex:1' }),
           h('button', { class: 'btn', onclick: () => { iv.result = { done: true, overview: iv.answers.map((a) => `**${a.q}** ${a.a}`).join('\n\n'), team: [] }; go(4); } }, 'Skip the questions')));
     },
     // 4 Your team: review the proposal
@@ -3368,33 +3395,25 @@ async function openSetup(startAt = 0) {
           h('label', { class: 'f', style: 'margin-top:8px' }, 'Name', nm), h('p', { class: 'hint', style: 'margin:4px 0' }, `Why: ${t.reason || 'not given'}`),
           h('details', {}, h('summary', {}, 'Profile and guardrails (written for you)'), h('pre', { class: 'diffstat mono', style: 'white-space:pre-wrap' }, t.instructions)));
       });
-      // Name everyone after characters the person likes: pick a kind of story, tick titles or type your own, then auto suggest.
-      const N = (W.nm ||= { kinds: new Set(), picked: new Set(), typed: '', busy: false, msg: '' });
-      const nameBox = h('div', { class: 'card wiz-card' });
+      // Name the team after the chosen stories: done once, automatically, then the person can change any name or ask again.
+      const nameBox = h('div', {});
+      const applyNames = guard(async () => {
+        NM.busy = true; NM.msg = 'Finding names that fit each job…'; drawNames();
+        try {
+          const jobs = [...(NM.ceoSet ? [] : [{ key: 'ceo', title: 'CEO', role: 'Chief executive: leads the whole team' }]), ...W.team.map((t, i) => ({ key: String(i), title: t.title, role: t.role, department: t.department }))];
+          const r = await suggest(jobs);
+          if (r.names.ceo) W.ceoName = r.names.ceo;
+          W.team.forEach((t, i) => { if (r.names[i]) t.name = r.names[i]; });
+          NM.applied = true; NM.msg = r.source === 'ai' ? 'Each name was chosen to fit the job. Change any of them below.' : 'Names came from a built-in list because the AI could not be asked. Change any of them below.';
+          NM.busy = false; go(4);
+        } catch (e) { NM.busy = false; NM.msg = e.message; drawNames(); }
+      });
       const drawNames = () => {
-        const themes = W.themes || [];
-        const typedList = () => N.typed.split(',').map((x) => x.trim()).filter(Boolean);
-        const have = N.kinds.size || typedList().length || N.picked.size;
-        const auto = h('button', { class: 'btn primary', disabled: !have || N.busy, onclick: guard(async () => {
-          N.busy = true; N.msg = 'Finding names that fit each job…'; drawNames();
-          try {
-            const jobs = [{ key: 'ceo', title: 'CEO', role: 'Chief executive: leads the whole team' }, ...W.team.map((t, i) => ({ key: String(i), title: t.title, role: t.role, department: t.department }))];
-            const r = await api('/api/names/suggest', 'POST', { themes: [...N.kinds], titles: [...N.picked, ...typedList()], jobs });
-            if (r.names.ceo) W.ceoName = r.names.ceo;
-            W.team.forEach((t, i) => { if (r.names[i]) t.name = r.names[i]; });
-            N.msg = r.source === 'ai' ? 'Done. Each name was chosen to fit the job. You can still change any of them below.' : 'Done, using a built-in list of names because the AI could not be asked. You can still change any of them below.';
-            N.busy = false; go(4);
-          } catch (e) { N.busy = false; N.msg = e.message; drawNames(); }
-        }) }, N.busy ? 'Working…' : 'Auto suggest names');
-        nameBox.replaceChildren(h('h2', { style: 'margin-top:0' }, 'Name your team after characters you like (optional)'),
-          h('p', { class: 'hint' }, 'Pick the kind of story. Then tick titles from the list, or type your own below. Auto suggest gives each person a name that fits their job.'),
-          h('div', { class: 'choice', role: 'group', 'aria-label': 'Kinds of story' }, themes.map((t) => h('button', { type: 'button', 'aria-pressed': String(N.kinds.has(t.id)), onclick: () => { if (N.kinds.has(t.id)) N.kinds.delete(t.id); else N.kinds.add(t.id); drawNames(); } }, h('b', {}, t.label)))),
-          ...themes.filter((t) => N.kinds.has(t.id)).map((t) => h('div', { style: 'margin-top:10px' }, h('b', {}, t.label), h('div', { class: 'choice', role: 'group', 'aria-label': `${t.label} titles`, style: 'margin-top:4px' }, t.titles.map((x) => h('button', { type: 'button', 'aria-pressed': String(N.picked.has(x)), onclick: () => { if (N.picked.has(x)) N.picked.delete(x); else N.picked.add(x); drawNames(); } }, x))))),
-          h('label', { class: 'f', style: 'margin-top:10px' }, 'Or type your own, separated by commas', h('input', { type: 'text', value: N.typed, placeholder: 'For example: Star Wars, The Matrix', 'aria-label': 'Your own titles, separated by commas', oninput: (e) => { N.typed = e.target.value; auto.disabled = !(N.kinds.size || typedList().length || N.picked.size) || N.busy; } })),
-          h('div', { class: 'kv', style: 'margin-top:8px' }, auto, h('span', { class: 'hint', role: 'status' }, `CEO: ${W.ceoName}`)),
-          N.msg ? h('p', { class: 'hint', role: 'status', style: 'margin:8px 0 0' }, N.msg) : null);
+        if (!hasPick()) { nameBox.replaceChildren(); return; }
+        nameBox.replaceChildren(h('div', { class: 'kv', style: 'margin:0 0 8px' }, h('button', { class: 'btn', disabled: NM.busy, onclick: applyNames }, NM.busy ? 'Working…' : 'Suggest the names again'), NM.msg ? h('span', { class: 'hint', role: 'status' }, NM.msg) : null));
       };
-      if (W.themes) drawNames(); else { nameBox.replaceChildren(h('p', { class: 'hint' }, 'Loading…')); api('/api/name-themes').then((t) => { W.themes = t; drawNames(); }).catch(() => nameBox.replaceChildren()); }
+      drawNames();
+      if (hasPick() && !NM.applied && !NM.busy && W.team.length) setTimeout(applyNames, 0);
       const err = h('p', { class: 'hint', style: 'color:var(--err)', role: 'alert' });
       return h('div', {}, h('h1', {}, 'Your team'), h('p', { class: 'sub-title' }, `${W.ceoName} will lead these people. Untick anyone you do not need and rename anyone you like. Their instructions and guardrails are already written, and saved as Markdown files you can edit later.`),
         nameBox,

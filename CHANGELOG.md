@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.104.1
+
+- Setup wizard: when no AI is installed yet, the install buttons appear once, at the top, and not again under each AI.
+
 ## 0.104.0
 
 - Library: **Notion**, through Notion's official hosted MCP server (`mcp.notion.com`), using an MCP token (Notion Business and Enterprise plans).

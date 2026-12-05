@@ -20,4 +20,7 @@ await check('closing the window or re-opening the step shows the real state, not
   assert.match(src, /c\.ready && !W\.tests\[id\]\?\.ok && W\.tests\[id\]\?\.state !== 'checking'/);
   assert.match(src, /onclick: \(\) => \{ close\(\); if \(after\) after\(\); else route\(\); \} \}, 'Close'\)/);
 });
+await check('the install buttons are not shown twice when none is installed', () => {
+  assert.match(src, /W\.nothingYet = !!getStartedCard/); assert.match(src, /isGh \|\| \(id !== 'gh' && W\.nothingYet\)/);
+});
 console.log('wizard checks passed'); process.exit(0);

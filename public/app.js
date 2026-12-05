@@ -3254,7 +3254,7 @@ async function openSetup(startAt = 0) {
           : ghSignIn(c, test),
         h('details', { style: 'margin-top:10px' }, h('summary', { class: 'hint' }, 'Prefer the terminal?'), h('p', { class: 'hint' }, 'Run this once, then press Check again:'), cmdBox(info.login),
           h('div', { class: 'kv', style: 'margin-top:8px' }, h('button', { class: 'btn', onclick: guard(test) }, 'I have signed in. Check again'))));
-      const terminal = isGh ? ghTerminal() : h('div', {}, c.cli.found ? null : h('div', {}, isGh ? null : h('div', { class: 'kv', style: 'margin-bottom:6px' }, installBtn(id, () => { refreshConns().then(() => go(1)); })), h('p', { class: 'hint' }, `${info.title.replace(' Code', '')} is not installed. ${isGh ? 'Install it:' : 'Or run it yourself:'}`), cmdBox(info.install)),
+      const terminal = isGh ? ghTerminal() : h('div', {}, c.cli.found ? null : h('div', {}, isGh || (id !== 'gh' && W.nothingYet) ? null : h('div', { class: 'kv', style: 'margin-bottom:6px' }, installBtn(id, () => { refreshConns().then(() => go(1)); })), h('p', { class: 'hint' }, `${info.title.replace(' Code', '')} is not installed. ${isGh ? 'Install it:' : (W.nothingYet ? 'Use the buttons at the top, or run it yourself:' : 'Or run it yourself:')}`), cmdBox(info.install)),
         c.cli.found ? h('div', { style: 'margin-bottom:10px' }, aiSignIn(c, test)) : null,
         h('p', { class: 'hint' }, c.cli.found ? 'Or sign in once in a terminal (Apiary then reuses that login):' : 'Sign in once in a terminal (Apiary then reuses that login):'), cmdBox(info.login),
         h('div', { class: 'kv', style: 'margin-top:10px' }, h('button', { class: 'btn primary', onclick: guard(test) }, 'I have signed in. Check again')));
@@ -3278,6 +3278,7 @@ async function openSetup(startAt = 0) {
       h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: guard(async () => { if (!S.account?.exists) { go(8); toast('One thing first: create your sign-in. The rest of setup can wait.', true); return; } await api('/api/settings', 'PUT', { onboardingDone: true }); S.onboardingDone = true; root.remove(); toast('You can run setup again from Settings → Setup guide'); if (cur() === '#/setup') location.hash = '#/projects'; }) }, 'Skip for now'), h('span', { style: 'flex:1' }), h('button', { class: 'btn primary big', onclick: () => go(1) }, 'Start setup'))),
     // 1 Connect AI
     () => {
+      W.nothingYet = !!getStartedCard(() => {});   // the card at the top already offers the installs, so the panels below do not repeat them
       const panels = ['claude', 'codex'].map((id) => connPanel(id, () => { cont.disabled = !okAI().length; }));
       const cont = h('button', { class: 'btn primary big', disabled: !okAI().length, onclick: () => go(2) }, 'Continue');
       // Detect what is already set up: anything that looks configured gets a real test right away.

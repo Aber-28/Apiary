@@ -1074,7 +1074,7 @@ function installOverlay(ids, after) {
         // the page underneath now knows the tools are installed, so it stops offering to install them
         try { if (after) after(); } catch { /* the overlay still works */ }
         next.replaceChildren(...ids.flatMap((i) => [h('p', { style: 'margin:10px 0 4px' }, h('b', {}, TOOLNAME[i]), ': sign in here, no terminal needed.'), (i === 'claude' || i === 'codex') ? (() => { const res = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' }); const w = h('div', {}, aiSignIn({ id: i }, async () => { res.className = 'hint'; res.textContent = 'Signed in. Testing the connection with a tiny request…'; let r; try { r = await api(`/api/connections/${i}/test`, 'POST', {}); } catch (e) { r = { ok: false, error: e.message }; } await refreshConns(); res.className = r.ok ? 'pill ok' : 'pill err'; res.style.whiteSpace = 'normal'; res.textContent = r.ok ? `✔ ${TOOLNAME[i]} works. You can close this window.` : `The test did not pass: ${r.error || 'unknown reason'}`; try { if (after) after(); } catch { /* ignore */ } }), res); return w; })() : cmdBox(CINFO[i].login), h('details', { style: 'margin-top:6px' }, h('summary', { class: 'hint' }, 'Prefer the terminal?'), cmdBox(CINFO[i].login))]), h('p', { class: 'hint' }, 'You can also use a web API key instead of signing in: open Connections.'));
-        actions.replaceChildren(h('button', { class: 'btn', onclick: close }, 'Close'), h('button', { class: 'btn primary', onclick: () => { close(); if (after) after(); else location.hash = `#/connections/${ids[0]}`; route(); } }, 'I have signed in. Check now')); return;
+        actions.replaceChildren(h('button', { class: 'btn', onclick: () => { close(); if (after) after(); else route(); } }, 'Close'), h('button', { class: 'btn primary', onclick: () => { close(); if (after) after(); else location.hash = `#/connections/${ids[0]}`; route(); } }, 'I have signed in. Check now')); return;
       }
     } catch { /* the page keeps trying */ }
     setTimeout(poll, 600);
@@ -3281,7 +3281,7 @@ async function openSetup(startAt = 0) {
       const panels = ['claude', 'codex'].map((id) => connPanel(id, () => { cont.disabled = !okAI().length; }));
       const cont = h('button', { class: 'btn primary big', disabled: !okAI().length, onclick: () => go(2) }, 'Continue');
       // Detect what is already set up: anything that looks configured gets a real test right away.
-      for (const [i, id] of ['claude', 'codex'].entries()) { const c = conn(id); if (!W.tests[id] && c.ready) panels[i].recheck(); else if (!W.tests[id]) W.tests[id] = { ok: false, error: '' }; }
+      for (const [i, id] of ['claude', 'codex'].entries()) { const c = conn(id); if (c.ready && !W.tests[id]?.ok && W.tests[id]?.state !== 'checking') panels[i].recheck(); else if (!W.tests[id]) W.tests[id] = { ok: false, error: '' }; }
       return h('div', {}, h('h1', {}, 'Connect your AI'), h('p', { class: 'sub-title' }, 'Connect at least one. Apiary checks what you already have set up; anything not signed in is explained below.'), getStartedCard(() => { refreshConns().then(() => go(1)); }) || h('span'), ...panels,
         h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => go(0) }, 'Back'), h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => go(3) }, 'Skip'), cont));
     },

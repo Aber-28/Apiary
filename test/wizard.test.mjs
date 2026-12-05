@@ -16,4 +16,8 @@ await check('the GitHub step button changes to Continue as soon as GitHub connec
 await check('after signing in, the install window runs the test and shows the result', () => {
   assert.match(src, /Testing the connection with a tiny request/); assert.match(src, /works\. You can close this window/);
 });
+await check('closing the window or re-opening the step shows the real state, not an old "Not connected"', () => {
+  assert.match(src, /c\.ready && !W\.tests\[id\]\?\.ok && W\.tests\[id\]\?\.state !== 'checking'/);
+  assert.match(src, /onclick: \(\) => \{ close\(\); if \(after\) after\(\); else route\(\); \} \}, 'Close'\)/);
+});
 console.log('wizard checks passed'); process.exit(0);

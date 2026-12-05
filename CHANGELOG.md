@@ -2,6 +2,7 @@
 
 ## 0.102.3
 
+- Closing the install window, or pressing "I have signed in", now refreshes the page, so it shows Connected (and not "Not connected" or "not installed"). The wizard re-tests anything that looks signed in.
 - After you sign in to Claude or Codex in the install window, Apiary now runs the connection test and shows the result (works, or why not), instead of staying on "Checking…".
 
 ## 0.102.2

@@ -96,3 +96,17 @@ export function pickName(department, taken = new Set()) {
   let i = 2; while (used.has(`nova ${i}`)) i++;
   return `Nova ${i}`;
 }
+
+// ---- naming themes: the person picks a kind of story and some titles, and the team is named after their characters ----
+// `titles` are what the person can tick. `names` are character names used when the AI is not available to match roles.
+export const NAME_THEMES = {
+  comics: { label: 'Comics', titles: ['Marvel', 'DC', 'Asterix', 'Tintin', 'Peanuts', 'Calvin and Hobbes', 'Garfield', 'Watchmen', 'Sin City', 'The Walking Dead', 'Saga', 'Hellboy', 'Spawn', 'Invincible', 'Archie', 'Dilbert', 'Lucky Luke', 'The Smurfs', 'Judge Dredd', 'Fables'],
+    names: ['Asterix', 'Obelix', 'Tintin', 'Snowy', 'Captain Haddock', 'Professor Calculus', 'Garfield', 'Charlie Brown', 'Snoopy', 'Lucy', 'Calvin', 'Hobbes', 'Dilbert', 'Lucky Luke', 'Papa Smurf', 'Judge Dredd', 'Hellboy', 'Archie', 'Veronica', 'Dogbert'] },
+  films: { label: 'Films', titles: ['Star Wars', 'The Matrix', 'Lord of the Rings', 'Alien', 'Back to the Future', 'Indiana Jones', 'The Godfather', 'Blade Runner', 'Jurassic Park', 'Star Trek', 'Top Gun', 'Casablanca', 'Pulp Fiction', 'Ghostbusters', 'Harry Potter', 'Rocky', 'The Princess Bride', 'Toy Story', 'Dune', 'Ocean\'s Eleven'],
+    names: ['Neo', 'Trinity', 'Morpheus', 'Ripley', 'Yoda', 'Leia', 'Gandalf', 'Aragorn', 'Marty', 'Doc Brown', 'Indiana', 'Vito', 'Deckard', 'Maverick', 'Rocky', 'Spock', 'Kirk', 'Atticus', 'Hermione', 'Westley'] },
+  cartoons: { label: 'Cartoons', titles: ['The Simpsons', 'Looney Tunes', 'Tom and Jerry', 'Scooby-Doo', 'The Flintstones', 'Futurama', 'Rick and Morty', 'Adventure Time', 'SpongeBob', 'Pink Panther', 'Dexter\'s Laboratory', 'Courage the Cowardly Dog', 'The Jetsons', 'Animaniacs', 'Gravity Falls', 'Avatar: The Last Airbender', 'Family Guy', 'Phineas and Ferb', 'Wallace and Gromit', 'Peppa Pig'],
+    names: ['Homer', 'Lisa', 'Bugs', 'Daffy', 'Tweety', 'Scooby', 'Velma', 'Fred', 'Wilma', 'Fry', 'Leela', 'Bender', 'Jake', 'Finn', 'Patrick', 'Dexter', 'Pinky', 'Brain', 'Gromit', 'Perry'] },
+  manga: { label: 'Manga', titles: ['One Piece', 'Naruto', 'Dragon Ball', 'Attack on Titan', 'Death Note', 'Fullmetal Alchemist', 'My Hero Academia', 'Bleach', 'Demon Slayer', 'Fairy Tail', 'Hunter x Hunter', 'Cowboy Bebop', 'Neon Genesis Evangelion', 'Sailor Moon', 'Jujutsu Kaisen', 'Spy x Family', 'Chainsaw Man', 'Berserk', 'Slam Dunk', 'Doraemon'],
+    names: ['Luffy', 'Zoro', 'Nami', 'Naruto', 'Sasuke', 'Kakashi', 'Goku', 'Vegeta', 'Eren', 'Levi', 'Light', 'Edward', 'Alphonse', 'Deku', 'Ichigo', 'Tanjiro', 'Gon', 'Spike', 'Shinji', 'Doraemon'] },
+};
+export const themeNames = (ids) => [...new Set([].concat(ids || []).flatMap((id) => NAME_THEMES[id]?.names || []))];

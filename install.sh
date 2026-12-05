@@ -88,7 +88,7 @@ if [ "$LAN" = yes ]; then
   fi
   NAME=$(clean_name "$NAME")
   if [ -n "$NAME" ] && ! printf '%s' "$NAME" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$'; then echo "That does not look like a host name, so it was skipped: $NAME" >&2; NAME=""; fi
-  [ -n "$NAME" ] && export APIARY_ALLOWED_HOSTS="$NAME"
+  if [ -n "$NAME" ]; then export APIARY_ALLOWED_HOSTS="$NAME"; mkdir -p "$DATA"; printf '%s\n' "$NAME" >"$DATA/host-name"; fi
 fi
 
 # Start it: as a service (starts at every login and restarts itself) when systemd is available, else in the background.
@@ -119,7 +119,7 @@ fi
 echo "✔ Apiary is running$([ "$started" = service ] && echo ' (as a service: it starts by itself and restarts if it stops)')."
 if [ "$LAN" = yes ]; then
   if "$APIARY" user 2>/dev/null | grep -q 'is on'; then echo; echo "Open it from your other device and sign in with your username and password:"; "$APIARY" token | grep -E '^http' | sed -E 's#/\?token=.*#/#'; echo; echo "(Backup: the private link below also works. It contains an access token, so keep it to yourself.)"; else echo; echo "Open it from your other device with this private link (it contains your access token, so keep it to yourself):"; fi
-  [ -n "$NAME" ] && echo "By name:  http://$NAME:$PORT/   (behind a reverse proxy with HTTPS, use the address your proxy gives you; it must pass on the Host header)"
+  [ -n "$NAME" ] && echo "(The links above start with $NAME. Behind a reverse proxy with HTTPS, use your proxy's address instead; it must pass on the Host header.)"
   "$APIARY" token | grep -E '^http' || echo "  (run: $APIARY token)"
   echo "If the page does not open, the firewall may block port $PORT (for example: sudo ufw allow $PORT/tcp)."
 else

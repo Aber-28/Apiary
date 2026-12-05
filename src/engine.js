@@ -53,6 +53,7 @@ import { SupportMethods } from './engine/support.js';
 import { MeetingMethods } from './engine/meetings.js';
 import { SecretMethods } from './engine/secrets.js';
 import { UnblockMethods } from './engine/unblock.js';
+import { NamingMethods } from './engine/naming.js';
 
 const ENV_LIMITS = {
   maxDepth: Number(process.env.APIARY_MAX_DEPTH || 2),     // lead = depth 0
@@ -2704,5 +2705,5 @@ function useMethods(target, ...sources) {
     Object.defineProperty(target.prototype, k, Object.getOwnPropertyDescriptor(src.prototype, k));
   }
 }
-useMethods(Engine, SupportMethods, MeetingMethods, SecretMethods, UnblockMethods);
+useMethods(Engine, SupportMethods, MeetingMethods, SecretMethods, UnblockMethods, NamingMethods);
 

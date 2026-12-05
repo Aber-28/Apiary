@@ -23,3 +23,7 @@ Each question offers suggested answers. You can **pick several**, and you can **
 ## The CEO leads every project
 
 From version 0.13 your CEO leads every new project and task by default. He does the work himself or hands it to the specialists he created, and the secrets you give him work in all his projects. You can pick someone else as **Responsible** for a project at any time, and projects made before this change keep whoever was responsible.
+
+## Naming your team after characters
+
+On the Your team step you can name everyone after stories you like. Pick comics, films, cartoons or manga, tick titles from the list of 20 (or type your own, separated by commas), and press **Auto suggest names**. The CEO and each team member get a character whose name fits their job. You can change any name afterwards. If the AI cannot be asked, Apiary uses a built-in list of names for the kinds you picked.

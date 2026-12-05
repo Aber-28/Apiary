@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.103.0
+
+- Name your team after characters you like: on the wizard's Your team step, pick comics, films, cartoons or manga, tick titles from a list of 20 (or type your own, separated by commas), and press Auto suggest. The CEO and each team member get a name that fits their job. Without a working AI it falls back to a built-in list.
+- With a host name set at install, `apiary token` and the installer print links that start with it, token included, so one click opens the page. The name is also saved in the data folder.
+
 ## 0.102.3
 
 - Closing the install window, or pressing "I have signed in", now refreshes the page, so it shows Connected (and not "Not connected" or "not installed"). The wizard re-tests anything that looks signed in.

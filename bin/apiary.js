@@ -60,7 +60,10 @@ function savedToken() { try { return process.env.APIARY_TOKEN || readFileSync(pa
 function lanLinks(token = process.env.APIARY_TOKEN, force = false) {
   if (!token || (!force && (process.env.APIARY_HOST || '127.0.0.1') === '127.0.0.1')) return [];
   const ips = Object.values(networkInterfaces()).flat().filter((i) => i && i.family === 'IPv4' && !i.internal).map((i) => i.address);
-  return ips.map((ip) => `http://${ip}:${process.env.APIARY_PORT || 7777}/?token=${token}`);
+  // a host name chosen at install time (or in APIARY_ALLOWED_HOSTS) comes first, so the link can be opened as it is
+  let names = String(process.env.APIARY_ALLOWED_HOSTS || '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!names.length) { try { names = readFileSync(path.join(process.env.APIARY_HOME || path.join(homedir(), '.apiary'), 'host-name'), 'utf8').split(/[\s,]+/).filter(Boolean); } catch { /* none chosen */ } }
+  return [...names, ...ips].map((h) => `http://${h}:${process.env.APIARY_PORT || 7777}/?token=${token}`);
 }
 
 async function api(path, method = 'GET', body) {

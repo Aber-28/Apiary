@@ -72,7 +72,7 @@ sudo firewall-cmd --add-port=7777/tcp --permanent && sudo firewall-cmd --reload 
 
 For the systemd service, change the `ExecStart` line to `ExecStart=%h/.local/bin/apiary start --lan`, then `systemctl --user daemon-reload && systemctl --user restart apiary`. Run `apiary token` to get the link.
 
-To use a name instead of an IP address (for example `my-server.lan`), add `APIARY_ALLOWED_HOSTS=my-server.lan`. Another port: `apiary start --lan --port 8080`.
+To use a name instead of an IP address (for example `my-server.lan`), run the installer with `--name=my-server.lan` (it also asks), or add `APIARY_ALLOWED_HOSTS=my-server.lan` yourself. `apiary service install` keeps that variable in the service file. Another port: `apiary start --lan --port 8080`.
 
 {% hint style="danger" %}
 Anyone with the link can run commands on that machine as your user. Keep it private and only use it on a network you trust. If it leaves your home network, put it behind HTTPS (for example a reverse proxy or a VPN such as WireGuard or Tailscale). See [Security](../reference/security.md).

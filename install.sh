@@ -2,6 +2,7 @@
 # Apiary installer: installs Apiary, starts it, and tells you where to open it.
 #   curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/main/install.sh | bash
 # Options (after `bash -s --`):  --lan  reachable from other devices on your network (with an access token)
+#   --name=apiary.example.com   the address you will type to reach it (a host name, such as one behind your reverse proxy)
 #                                --local  only this computer     --no-service  do not run it as a service
 set -euo pipefail
 REPO="${APIARY_REPO:-https://github.com/Aber-28/Apiary.git}"
@@ -9,8 +10,8 @@ DIR="${APIARY_DIR:-$HOME/.local/share/apiary}"
 BIN="${APIARY_BIN:-$HOME/.local/bin}"
 DATA="${APIARY_HOME:-$HOME/.apiary}"
 PORT="${APIARY_PORT:-7777}"
-LAN=""; SERVICE=1
-for a in "$@"; do case "$a" in --lan) LAN=yes ;; --local) LAN=no ;; --no-service) SERVICE=0 ;; esac; done
+LAN=""; SERVICE=1; NAME=""
+for a in "$@"; do case "$a" in --lan) LAN=yes ;; --local) LAN=no ;; --no-service) SERVICE=0 ;; --name=*) NAME="${a#--name=}"; LAN=${LAN:-yes} ;; esac; done
 
 # git, curl and Node.js 20+ are needed. On Debian/Ubuntu the installer can fetch them for you (it asks first).
 nodeok() { command -v node >/dev/null 2>&1 && [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ]; }
@@ -77,6 +78,18 @@ if [ "$LAN" = yes ] && { : </dev/tty; } 2>/dev/null && ! "$APIARY" user 2>/dev/n
   esac
 fi
 
+# A host name (FQDN) to reach it by, if you use one instead of the IP address. Apiary only answers to names it knows.
+clean_name() { printf '%s' "$1" | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#:[0-9]+$##; s/[[:space:]]//g'; }
+if [ "$LAN" = yes ]; then
+  if [ -z "$NAME" ] && [ -f "$UNIT" ]; then NAME=$(grep -o 'APIARY_ALLOWED_HOSTS=[^"]*' "$UNIT" | head -1 | cut -d= -f2); fi   # keep what was chosen before
+  if [ -z "$NAME" ] && { : </dev/tty; } 2>/dev/null; then
+    printf '\nWill you reach it by a host name, such as apiary.example.com (for example behind a reverse proxy)?\nType the name, or press Enter to use the IP address: ' >/dev/tty; read -r NAME </dev/tty || NAME=""
+  fi
+  NAME=$(clean_name "$NAME")
+  if [ -n "$NAME" ] && ! printf '%s' "$NAME" | grep -Eq '^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$'; then echo "That does not look like a host name, so it was skipped: $NAME" >&2; NAME=""; fi
+  [ -n "$NAME" ] && export APIARY_ALLOWED_HOSTS="$NAME"
+fi
+
 # Start it: as a service (starts at every login and restarts itself) when systemd is available, else in the background.
 started=""
 if [ "$SERVICE" = 1 ] && command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
@@ -105,6 +118,7 @@ fi
 echo "✔ Apiary is running$([ "$started" = service ] && echo ' (as a service: it starts by itself and restarts if it stops)')."
 if [ "$LAN" = yes ]; then
   if "$APIARY" user 2>/dev/null | grep -q 'is on'; then echo; echo "Open it from your other device and sign in with your username and password:"; "$APIARY" token | grep -E '^http' | sed -E 's#/\?token=.*#/#'; echo; echo "(Backup: the private link below also works. It contains an access token, so keep it to yourself.)"; else echo; echo "Open it from your other device with this private link (it contains your access token, so keep it to yourself):"; fi
+  [ -n "$NAME" ] && echo "By name:  http://$NAME:$PORT/   (behind a reverse proxy with HTTPS, use the address your proxy gives you; it must pass on the Host header)"
   "$APIARY" token | grep -E '^http' || echo "  (run: $APIARY token)"
   echo "If the page does not open, the firewall may block port $PORT (for example: sudo ufw allow $PORT/tcp)."
 else

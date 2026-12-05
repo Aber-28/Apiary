@@ -27,6 +27,7 @@ export function unitText({ lan = false } = {}) {
     `Environment=${q('PATH=' + (process.env.PATH || '/usr/local/bin:/usr/bin:/bin'))}`];
   if (process.env.APIARY_HOME) lines.push(`Environment=${q('APIARY_HOME=' + process.env.APIARY_HOME)}`);
   if (process.env.APIARY_PORT) lines.push(`Environment=${q('APIARY_PORT=' + process.env.APIARY_PORT)}`);
+  if (process.env.APIARY_ALLOWED_HOSTS) lines.push(`Environment=${q('APIARY_ALLOWED_HOSTS=' + process.env.APIARY_ALLOWED_HOSTS)}`);
   lines.push('', '[Install]', 'WantedBy=default.target', '');
   return lines.join('\n');
 }

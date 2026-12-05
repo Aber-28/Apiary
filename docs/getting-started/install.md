@@ -45,7 +45,7 @@ The script checks Node and git, clones Apiary to `~/.local/share/apiary`, links 
 
 - It asks: *will you open Apiary from another device?* Answer **y** when Apiary is on a server or VM and you use a browser on another computer. The installer then offers to create a username and password for signing in from the other device. Without one you get a private link that contains your access token.
 - With systemd it runs Apiary as a **service**: it starts at login and restarts itself. Without systemd it runs in the background for now.
-- Options (after `bash -s --`): `--lan` (reachable from other devices, with a token), `--local` (only this computer), `--no-service`.
+- Options (after `bash -s --`): `--lan` (reachable from other devices, with a token), `--local` (only this computer), `--no-service`. `--name=apiary.example.com` (the host name you will type to reach it; the installer also asks for it when you choose other devices, and Enter keeps the IP address). The name is saved in the service, so it survives updates and restarts. Behind a reverse proxy with HTTPS, pass on the `Host` header so the name matches.
 - Run it again any time to update, or to switch between local and network access.
 
 ```bash

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.102.1
+
+- The installer asks for the host name (FQDN) you will reach Apiary by, or takes `--name=apiary.example.com`, and saves it in the service so Apiary accepts that name. Enter keeps the IP address.
+
 ## 0.102.0
 
 - Work that was in progress when Apiary restarted now carries on by itself (twice at most), or is marked blocked with a clear reason. It no longer looks busy forever.

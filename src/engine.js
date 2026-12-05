@@ -52,6 +52,7 @@ import { ToolInstaller } from './tools.js';
 import { SupportMethods } from './engine/support.js';
 import { MeetingMethods } from './engine/meetings.js';
 import { SecretMethods } from './engine/secrets.js';
+import { UnblockMethods } from './engine/unblock.js';
 
 const ENV_LIMITS = {
   maxDepth: Number(process.env.APIARY_MAX_DEPTH || 2),     // lead = depth 0
@@ -59,10 +60,11 @@ const ENV_LIMITS = {
   maxRounds: Number(process.env.APIARY_MAX_ROUNDS || 4),   // delegate/report cycles per turn
   maxPeerMessages: Number(process.env.APIARY_MAX_PEER_MESSAGES || 30), // agent-to-agent messages per project
   maxRetries: Number(process.env.APIARY_MAX_RETRIES || 2),  // retries of a stuck or briefly failing run
+  unblockTries: Number(process.env.APIARY_UNBLOCK_TRIES ?? 1), // extra rounds that ask for a different approach with the most capable model
 };
 const PROVIDER_LABEL = { claude: 'Claude', codex: 'Codex', mock: 'The test agent' };
 const abortError = () => Object.assign(new Error('stopped'), { name: 'AbortError' });
-const LIMIT_RANGE = { maxDepth: [0, 4], maxAgents: [1, 40], maxRounds: [0, 10], maxPeerMessages: [0, 200], maxRetries: [0, 5] };
+const LIMIT_RANGE = { maxDepth: [0, 4], maxAgents: [1, 40], maxRounds: [0, 10], maxPeerMessages: [0, 200], maxRetries: [0, 5], unblockTries: [0, 3] };
 const STOP_WORDS = new Set(['this', 'that', 'with', 'from', 'task', 'agent', 'helper', 'work', 'check', 'does', 'make', 'into', 'your', 'their', 'good', 'what', 'when', 'will', 'have', 'been', 'about', 'only', 'the', 'and']);
 const SPAWN_RE = /```apiary-spawn\s*([\s\S]*?)```/g;
 const SEND_RE = /```apiary-send\s*([\s\S]*?)```/g;
@@ -79,6 +81,8 @@ const STATUS_RE = /```apiary-status\s*([\s\S]*?)```/g;
 export const STATUS_STATES = ['done', 'working', 'blocked', 'needs-you'];
 // The AI telling us the model itself is unknown, retired or not allowed for this account.
 export const MODEL_GONE_RE = /(?:unknown|invalid|unsupported|unrecognized|retired|deprecated|discontinued) model|model[^.\n]{0,60}(?:not found|does not exist|doesn't exist|is not available|not supported|no longer (?:available|supported)|has been (?:retired|deprecated)|does not have access|not allowed)|model_not_found|you do not have access to (?:the )?model/i;
+// Words that mean a teammate's objection is about safety, so the work really should stop and ask.
+const RISKY_RE = /\b(delet\w*|destroy\w*|wipe\w*|erase\w*|drop (?:table|database)|irreversib\w*|data loss|production|prod\b|secrets?|credentials?|passwords?|private key|unsafe|dangerous|security|malware|illegal|force[- ]push|rm -rf|format(?:ting)? (?:the )?(?:disk|drive))\b/i;
 const clean4000 = (t) => String(t ?? '').trim().slice(0, 4000);
 // A reply that says the work is stuck is not a finished job.
 export const looksBlocked = (text) => /^\W*(blocked|stuck|not started|failed|cannot|can't|can not|unable to|waiting (?:for|on))\b/i.test(String(text || ''));
@@ -139,6 +143,7 @@ export class Engine extends EventEmitter {
     this.aiLogin = new AiLogin({ onChange: (st) => { if (st.state === 'done') this.connections._cache.clear(); this.emit('event', { type: 'ai-login', provider: st.provider }); } });
     this.tasks = new Tasks(store);
     this.tasks.backfill();
+    this.tasks.onBlocked = (t) => this._explainBlocked(t);
     this.finishAsking = new Set();
     this.curTask = new Map();   // agent id -> the task it is working on right now
     this.tickets = new Tickets(store);
@@ -157,6 +162,7 @@ export class Engine extends EventEmitter {
     // ...so their Telegram messages lose the buttons too (shortly, once the vault and Telegram are ready)
     for (const r of expired) this.telegram?.settleLater(r);
     this._afterRestart();
+    if (!process.env.APIARY_NO_RESUME) this._resumeStranded();
     try { this.archiveMessages(); } catch { /* best effort */ }
     setInterval(() => { try { this.archiveMessages(); } catch { /* best effort */ } }, 6 * 3600e3).unref?.();
   }
@@ -1335,7 +1341,8 @@ export class Engine extends EventEmitter {
   }
   async _runRecovering(agent, ctl, { prompt, system, approval, runner, images = [] }) {
     const retryMs = Number(process.env.APIARY_RETRY_MS || 3000), stuckMs = Number(process.env.APIARY_STUCK_MS || 20 * 60 * 1000);
-    const maxRetries = this.limits.maxRetries ?? 2;
+    const maxRetries = this.limits.maxRetries ?? 2, maxUnblock = this.limits.unblockTries ?? 1;
+    let unblocks = 0;
     const label = (id) => PROVIDER_LABEL[id] || id;
     let cur = agent, attempt = 0, retries = 0, escalations = 0, switched = false, extra = null, modelDropped = false; const tried = [];
     for (;;) {
@@ -1348,7 +1355,7 @@ export class Engine extends EventEmitter {
       try {
         const run = cur.provider === agent.provider ? runner : providers.pick(cur);
         const res = await run.run({
-          agent: cur, prompt, system: cur.switchedFrom && this.handoverOn ? system + this.handover.switchNote(agent.id, label(cur.switchedFrom)) : system, images, dirs: [...this.repos.dirsFor(agent), ...this._projectDirs(agent), ...(this.handoverOn ? [this.handover.dir] : []), ...(images.length ? [this.images.dir] : [])], signal: rctl.signal, approval: bridge, connectors: this._connectorsFor(agent),
+          agent: cur, prompt: cur.hint ? `${prompt}\n\n${cur.hint}` : prompt, system: cur.switchedFrom && this.handoverOn ? system + this.handover.switchNote(agent.id, label(cur.switchedFrom)) : system, images, dirs: [...this.repos.dirsFor(agent), ...this._projectDirs(agent), ...(this.handoverOn ? [this.handover.dir] : []), ...(images.length ? [this.images.dir] : [])], signal: rctl.signal, approval: bridge, connectors: this._connectorsFor(agent),
           history: agent.history || [], conn: cur.method === 'api' ? this.connections.get(cur.provider) : null,
           onText: (text) => { ping(); const room = this.msgRoom.get(agent.id); this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text), ...(room ? { room } : {}) }); },
           onActivity: (text) => { ping(); this.emit('event', { type: 'activity', agentId: agent.id, text }); },
@@ -1380,7 +1387,16 @@ export class Engine extends EventEmitter {
           await new Promise((r, j) => { const t = setTimeout(r, retryMs * retries); ctl.signal.addEventListener('abort', () => { clearTimeout(t); j(abortError()); }, { once: true }); });
           cur = { ...cur, attempt }; continue;
         }
-        // 2. a limit, a lost login or a repeated failure: hand this step to the other AI
+        // 2. the same kind of failure again: ask for a different approach, from the most capable model
+        if ((kind === 'other' || kind === 'stuck') && unblocks < maxUnblock && !this.stopped.has(agent.id)) {
+          unblocks++;
+          const strong = agent.provider === 'mock' ? '' : suggestModel({ provider: cur.provider, complexity: 'heavy', models: this._modelList(cur.provider) }).model || '';
+          const hint = `The previous attempt did not work (${why}). Do not repeat the same approach. Work out another way to reach the same goal, and if there really is none, say exactly what is missing and what the person needs to do.`;
+          this._msg(agent, { role: 'system', text: `That did not work, so ${agent.name} is trying a different way${strong ? ` with a more capable model (${strong})` : ''}.` });
+          this._log(agent, `↪ trying a different way${strong ? ` with ${strong}` : ''}`); tried.push('tried a different approach');
+          cur = { ...cur, attempt, model: strong || cur.model, sessionId: null, hint }; continue;
+        }
+        // 3. a limit, a lost login or a repeated failure: hand this step to the other AI
         const alt = !switched ? this._alternate(agent) : null;
         if (alt && (kind !== 'other')) {
           switched = true; cur = { ...agent, provider: alt, method: this.resolveMethod(alt), sessionId: null, model: '', switchedFrom: agent.provider, attempt };
@@ -1388,7 +1404,7 @@ export class Engine extends EventEmitter {
           this._log(agent, `↪ switching to ${alt} for this step`);
           continue;
         }
-        // 3. nothing worked: put it to you, in plain words
+        // 4. nothing worked: put it to you, in plain words
         if (escalations >= 2 || this.stopped.has(agent.id)) throw e;
         escalations++;
         const r = await this._ask(agent, {
@@ -1396,7 +1412,7 @@ export class Engine extends EventEmitter {
           detail: `What happened: ${why}.\nWhat Apiary tried: ${tried.join('; ')}${retries ? `; retried ${retries} time${retries > 1 ? 's' : ''}` : ''}${switched ? '; handed the step to the other AI' : ''}.\n${kind === 'limit' ? 'Usually this clears when the limit resets. ' : kind === 'auth' ? 'Sign in again on the Connections page, then try again. ' : ''}Choose "Try again" to run the step once more, or "Give up" to stop here and tell the team.`,
         });
         if (r.decision !== 'approve') throw Object.assign(new Error(`${this._failWords(kind, label(cur.provider))}; you chose to stop. ${why}`), { handled: true });
-        retries = 0; switched = false; cur = { ...agent, attempt, humanOk: true };
+        retries = 0; unblocks = 0; switched = false; cur = { ...agent, attempt, humanOk: true };
       } finally {
         clearTimeout(idle); ctl.signal.removeEventListener('abort', onAbort);
         if (bridge && bridge !== approval) this.endApprovalBridge(bridge);
@@ -1829,16 +1845,46 @@ export class Engine extends EventEmitter {
     const last = (t.log || []).at(-1)?.text || '', reason = (/to Blocked:\s*([\s\S]*)$/.exec(last)?.[1] || t.reason || '').trim();
     const kids = this.tasks.children(t).filter((k) => k.status !== 'done');
     const asks = Object.values(this.store.data.approvals).filter((r) => r.status === 'pending' && (r.agentId === who?.id || (t.project && r.projectId === t.project)));
-    const ask = (why, steps) => ({ why, steps });
+    // what Apiary already tried on its own, from the task's own history
+    const tried = (t.log || []).map((l) => l.text).filter((x) => /Trying again|different way|takes over|carrying on|restarted|Went ahead despite/i.test(x)).slice(-4);
+    const carry = 'Then open this task and press "Ask the agent to carry on".';
+    const ask = (why, steps, known = true) => ({ why, steps, tried, known });
     if (!who) return ask('Nobody is assigned to this task, so nobody can work on it.', ['Open the task and choose who does it (the "Responsible" list).', 'Press "Start work on this task".']);
     if (asks.length) return ask(`${name} is waiting for your answer: "${asks[0].title}".`, ['Open Approvals (or the project chat, where the question also appears).', 'Read the request.', 'Press Approve, or Deny if you do not want it. The work carries on right after.']);
-    if (/usage limit|credit|quota|rate.?limit|too many requests/i.test(reason)) return ask(`The AI behind ${name} has run out of credits or reached its limit.`, [`Use the "AI" dropdown in ${name}'s chat header to switch to the other AI (Claude or Codex).`, 'Or wait until the limit clears, or add credits with your AI provider.', 'Then open this task and press "Ask the agent to carry on".']);
-    if (/not signed in|log ?in|unauthori[sz]ed|authenticat/i.test(reason)) return ask(`The AI behind ${name} is signed out.`, ['Open Connections and sign in to that AI again.', 'Then open this task and press "Ask the agent to carry on".']);
-    if (/vault.*locked|locked.*vault/i.test(reason)) return ask('The secrets vault is locked, and this task needs a secret.', ['Open Secrets and unlock the vault.', 'Then open this task and press "Ask the agent to carry on".']);
-    if (/update is waiting|new messages are held/i.test(reason)) return ask('An Apiary update was waiting for work to finish, so the request was held.', ['Let the update install (Settings, Updates).', 'Then open this task and press "Start work on this task".']);
-    if (/^stopped$/i.test(reason)) return ask(`The work was stopped (by you, an update or a restart).`, ['Open this task and press "Ask the agent to carry on" to continue it.']);
+    const KNOWN = [
+      [/usage limit|credit|quota|rate.?limit|too many requests/i, `The AI behind ${name} has run out of credits or reached its limit.`, [`Use the "AI" dropdown in ${name}'s chat header to switch to the other AI (Claude or Codex).`, 'Or wait until the limit clears, or add credits with your AI provider.', carry]],
+      [/not signed in|log ?in|unauthori[sz]ed|authenticat|401\b/i, `The AI behind ${name} is signed out.`, ['Open Connections and sign in to that AI again.', carry]],
+      [/vault.*locked|locked.*vault/i, 'The secrets vault is locked, and this task needs a secret.', ['Open Secrets and unlock the vault.', carry]],
+      [/update is waiting|new messages are held/i, 'An Apiary update was waiting for work to finish, so the request was held.', ['Let the update install (Settings, Updates).', 'Then open this task and press "Start work on this task".']],
+      [/^stopped$/i, 'The work was stopped (by you, an update or a restart).', ['Open this task and press "Ask the agent to carry on" to continue it.']],
+      [/restarted/i, 'Apiary was restarted while this was being worked on, and carrying on by itself did not finish it.', ['Open this task and read the history to see how far it got.', carry]],
+      [/no AI is signed in/i, 'Apiary restarted and no AI is signed in, so nothing can work on this.', ['Open Connections and sign in to Claude or Codex.', 'Then open this task and press "Start work on this task".']],
+      [/ENOSPC|no space left|disk (?:is )?full/i, 'The computer ran out of disk space.', ['Free some space (for example empty old backups under Settings, Backups).', carry]],
+      [/EACCES|permission denied|EPERM/i, `${name} was not allowed to change a file or folder.`, ['Check that the project folder belongs to the user that runs Apiary.', 'Or give the helper more access on its page (Access).', carry]],
+      [/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|network|fetch failed|could not be reached/i, 'The computer could not reach the internet or the service the task needs.', ['Check that the machine is online.', 'If it is a website or service of yours, check that it is running.', carry]],
+      [/overloaded|\b50[234]\b/i, 'The AI service is overloaded right now.', ['Wait a few minutes.', carry]],
+      [/not a git repo|git repository|merge conflict|conflict/i, 'The work could not be combined with the rest of the project (a file was changed in two places).', ['Open the project page and look at the Changes section.', 'Ask the agent to carry on: it will try to resolve the conflict.']],
+      [/model.*(?:not found|not available|does not exist)|unknown model/i, 'The AI model this helper uses is not available any more.', [`Open ${name}'s page and pick another model (or "Default").`, carry]],
+      [/timed? ?out|no sign of life|stopped responding/i, `${name} stopped responding for a long time.`, ['Open this task and press "Ask the agent to carry on".', 'If it happens again, ask in chat for a smaller first step.']],
+      [/needs you/i, `${name} needs something only you can give.`, ['Open this task and read the last message from the helper: it says what it needs.', 'Reply in the box on the task page, then press "Ask the agent to carry on".']],
+    ];
+    for (const [re, why, steps] of KNOWN) if (re.test(reason)) return ask(why, steps);
     if (kids.length) return ask(`It is waiting for ${kids.map((k) => k.code).join(', ')} to finish first.`, ['Open the waiting task(s) and see what they need.', 'This task continues by itself when they are done.']);
-    return ask(reason ? `${name} stopped: ${reason}` : `${name} stopped and did not say why.`, ['Open this task and read the conversation to see what happened.', `Tell ${name} what to do next in the box on the task page, or press "Ask the agent to carry on".`, 'If the work is no longer needed, move the task to Done or delete it.']);
+    // not a cause we know: use the plain-words explanation written when the task got stuck, if there is one
+    if (t.plain?.why) return { why: t.plain.why, steps: t.plain.steps?.length ? t.plain.steps : ['Open this task and read the history.', `Tell ${name} what to do next in the box on the task page.`], tried, known: false };
+    return ask(reason ? `${name} stopped: ${reason}` : `${name} stopped and did not say why.`, ['Open this task and read the conversation to see what happened.', `Tell ${name} what to do next in the box on the task page, or press "Ask the agent to carry on".`, 'If the work is no longer needed, move the task to Done or delete it.'], false);
+  }
+  // When a task gets stuck for a reason Apiary does not know, one short AI call turns the technical message into plain words and steps.
+  async _explainBlocked(t) {
+    if (process.env.APIARY_NO_EXPLAIN || this.stuckHelp(t).known || !this.available.some((p) => p.id !== 'mock')) return;
+    const reason = String(t.reason || '').slice(0, 600), stamp = t.updatedAt;
+    try {
+      const out = await this._oneShot('You explain to a non-technical person why a piece of computer work stopped. Reply with JSON only: {"why":"one or two short plain sentences","steps":["3 to 5 short numbered actions the person can do, in order"]}. No jargon, no code, no file paths, no error codes. If you are not sure of the cause, say so honestly and make the steps about finding out.', `Task: ${t.title}\nWhat the helper reported when it stopped:\n${reason}`);
+      const m = /\{[\s\S]*\}/.exec(out || ''); if (!m) return;
+      const j = JSON.parse(m[0]); const why = String(j.why || '').trim().slice(0, 400), steps = (Array.isArray(j.steps) ? j.steps : []).map((x) => String(x).trim().slice(0, 200)).filter(Boolean).slice(0, 6);
+      const cur = this.tasks.all[t.id]; if (!why || !cur || cur.status !== 'blocked' || cur.updatedAt !== stamp) return;
+      cur.plain = { why: this._redact(why), steps: steps.map((x) => this._redact(x)) }; this.store.save();
+    } catch { /* the plain message is a bonus; the standard one still shows */ }
   }
 
 
@@ -2318,9 +2364,11 @@ export class Engine extends EventEmitter {
       this.audit.add('task', { actor: lead.name, project: this._pname(lead), action: `handed ${task.code} to ${worker.name}`, detail: clipText(a.task, 100) });
     }
     this._say(lead, worker, `Got it, ${lead.name}. I'll take ${task.code}: ${clipText(a.task, 120)}`);
-    const finish = (text) => {
+    const finish = (text, st = null) => {
       this.waitingOn.get(lead.id)?.delete(worker.id);
-      const ok = !looksBlocked(text);
+      // what the helper said about its own state is trusted over guessing from the first words of the reply
+      const ok = st ? !(st.state === 'blocked' || st.state === 'needs-you') : !looksBlocked(text);
+      if (!ok && st?.reason) text = `${st.state === 'needs-you' ? 'Needs you' : 'Blocked'}: ${st.reason}\n\n${text || ''}`.trim();
       this._say(lead, worker, ok ? `Done with ${task.code}. Handing it back to ${lead.name}.` : `I am stuck on ${task.code}, ${lead.name}: ${clipText(String(text || '').replace(/\s+/g, ' '), 140)}`);
       try { this.tasks.update(task.id, { status: ok ? 'done' : 'blocked', reason: ok ? '' : clipText(text, 160) }, ok ? worker.name : 'Apiary'); if (ok) this.audit.add('task', { actor: worker.name, project: this._pname(lead), action: `closed ${task.code}`, detail: this.tasks.all[task.id]?.closure || '' }); } catch { /* task removed meanwhile */ }
       return { kind: 'report', name: worker.name, code: task.code, text };
@@ -2332,7 +2380,10 @@ export class Engine extends EventEmitter {
       if (this.stopped.has(lead.id)) throw Object.assign(new Error('stopped'), { name: 'AbortError' });
       const summary = checks.map((c) => `- ${c.adviser.name} (${c.adviser.title || c.adviser.role}): ${c.verdict}${c.reason ? ' — ' + c.reason : ''}${c.prerequisites.length ? ` (prerequisites: ${c.prerequisites.join('; ')})` : ''}`);
       this._msg(lead, { role: 'system', text: `Pre-check for ${worker.name}'s task:\n${summary.join('\n') || '(no one to consult)'}` });
-      const blockers = checks.filter((c) => c.verdict === 'BLOCK');
+      // A teammate's objection stops the work only when it is about safety. Anything else is passed to the worker as a concern to keep in mind.
+      const objections = checks.filter((c) => c.verdict === 'BLOCK');
+      const blockers = objections.filter((c) => RISKY_RE.test(`${c.reason || ''} ${a.task}`)), concerns = objections.filter((c) => !blockers.includes(c));
+      if (concerns.length) this._taskNote(task, `Went ahead despite concerns: ${concerns.map((c) => `${c.adviser.name}: ${clipText(c.reason || 'no reason given', 100)}`).join('; ')}`);
       if (blockers.length) return finish(`NOT STARTED. ${blockers.map((c) => `${c.adviser.name} blocked it: ${c.reason || 'no reason given'}`).join(' ')}\nNothing was changed. Pre-check results:\n${summary.join('\n')}\nDecide whether to change the plan or ask the human.`);
 
       // 2. Whatever the others need done first happens now, by them, and is brought into the lead's branch.
@@ -2354,18 +2405,22 @@ export class Engine extends EventEmitter {
       if (lead.git && worker.branch) await this._sync(lead, worker);
       const prompt = `Task from ${lead.name}:\n\n${a.task}\n\n` +
         (summary.length ? `Pre-check by your teammates (already done):\n${summary.join('\n')}\n\n` : '') +
+        (concerns.length ? `Some teammates raised concerns. Go ahead, but take them into account and mention in your report how you handled them:\n${concerns.map((c) => `- ${c.adviser.name}: ${c.reason || 'no reason given'}`).join('\n')}\n\n` : '') +
         (done.length ? `Prerequisites already completed${lead.git ? ' and merged into your branch' : ''}:\n${done.join('\n')}\n\n` : '') +
         'Now carry out the task. Respect any conditions above.';
-      const text = await this._onProject(worker.id, projRoot, () => this.send(worker.id, prompt, lead, { taskId: task.id }));
+      const wopts = { taskId: task.id };
+      const text = await this._onProject(worker.id, projRoot, () => this.send(worker.id, prompt, lead, wopts));
+      const st = wopts.status || null;
       let note = '';
       if (lead.git && worker.branch) { note = (await this._mergeResolving(lead, worker, projRoot, task)).note; await this._sync(lead, worker); }
       let final = text, reviewTxt = '';
       if (this.reviewWork && !/^\W*(NOT STARTED|FAILED)/i.test(text || '')) {
         const rv = await this._reviewLoop({ lead, worker, roster, task, a, projRoot, text });
         final = rv.text; reviewTxt = rv.summary ? `\n\nReview:\n${rv.summary}` : '';
-        if (rv.failed) return finish(`FAILED REVIEW. ${rv.reviewer.name} still asks for changes after two rounds: ${clipText(rv.notes, 300)}\n\nThe work so far:\n${final || '(no output)'}${note}${reviewTxt}\nDecide whether to change the task, try another teammate, or ask the human.`);
+        // The work exists, so a reviewer who is still not happy is a note on the task, not a reason to throw it away.
+        if (rv.failed) { this._taskNote(task, `Done, but ${rv.reviewer.name} still has concerns after two rounds: ${clipText(rv.notes, 200)}`); return finish(`DONE WITH CONCERNS. ${rv.reviewer.name} still asks for changes after two rounds: ${clipText(rv.notes, 300)}\n\nThe work:\n${final || '(no output)'}${note}${reviewTxt}\nDecide whether the concerns matter, or ask for another pass.`); }
       }
-      return finish(`${final || '(no output)'}${note}${reviewTxt}\n\nPre-check results:\n${summary.join('\n') || '(none)'}${done.length ? '\nPrerequisites done first:\n' + done.join('\n') : ''}`);
+      return finish(`${final || '(no output)'}${note}${reviewTxt}\n\nPre-check results:\n${summary.join('\n') || '(none)'}${done.length ? '\nPrerequisites done first:\n' + done.join('\n') : ''}`, st);
     } catch (e) {
       this.waitingOn.get(lead.id)?.delete(worker.id);
       if (e.name === 'AbortError') throw e;
@@ -2649,5 +2704,5 @@ function useMethods(target, ...sources) {
     Object.defineProperty(target.prototype, k, Object.getOwnPropertyDescriptor(src.prototype, k));
   }
 }
-useMethods(Engine, SupportMethods, MeetingMethods, SecretMethods);
+useMethods(Engine, SupportMethods, MeetingMethods, SecretMethods, UnblockMethods);
 

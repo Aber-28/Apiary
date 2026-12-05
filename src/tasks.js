@@ -9,7 +9,7 @@ const err = (status, message) => Object.assign(new Error(message), { status });
 const clean = (s, n) => String(s ?? '').trim().slice(0, n);
 
 export class Tasks {
-  constructor(store) { this.store = store; }
+  constructor(store) { this.store = store; this.onBlocked = null; }
   get all() { return (this.store.data.tasks ||= {}); }
   get list() { return Object.values(this.all).sort((a, b) => b.updatedAt - a.updatedAt); }
   get(id) { const t = this.all[id]; if (!t) throw err(404, 'No such task'); return t; }
@@ -64,8 +64,10 @@ export class Tasks {
         const par = t.parent && this.all[t.parent];
         if (par) { par.log.push({ at: now, text: `${t.code} was closed by ${by}. Continuing with ${par.code}.` }); par.updatedAt = now; }
       } else { delete t.doneAt; delete t.closedBy; delete t.closure; }
+      if (t.status === 'blocked') { delete t.plain; patch._nowBlocked = true; } else delete t.plain;
     }
     t.log = t.log.slice(-40); t.updatedAt = now; this.store.save();
+    if (patch._nowBlocked) { try { this.onBlocked?.(t); } catch { /* helping is best effort */ } }
     return t;
   }
   remove(id) { this.get(id); delete this.all[id]; for (const x of Object.values(this.all)) if (x.blockedBy?.includes(id)) x.blockedBy = x.blockedBy.filter((i) => i !== id); this.store.save(); }

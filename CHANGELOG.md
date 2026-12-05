@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.102.0
+
+- Work that was in progress when Apiary restarted now carries on by itself (twice at most), or is marked blocked with a clear reason. It no longer looks busy forever.
+- A teammate's pre-check objection only stops work when it is about safety. Other objections go to the worker as concerns.
+- Work that fails review twice is kept as done with the concerns noted, instead of being thrown away as blocked.
+- A helper's own status (done, working, blocked, needs you) is trusted before the old guess from the first words of its reply.
+- New step before handing over or asking you: the helper is asked to find a different way, using the most capable model. Setting `unblockTries` (0 to 3, default 1) under Delegation rules.
+- Blocked tasks now show what happened, what Apiary already tried, and numbered steps, for about 15 known causes in plain words. For unknown causes one short AI call explains it plainly when the task gets blocked.
+
 ## 0.101.1
 
 - `uninstall.sh --everything` is a complete wipe in one flag (tools you installed yourself and backups included), so the whole job is one line: `curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/main/uninstall.sh | bash -s -- --everything`.

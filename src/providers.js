@@ -276,11 +276,12 @@ const mock = {
       await say(msg);
       return { text: msg, sessionId: null };
     }
-    if (/\brecover-(flaky|stuck|limit|allfail)\b/.test(prompt) && !prompt.startsWith('Review requested')) {
+    if (/\brecover-(flaky|stuck|limit|allfail|other)\b/.test(prompt) && !prompt.startsWith('Review requested')) {
       const k = /recover-(\w+)/.exec(prompt)[1], n = (tries.get(agent.id + k) || 0) + 1; tries.set(agent.id + k, n);
       if (k === 'flaky' && n === 1) throw new Error('read ECONNRESET: connection reset');
       if (k === 'stuck' && n === 1) await new Promise((r, j) => signal?.addEventListener('abort', () => j(abortErr()), { once: true }));
       if (k === 'limit' && !agent.switchedFrom) throw new Error('429 usage limit reached for this account');
+      if (k === 'other' && !prompt.includes('Do not repeat the same approach')) throw new Error('the tool crashed in an odd way');
       if (k === 'allfail' && !agent.humanOk) throw new Error('429 usage limit reached for this account');
     }
     let out;

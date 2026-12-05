@@ -22,6 +22,7 @@
 * [Review of finished work](using-apiary/review.md)
 * [Parallel work](using-apiary/parallel-work.md)
 * [Retries and recovery](using-apiary/recovery.md)
+* [When a task gets blocked](using-apiary/blocked-tasks.md)
 * [Keep going when an AI runs out](using-apiary/continuity.md)
 * [Themes](using-apiary/themes.md)
 * [Writing style and handover notes](using-apiary/writing-style.md)

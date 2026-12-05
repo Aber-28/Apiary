@@ -694,9 +694,9 @@ let orgIds;
       assert.match(msgsOf(orgIds.ne.id), /reviewed your work on T-\d+ and asked for changes/, 'the worker got the notes');
       await call(`/api/agents/${ceo.id}/messages`, 'POST', { text: 'assign-to:Network_Engineer reviewalways rebuild the vpn' });
       await until(() => engine.messages(ceo.id).filter((m) => m.role === 'report').length >= 3 && engine.agents[ceo.id].status === 'idle', 15000);
-      const rep3 = engine.messages(ceo.id).filter((m) => m.role === 'report').slice(-1)[0].text; assert.match(rep3, /FAILED REVIEW\./); assert.match(rep3, /after two rounds/);
-      const failedSub = engine.tasks.list.find((t) => /rebuild the vpn/.test(t.title) && t.assignee?.id === orgIds.ne.id); assert.equal(failedSub.status, 'blocked', 'work that fails review is blocked, not done');
-      assert.match(failedSub.blockedReason || failedSub.reason || JSON.stringify(failedSub.log), /FAILED REVIEW|Review/);
+      const rep3 = engine.messages(ceo.id).filter((m) => m.role === 'report').slice(-1)[0].text; assert.match(rep3, /DONE WITH CONCERNS\./); assert.match(rep3, /after two rounds/);
+      const failedSub = engine.tasks.list.find((t) => /rebuild the vpn/.test(t.title) && t.assignee?.id === orgIds.ne.id); assert.equal(failedSub.status, 'done', 'work that exists is kept as done, with the reviewer concerns noted on the task');
+      assert.match(JSON.stringify(failedSub.log), /still has concerns after two rounds/);
       await call('/api/settings', 'PUT', { reviewWork: false }); assert.equal(engine.reviewWork, false);
       const before = engine.tasks.list.filter((t) => /Review requested by/.test(t.notes || '')).length;
       await call(`/api/agents/${ceo.id}/messages`, 'POST', { text: 'assign-to:Network_Engineer check the switch config' });
@@ -3339,7 +3339,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.match(help(mk('whatever', { assignee: null })).why, /Nobody is assigned/);
   const holder = mk('Needs an answer'); const aq = engine._ask(ceo2, { kind: 'plan', title: 'Needs the stuck-help check' }).catch(() => {});
   assert.match(help(holder).why, /waiting for your answer: "Needs the stuck-help check"/); engine.stop(ceo2.id); await aq;
-  const src = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(src.includes('Why it is stuck') && src.includes('stuckBox(t.help)'), 'the task page and tab show it');
+  const src = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(src.includes('What happened') && src.includes('stuckBox(t.help)'), 'the task page and tab show it');
 }
 
 // ---- the dashboard shows the same progress as the project page ----

@@ -145,6 +145,9 @@ try {
  await call('/api/tasks',{title:'Wrong project',parent:parent.id,project:otherProject.id},400);
  await call('/api/tasks',{title:'Wrong worker',parent:parent.id,assignee:otherProject.id},400);
  const childLink=(await call('/api/preview/board',{legacyTaskId:child.id})).link;
+ await call('/api/tasks/'+parent.id+'/start',{},409);
+ await call('/api/tasks/'+parent.id,{status:'done'},409,'PUT');
+ await call('/api/tasks/'+parent.id,{},409,'DELETE');
  const parentLink=(await call('/api/preview/board',{legacyTaskId:parent.id})).link;
  assert.equal(childLink.projectId,parentLink.projectId);
  assert.notEqual(childLink.projectId,inlineLink.projectId);

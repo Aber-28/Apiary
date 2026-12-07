@@ -3,9 +3,10 @@ let task=null,claim=null;
 const boardId=new URLSearchParams(location.search).get('board');
 if(boardId){
  $('task').readOnly=true;$('task').value='Link the board task to load its saved instructions.';
- $('seed').textContent='Link or reopen board task';
- const note=document.createElement('p');note.textContent='This is an independent PostgreSQL copy. Do not start the original board task as well. Changes and completion do not synchronize back yet.';
+ $('seed').textContent='Manage or reopen board task';
+ const note=document.createElement('p');note.textContent='Linking transfers execution control to PostgreSQL. The board reflects the database status; only independent acceptance can complete the task. Instructions are locked after linking.';
  $('seed').after(note);
+ document.querySelector('details').hidden=true;
  const back=document.createElement('a');back.href='/#/task/'+encodeURIComponent(boardId);back.textContent='Return to original task';note.after(back);
 }
 async function api(op,body){

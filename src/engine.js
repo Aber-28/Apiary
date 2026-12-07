@@ -1380,7 +1380,7 @@ export class Engine extends EventEmitter {
         if(managedExecution){
           this._msg(agent,{role:'system',text:'Managed execution stopped. Review any external effects before explicitly retrying this task.'});
           if(kind==='other')this.noteRun(agent,false);
-          throw Object.assign(new Error(this._failWords(kind,label(cur.provider))),{recorded:true,cause:e});
+          throw Object.assign(new Error(this._failWords(kind,label(cur.provider))),{recorded:true,cause:e,managedFailureKind:kind});
         }
         // The AI says this model does not exist (any more): forget it, go back to the default model and carry on.
         if (!stuck && cur.model && !modelDropped && MODEL_GONE_RE.test(String(e.message || e))) {

@@ -12,8 +12,8 @@ async function scoped(client,organisationId,fn){
 export async function scheduleExecution(client,{organisationId,taskId,workerId,dueAt,id=randomUUID()}){
  if(typeof dueAt!=='string'||!Number.isFinite(Date.parse(dueAt))||!/(Z|[+-]\d\d:\d\d)$/i.test(dueAt))throw Error('An offset-aware due date is required');
  return scoped(client,organisationId,async()=>{
-  const task=(await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,taskId])).rows[0];
-  if(task?.status!=='todo')return null;
+  const task=(await client.query('SELECT status,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,taskId])).rows[0];
+  if(task?.status!=='todo'||(task.artifact_contract&&task.artifact_contract.workerId!==workerId))return null;
   const r=await client.query("INSERT INTO execution_schedule (organisation_id,id,task_id,worker_id,due_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING *",[organisationId,id,taskId,workerId,dueAt]);
   return r.rows[0]||null;
  });
@@ -50,4 +50,23 @@ export async function interruptExpiredExecution(client,{organisationId,id}){
 export async function cancelScheduledExecution(client,{organisationId,id}){
  return scoped(client,organisationId,async()=>!!(await client.query(
   "UPDATE execution_schedule SET state='cancelled',finished_at=clock_timestamp() WHERE organisation_id=$1 AND id=$2 AND state='queued'",[organisationId,id])).rowCount);
+}
+
+ // Service-only recovery: never retry a dispatch with an unknown outcome.
+export async function reapSchedules(client,{organisationId}){
+ return scoped(client,organisationId,async()=>{
+  const result=await client.query("UPDATE execution_schedule SET state='interrupted',finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE organisation_id=$1 AND state='leased' AND lease_until<=clock_timestamp()",[organisationId]);
+  return result.rowCount;
+ });
+}
+// A lease can be released only before a claim is acquired. The atomic claim
+// consumes the lease, so a stale caller cannot requeue an actual dispatch.
+export async function releaseSchedule(client,{organisationId,id,leaseToken}){
+ return scoped(client,organisationId,async()=>!!(await client.query(
+  "UPDATE execution_schedule SET state='queued',lease_token=NULL,lease_until=NULL WHERE organisation_id=$1 AND id=$2 AND state='leased' AND lease_token=$3 AND lease_until>clock_timestamp()",
+  [organisationId,id,leaseToken])).rowCount);
+}
+export async function listSchedules(client,{organisationId,taskId}){
+ return scoped(client,organisationId,async()=>(await client.query(
+  "SELECT id,task_id,worker_id,due_at,state,created_at,finished_at FROM execution_schedule WHERE organisation_id=$1 AND task_id=$2 ORDER BY created_at DESC LIMIT 50",[organisationId,taskId])).rows);
 }

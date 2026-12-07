@@ -1,6 +1,6 @@
-# Developer Preview 9 — recurring autonomous tasks (in development)
+# Developer Preview 9 — approved for controlled personal testing
 
-DP8 is the approved personal-test release at `b166426a3190a5d4177333cecbf51a8e314d3062`. The branch is not approved for installation at its moving HEAD.
+DP9 is approved for controlled personal testing at exact commit `05876ee6ce2194383fb732f91547e331bb4c0cde` on Gpt-branch. The historical development notes below retain their original chronology; all pending automated release gates are superseded by the final approval section. Do not install the moving branch HEAD or merge into main yet.
 
 ## Recurrence foundation
 
@@ -33,3 +33,30 @@ Commits through `2090c420ac5991a9cdaf5428a22789ca324484a6` bound connection-test
 All six [installed-preview jobs](https://github.com/Aber-28/Apiary/actions/runs/47929526568) at `04ed49900b5ed8cafddf754e65e74226248954d1` passed. Actual Docker and external database logs confirm recurring UI, scheduler dispatch, independent occurrence review, pause/resume, and Docker recovery activation after the quoting correction. Later commits add persistent recurrence/attempt identity checks after service restart, and explicit before/after recurring-rule and reservation counts in the recovery receipt. The Docker CI fixture reserves one unpublished occurrence after stopping the server, then requires recovery activation to leave zero enabled rules and zero reservations. These additional tests are not yet verified.
 
 DP8 remains approved; no user installation was changed and no merge into main. Freeze additional scope after validating these regressions, then perform exact-commit DP9 release checks and acceptance on the real VM.
+
+## Final release approval
+
+Exact installation pin: `05876ee6ce2194383fb732f91547e331bb4c0cde`.
+
+All 12 jobs at this exact commit passed:
+- [Application CI](https://github.com/Aber-28/Apiary/actions/runs/47937173535): Node 20/22, browser, recovery-unit.
+- [PostgreSQL CI](https://github.com/Aber-28/Apiary/actions/runs/47937173534): PostgreSQL 16/17.
+- [Installed-preview CI](https://github.com/Aber-28/Apiary/actions/runs/47937173560): all six jobs, clean Ubuntu, both systemd database modes, populated upgrade and both installed-browser database modes.
+
+[Browser log](https://github.com/Aber-28/Apiary/actions/runs/47937173535/job/147040808548) confirms live panel redraw, failed check, explicit retry, persisted successful check and simulated device sign-in. [External database log](https://github.com/Aber-28/Apiary/actions/runs/47937173560/job/147040808862) and [Docker log](https://github.com/Aber-28/Apiary/actions/runs/47937173560/job/147040809016) confirm real scheduler dispatch, independent occurrence review, pause/resume and recurrence history surviving server restart without replay. Docker recovery verified the quarantine receipt (one enabled definition and one unpublished reservation before activation; zero of each after), with both service and database remaining stopped. These are CI fixtures, not a live-provider acceptance run.
+
+### Upgrade from DP8
+
+Finish active work, stop Apiary and take a coordinated recoverable VM/database backup. Include local Docker storage or separately back up the external PostgreSQL instance. Migration 006 is forward-only. A downgrade needs restoration of the pre-upgrade data, not just reinstalling the previous commit. Run the existing guided installer as the normal Ubuntu user; retain the existing login, database and access configuration. Do not run the full uninstaller for an upgrade.
+
+```bash
+bash -o pipefail -c 'set -e; if ! command -v curl >/dev/null; then sudo apt-get update </dev/null && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates </dev/null; fi; curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/05876ee6ce2194383fb732f91547e331bb4c0cde/install-preview.sh | APIARY_PREVIEW_COMMIT=05876ee6ce2194383fb732f91547e331bb4c0cde bash'
+```
+
+Check the pin with `git -C "$HOME/.local/share/apiary-preview" rev-parse HEAD`. For service mode, check `systemctl --user status apiary-preview.service --no-pager`.
+
+### Scope and acceptance remaining
+
+One immutable daily/weekly recurrence per eligible independently verified standalone template, with explicit worker and timezone. No artifact-contract template, prerequisites or subtasks in the first recurrence implementation. Unfinished runs suppress overlapping future occurrences; missed runs are skipped except for the latest within a five-minute grace window. Pausing does not cancel already-published work. Review each occurrence independently. Existing DP7 offline backup/recovery scope is local system Docker PostgreSQL only; external DB, credentials, workspaces and proxy require their own protection.
+
+Real Codex quickCheck was confirmed on DP8 by the operator. DP9 still needs acceptance on that VM, live Claude if intended for the release, actual managed deliverables and delegation, scheduled execution with the browser closed, and a VM reboot. No production readiness claim. No automatic merge into main. See [Beta acceptance plan](next-milestones.md).

@@ -20,9 +20,10 @@ export function managedTaskPanel({h,api,onChange}) {
  const due=h('input',{type:'datetime-local','aria-label':'Scheduled execution time'});
  const schedule=h('button',{class:'btn'},'Schedule execution');
  const cancel=h('button',{class:'btn'},'Cancel queued execution');
- const scheduleControls=h('div',{class:'formrow',style:'flex-wrap:wrap'},h('label',{class:'f'},'Scheduled execution time (local)',due),schedule,cancel);
+ const dueLabel=h('label',{class:'f'},'Scheduled execution time (local)',due);
+ const scheduleControls=h('div',{class:'formrow',style:'flex-wrap:wrap'},dueLabel,schedule,cancel);
  const activeSchedule=()=>state?.schedules?.find(s=>['queued','leased'].includes(s.state));
- const canAccept=()=>!busy&&!!rationale.value.trim()&&(!state?.delegation||state.delegation.verified)&&(!state?.task?.artifact_contract||state.evidence.some(e=>e.attempt_id===state.attempts[0]?.id&&e.kind==='independent-artifact'&&e.payload.accepted));
+ const canAccept=()=>loaded&&!busy&&!!rationale.value.trim()&&(!state?.delegation||state.delegation.verified)&&(!state?.task?.artifact_contract||state.evidence.some(e=>e.attempt_id===state.attempts[0]?.id&&e.kind==='independent-artifact'&&e.payload.accepted));
  const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
  const post=async(op,body)=>(await api('/api/preview/'+op,'POST',body)).result;
  const context=()=>task.postgresLink;
@@ -42,18 +43,18 @@ export function managedTaskPanel({h,api,onChange}) {
   activate.hidden=linked;activate.disabled=busy;
   refresh.hidden=!linked;refresh.disabled=busy;
   workerLabel.hidden=!linked||pg!=='todo'||!!queued;
-  recover.hidden=!linked||pg!=='running'||!state?.lease?.expired;recover.disabled=busy;
+  recover.hidden=!linked||pg!=='running'||!state?.lease?.expired;recover.disabled=busy||!loaded;
   worker.disabled=busy;
   run.hidden=workerLabel.hidden||waiting.length>0;run.disabled=busy||!loaded||!worker.value||!!queued;
   scheduleControls.hidden=!linked||pg!=='todo';
-  due.hidden=!!queued;due.disabled=busy;
+  dueLabel.hidden=!!queued;due.disabled=busy||!loaded;
   schedule.hidden=!!queued;schedule.disabled=busy||!loaded||!worker.value||!due.value;
-  cancel.hidden=queued?.state!=='queued';cancel.disabled=busy;
+  cancel.hidden=queued?.state!=='queued';cancel.disabled=busy||!loaded;
   run.textContent='Run with selected agent';
   reviewLabel.hidden=!reviewable; rationale.disabled=busy;
   accept.hidden=reject.hidden=!reviewable;
-  approve.hidden=!reviewable||!proposal||!delegated?.canApprove;approve.disabled=busy;
-  accept.disabled=!canAccept();reject.disabled=busy||!rationale.value.trim();
+  approve.hidden=!reviewable||!proposal||!delegated?.canApprove;approve.disabled=busy||!loaded;
+  accept.disabled=!canAccept();reject.disabled=busy||!loaded||!rationale.value.trim();
   details.replaceChildren(
    linked?h('p',{class:'hint'},'Instructions are locked after activation. An execution report is not proof of completion; only an independent review can close the task.'):null,
    linked?h('p',{},h('a',{href:'/preview.html?board='+encodeURIComponent(task.id)},'Artifact contracts and scheduled execution')):null,
@@ -72,7 +73,7 @@ export function managedTaskPanel({h,api,onChange}) {
    linked&&pg==='running'?h('p',{class:'hint'},'Recovery is allowed only after the current database lease has expired. Avoid repeating work with external side effects.'):null);
  };
  const load=async()=>{
-  if(!task?.postgresLink){state=null;return;}
+  if(!task?.postgresLink){request++;state=null;loaded=false;return;}
   const id=++request;
   const [next,list]=await Promise.all([post('status',context()),api('/api/preview/agents?board='+encodeURIComponent(task.id))]);
   if(id!==request)return;
@@ -125,8 +126,14 @@ export function managedTaskPanel({h,api,onChange}) {
  return {element:panel,async show(t){
   const changed=task?.id!==t?.id||task?.postgresLink?.taskId!==t?.postgresLink?.taskId||task?.postgresStatus!==t?.postgresStatus;
   task=t;
-  if(changed&&!busy){state=null;loaded=false;error='';due.value='';rationale.value='';draw();try{await load();}catch(e){error=e.message;}}
-  else if(task?.postgresLink&&!busy&&(state?.dependencies?.some(d=>d.status!=='done')||activeSchedule()||state?.delegation&&!state.delegation.verified)){try{await load();}catch(e){error=e.message;}}
+  if(changed&&!busy){state=null;loaded=false;error='';due.value='';rationale.value='';draw();}
+  // Queue changes do not necessarily change the task's status. Refresh on
+  // task events even if the previous snapshot was ready and had no schedule.
+  if(!busy){
+   const generation=request+1;
+   try{await load();if(request===generation)error='';}
+   catch(e){if(request===generation){loaded=false;error=e.message||String(e);}}
+  }
   draw();
  }};
 }

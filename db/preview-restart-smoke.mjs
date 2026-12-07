@@ -37,3 +37,19 @@ if(record.scheduledLink){
  assert.equal((await call('/api/preview/status','POST',record.scheduledLink)).result.task.status,'done');
  console.log('DP5 scheduled intent executed exactly once after server restart');
 }
+
+if(record.recurrenceRestart){
+ const expected=record.recurrenceRestart;
+ const current=(await call('/api/preview/recurrenceStatus','POST',expected.templateLink)).result;
+ assert.equal(current.rule.enabled,true);
+ assert.equal(current.rule.next_due_at,expected.nextDueAt);
+ assert.equal(current.occurrences.length,1);
+ assert.equal(current.occurrences[0].id,expected.occurrenceId);
+ assert.equal(current.occurrences[0].task_status,'done');
+ assert.equal(current.occurrences[0].schedule_state,'dispatched');
+ const execution=(await call('/api/preview/status','POST',expected.runLink)).result;
+ assert.equal(execution.task.status,'done');
+ assert.equal(execution.attempts.length,1);
+ assert.equal(execution.attempts[0].id,expected.attemptId);
+ console.log('DP9 recurring definition and verified occurrence survive server restart without replay');
+}

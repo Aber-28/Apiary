@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { claimTask, renewClaim, finishAttempt, recordEvidence, verifyAttempt } from './claims.mjs';
+import { claimTask, renewClaim, finishAttempt, recordEvidence, verifyAttempt, recoverExpired } from './claims.mjs';
 import { migrate } from './migrate.mjs';
 const client = new pg.Client({connectionString:process.env.DATABASE_URL});
 await client.connect();
@@ -84,6 +84,26 @@ try {
   assert.equal(await verifyAttempt(client,{...decision,taskId:dependent,id:third.id,verifierId}),false);
   assert.equal(await verifyAttempt(client,{...decision,taskId:dependent,id:third.id,verifierId,accepted:false}),true);
   assert.equal(await claimTask(client,dep),null);
+  await client.query('RESET ROLE');
+  const recoverId=randomUUID();
+  await client.query('INSERT INTO tasks (organisation_id,id,project_id,title,max_attempts) VALUES ($1,$2,$3,$4,2)',[a,recoverId,project,'Recover']);
+  const expire=async()=>{await client.query('RESET ROLE');await client.query("UPDATE task_claims SET expires_at=clock_timestamp()-interval '1 second' WHERE organisation_id=$1 AND task_id=$2",[a,recoverId]);await client.query('SET ROLE apiary_spike_app');};
+  await client.query('SET ROLE apiary_spike_app');
+  const recovery={organisationId:a,taskId:recoverId,agentId};
+  const oldClaim={...recovery,...await claimTask(client,recovery)};
+  assert.equal(await recoverExpired(worker,recovery),false);
+  await expire();
+  assert.equal(await recoverExpired(worker,recovery),true);
+  assert.equal(await recoverExpired(worker,recovery),false);
+  assert.equal(await finishAttempt(client,oldClaim,'succeeded'),false);
+  const retry={...recovery,...await claimTask(client,recovery)};
+  assert.equal(BigInt(retry.generation),2n);
+  await expire();
+  assert.equal(await recoverExpired(worker,recovery),true);
+  assert.equal(await claimTask(client,recovery),null);
+  await client.query('RESET ROLE');
+  assert.equal((await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2',[a,recoverId])).rows[0].status,'failed');
+  assert.equal((await client.query("SELECT count(*)::int AS n FROM attempts WHERE organisation_id=$1 AND task_id=$2 AND status='interrupted'",[a,recoverId])).rows[0].n,2);
  } finally {await worker.end();}
  console.log('Migration, tenant isolation, concurrent claims, recovery and fencing passed');
 } finally { await client.end(); }

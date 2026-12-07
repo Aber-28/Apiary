@@ -20,12 +20,12 @@ QUARANTINE = """
 BEGIN;
 UPDATE execution_schedule SET state='interrupted', finished_at=clock_timestamp(),
  lease_token=NULL, lease_until=NULL WHERE state IN ('queued','leased');
-DO $ BEGIN
+DO $recurrence$ BEGIN
  IF to_regclass('public.recurrence_rules') IS NOT NULL THEN
   UPDATE recurrence_rules SET enabled=false WHERE enabled;
   UPDATE recurrence_occurrences SET state='cancelled' WHERE state='reserved';
  END IF;
-END $;
+END $recurrence$;
 COMMIT;
 """
 

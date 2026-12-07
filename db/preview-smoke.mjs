@@ -32,6 +32,14 @@ try {
  assert.equal((await call('/api/preview/status',task)).task.status,'done');
  // A normal task can be copied into PostgreSQL once and reopened after navigating away.
  assert.equal((await call('/api/state')).previewEnabled,true);
+ // The file-only backup and reset APIs must not pretend to preserve PG state.
+ for(const path of ['/api/export?info=1','/api/export','/api/backups','/api/backups/apiary-backup-2026-01-01.tgz'])await call(path,undefined,409);
+ await call('/api/backups',{},409,'PUT');
+ await call('/api/backups/run',{},409);
+ await call('/api/import',{},409);
+ await call('/api/reset',{action:'start'},409);
+ assert.equal((await call('/api/preview/status',task)).task.status,'done');
+ console.log('Legacy partial backup, import and reset are blocked without changing verified task state');
  const board=await call('/api/tasks',{title:'Board integration smoke',notes:'Preserve these instructions.'},201);
  const request={legacyTaskId:board.id};
  const [left,right]=await Promise.all([call('/api/preview/board',request),call('/api/preview/board',request)]);

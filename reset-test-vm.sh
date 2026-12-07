@@ -79,7 +79,7 @@ say "  Docker container apiary-preview-db and volume apiary-preview-db (when pre
 if [ "$MODE" = full ]; then
  say "  ALL local Docker containers, images, networks, volumes and Docker/containerd default data directories"
  say "  ALL local native PostgreSQL clusters and default PostgreSQL data/configuration/log directories"
- say "  Docker and PostgreSQL apt packages: ${packages[*]:-(none detected)}"
+ say "  Selected apt packages: ${packages[*]:-(none detected)}"
  say "  Rootless Docker local data and configuration"
  if command -v pg_lsclusters >/dev/null; then pg_lsclusters || true; fi
  if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
@@ -108,6 +108,22 @@ IFS= read -r answer <&3 || die "Cancelled"
 if [ "$MODE" = full ]; then
  command -v sudo >/dev/null || die "sudo is required"
  sudo -v </dev/tty || die "Administrator permission denied"
+ # Refuse custom PostgreSQL cluster locations before apt maintainer scripts can remove them.
+ if command -v pg_lsclusters >/dev/null; then
+  while read -r ver name port status owner datadir rest; do
+   [ -n "$ver" ] || continue
+   [ "$(realpath -m -- "$datadir")" = "/var/lib/postgresql/$ver/$name" ] || die "Custom PostgreSQL cluster storage detected; review it manually before full reset"
+  done < <(pg_lsclusters --no-header)
+ fi
+ # Refuse mounted storage or nested mountpoints before any package purge.
+ command -v findmnt >/dev/null || die "findmnt is required to review mounted data"
+ while IFS= read -r target; do
+  case "$target" in
+   /var/lib/docker|/var/lib/docker/*|/var/lib/containerd|/var/lib/containerd/*|/var/lib/postgresql|/var/lib/postgresql/*)
+    # Live Docker overlay mounts normally vanish when the daemon is stopped; do not remove a separate mounted data root.
+    case "$target" in /var/lib/docker|/var/lib/containerd|/var/lib/postgresql) die "$target is a mountpoint; review and unmount manually";; esac;;
+  esac
+ done < <(findmnt -rn -o TARGET)
 fi
 # Stop only the named user services, never another application's generic node process.
 if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
@@ -169,6 +185,10 @@ if [ "${#DOCKER[@]}" -gt 0 ]; then
  endpoint=$("${DOCKER[@]}" context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)
  if [ -n "${DOCKER_HOST:-}" ]; then endpoint=$DOCKER_HOST; fi
  case "$endpoint" in unix://*) ;; *) die "Docker endpoint is not a local Unix socket; refusing to remove remote workloads";; esac
+ if [ "$MODE" = full ]; then
+  root=$("${DOCKER[@]}" info --format '{{.DockerRootDir}}')
+  case "$root" in /var/lib/docker|"$H/.local/share/docker"|/var/snap/docker/common/var-lib-docker) ;; *) die "Custom Docker data root detected ($root); review it manually before full reset";; esac
+ fi
  if "${DOCKER[@]}" container inspect apiary-preview-db >/dev/null 2>&1; then
   mount=$("${DOCKER[@]}" inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' apiary-preview-db)
   [ "$mount" = apiary-preview-db ] || die "Container name collision: apiary-preview-db does not have the expected database volume"
@@ -217,6 +237,12 @@ if [ "$MODE" = full ]; then
  for daemon in dockerd containerd postgres; do
   if pgrep -x "$daemon" >/dev/null 2>&1; then die "$daemon is still running; stop it and retry"; fi
  done
+ while IFS= read -r target; do
+  case "$target" in
+   /var/lib/docker|/var/lib/docker/*|/var/lib/containerd|/var/lib/containerd/*|/var/lib/postgresql|/var/lib/postgresql/*)
+    die "Mounted data remains at $target; refusing package purge until it is reviewed and unmounted";;
+  esac
+ done < <(findmnt -rn -o TARGET)
  if [ "${#packages[@]}" -gt 0 ]; then
   sudo env DEBIAN_FRONTEND=noninteractive apt-get purge -y "${packages[@]}" </dev/null || die "Package purge failed"
  fi

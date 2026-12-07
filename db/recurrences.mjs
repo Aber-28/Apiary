@@ -77,7 +77,7 @@ export async function listReservedOccurrences(client,{organisationId}){
  return scoped(client,organisationId,async()=>(await client.query(
   "SELECT o.*,r.template_task_id,r.worker_id,r.enabled FROM recurrence_occurrences o JOIN recurrence_rules r ON r.organisation_id=o.organisation_id AND r.id=o.recurrence_id WHERE o.organisation_id=$1 AND o.state='reserved' ORDER BY o.due_at,o.id LIMIT 50",[organisationId])).rows);
 }
-export async function publishOccurrence(client,{organisationId,recurrenceId,id,authorize=true}){
+export async function publishOccurrence(client,{organisationId,recurrenceId,id,authorize=false}){
  return scoped(client,organisationId,async()=>{
   const rule=(await client.query('SELECT * FROM recurrence_rules WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,recurrenceId])).rows[0];
   if(!rule)return null;
@@ -86,7 +86,7 @@ export async function publishOccurrence(client,{organisationId,recurrenceId,id,a
   if(occurrence.state!=='reserved')return occurrence;
   const template=(await client.query('SELECT id,project_id,title,status,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2',[organisationId,rule.template_task_id])).rows[0];
   const now=await clock(client);
-  if(!authorize||!rule.enabled||template?.status!=='done'||template.artifact_contract||now-occurrence.due_at>300000){
+  if(authorize!==true||!rule.enabled||template?.status!=='done'||template.artifact_contract||now-occurrence.due_at>300000){
    return (await client.query("UPDATE recurrence_occurrences SET state='cancelled' WHERE organisation_id=$1 AND id=$2 RETURNING *",[organisationId,id])).rows[0];
   }
   // No copied artifact contract: a historical file hash cannot demonstrate

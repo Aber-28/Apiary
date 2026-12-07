@@ -1,5 +1,13 @@
 const $=id=>document.getElementById(id);
 let task=null,claim=null;
+const boardId=new URLSearchParams(location.search).get('board');
+if(boardId){
+ $('task').readOnly=true;$('task').value='Link the board task to load its saved instructions.';
+ $('seed').textContent='Link or reopen board task';
+ const note=document.createElement('p');note.textContent='This is an independent PostgreSQL copy. Do not start the original board task as well. Changes and completion do not synchronize back yet.';
+ $('seed').after(note);
+ const back=document.createElement('a');back.href='/#/task/'+encodeURIComponent(boardId);back.textContent='Return to original task';note.after(back);
+}
 async function api(op,body){
  const r=await fetch('/api/preview/'+op,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
  const data=await r.json();if(!r.ok)throw Error(data.error||'Request failed');return Object.hasOwn(data,'result')?data.result:data;
@@ -12,7 +20,14 @@ function context(){if(!task||!claim?.id)throw Error('Acquire a claim first');ret
 api('health').then(x=>$('health').textContent='PostgreSQL connected: '+x.database).catch(e=>$('health').textContent=e.message);
 agents().catch(e=>$('result').textContent=e.message);
 action('reload',agents);
-action('seed',async()=>{task=await api('seed',{title:$('task').value});claim=null;return task});
+action('seed',async()=>{
+ if(!boardId){task=await api('seed',{title:$('task').value});claim=null;return task}
+ const linked=await api('board',{legacyTaskId:boardId});
+ task=linked.link;claim=linked.state.attempts[0]||null;
+ $('task').value=linked.state.task.title;
+ if(linked.preferredAgent){await agents();if([...$('agents').options].some(o=>o.value===linked.preferredAgent))$('agents').value=linked.preferredAgent;}
+ return linked;
+});
 action('run',async()=>{if(!$('agents').value)throw Error('Configure an agent in Apiary first');const state=await api('run',{...taskContext(),realAgentId:$('agents').value});claim=state.attempts[0];return state});
 action('status',status);
 action('claim',async()=>{claim=await api('claim',taskContext());return claim});

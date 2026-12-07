@@ -127,7 +127,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if(!linked&&managedOrganisation(b))return respond(409,{error:'Task identity mismatch'});
           if(linked){
             if(b.organisationId!==linked.postgresLink.organisationId||b.taskId!==linked.postgresLink.taskId)return respond(409,{error:'Task identity mismatch'});
-            b={...linked.postgresLink,realAgentId:b.realAgentId};
+            b={...linked.postgresLink,realAgentId:b.realAgentId,retryReview:b.retryReview??null};
           }
           const agent=engine.agents[b.realAgentId];
           if (!agent || agent.retired || !previewWorkers(linked).some(a=>a.id===agent.id)) return respond(400,{error:'Choose an active agent'});
@@ -143,7 +143,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if(linked)b={...b,agentId:await preview.dispatch('workerRef',{organisationId:b.organisationId,realAgentId:agent.id,name:agent.name})};
           if(state.task.artifact_contract && (!linked||state.task.artifact_contract.workerId!==b.agentId||state.task.artifact_contract.workspace!==await realpath(agent.cwd).catch(()=>null)))return respond(409,{error:'Artifact contract requires the original approved worker and workspace'});
           const claim=await preview.dispatch('claim',{...b,scheduleId:scheduled?.id||null,scheduleToken:scheduled?.lease_token||null});
-          if (!claim) {if(linked)await projectTask(linked);return respond(409,{error:'Task is not available'});}
+          if (!claim) {if(linked)await projectTask(linked);return respond(409,{error:'Task is not available or retry review is outdated; refresh and review before retrying'});}
           const ctx={...b,...claim};
           let lost=false, projected=false, renewing=Promise.resolve();
           const timer=setInterval(()=>{renewing=renewing.then(async()=>{if(!await preview.dispatch('renew',ctx))lost=true;}).catch(()=>{lost=true;});},15000);
@@ -558,7 +558,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           }
           const dueAt=b.dueAt;
           if(typeof dueAt!=='string'||!Number.isFinite(Date.parse(dueAt))||Date.parse(dueAt)<=Date.now())return json(res,400,{error:'Choose a future execution time'});
-          const result=await preview.dispatch('schedule',{...link,workerId,dueAt});
+          const result=await preview.dispatch('schedule',{...link,workerId,dueAt,retryReview:b.retryReview??null});
           if(result)engine.emit('event',{type:'task',taskId:t.id});
           return json(res,200,{result});
         }

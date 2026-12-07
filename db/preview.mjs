@@ -35,14 +35,15 @@ export async function openPreview(connectionString) {
     }catch(e){await c.query('ROLLBACK');throw e;}
    }
    if(method==='status'){
-    await c.query('BEGIN');
+    await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try{
      await c.query("SELECT set_config('apiary.organisation_id',$1,true)",[body.organisationId]);
      const task=(await c.query('SELECT id,title,status,max_attempts FROM tasks WHERE organisation_id=$1 AND id=$2',[body.organisationId,body.taskId])).rows[0];
      if(!task){await c.query('ROLLBACK');return null;}
      const attempts=(await c.query('SELECT id,generation,status FROM attempts WHERE organisation_id=$1 AND task_id=$2 ORDER BY generation DESC',[body.organisationId,body.taskId])).rows;
      const evidence=(await c.query('SELECT e.attempt_id,e.kind,e.payload FROM evidence e JOIN attempts a ON a.organisation_id=e.organisation_id AND a.id=e.attempt_id WHERE a.organisation_id=$1 AND a.task_id=$2',[body.organisationId,body.taskId])).rows;
-     await c.query('COMMIT');return {task,attempts,evidence};
+     const verifications=(await c.query('SELECT v.attempt_id,v.accepted,v.rationale,v.verified_at FROM verifications v JOIN attempts a ON a.organisation_id=v.organisation_id AND a.id=v.attempt_id WHERE a.organisation_id=$1 AND a.task_id=$2',[body.organisationId,body.taskId])).rows;
+     await c.query('COMMIT');return {task,attempts,evidence,verifications};
     }catch(e){await c.query('ROLLBACK');throw e;}
    }
    if(method==='claim')return claimTask(c,body);

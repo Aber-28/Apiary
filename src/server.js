@@ -281,7 +281,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           const lease={organisationId,id:job.id,leaseToken:job.lease_token};
           const t=managed({taskId:job.task_id});
           const agent=t&&t.postgresLink.organisationId===organisationId&&previewWorkers(t).find(a=>workerIdentity(organisationId,a.id)===job.worker_id);
-          if(!agent){if(await preview.dispatch('interruptSchedule',lease)&&t)engine.emit('event',{type:'task',taskId:t.id});continue;}
+          if(!agent||(t?.recurrenceOccurrence&&Date.now()-Date.parse(job.due_at)>300000)){if(await preview.dispatch('interruptSchedule',lease)&&t)engine.emit('event',{type:'task',taskId:t.id});continue;}
           if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(job.task_id)||(engine.chains.get(agent.id)&&['working','waiting'].includes(engine.agents[agent.id]?.status))){
             await preview.dispatch('releaseSchedule',lease);
             continue;
@@ -558,6 +558,43 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           const state=await projectTask(t);
           if(!state)return json(res,503,{error:'Managed task initialization incomplete; reopen to retry'});
           return json(res,200,{result:{link:t.postgresLink,state,sourceCode:t.code,preferredAgent:t.assignee?.id||null}});
+        }
+        if(req.method==='POST'&&['recurrenceStatus','createRecurrence','setRecurrenceEnabled'].includes(operation)){
+          const b=await readBody(req);
+          const t=managed(b);
+          if(!t||b.organisationId!==t.postgresLink.organisationId||!t.postgresNamespace?.endsWith(':managed-v2')||t.recurrenceOccurrence)return json(res,404,{error:'Recurring task template not found'});
+          const link=t.postgresLink,organisationId=link.organisationId;
+          const rules=await preview.dispatch('listRecurrences',{organisationId});
+          const rule=rules.find(r=>r.id===link.taskId&&r.template_task_id===link.taskId);
+          if(operation==='recurrenceStatus'){
+            const state=await projectTask(t);
+            const {workerIdentity}=await import('../db/preview.mjs');
+            const selected=rule&&previewWorkers(t).find(w=>workerIdentity(organisationId,w.id)===rule.worker_id);
+            const eligible=state?.task?.status==='done'&&!state.task.artifact_contract&&!t.parent&&!t.postgresPrerequisites?.length&&!engine.tasks.children(t).length;
+            const occurrences=rule?await preview.dispatch('listOccurrences',{organisationId,id:rule.id}):[];
+            return json(res,200,{result:{eligible:!!eligible,rule:rule?{...rule,workerLabel:selected?.label||'Unavailable worker',workerAvailable:!!selected}:null,occurrences:occurrences.map(o=>({...o,boardId:o.linked_task_id?managed({taskId:o.linked_task_id})?.id||null:null}))}});
+          }
+          if(operation==='createRecurrence'){
+            const state=await projectTask(t);
+            if(rule||state?.task?.status!=='done'||state.task.artifact_contract||t.parent||t.postgresPrerequisites?.length||engine.tasks.children(t).length)return json(res,409,{error:'Use an independently verified standalone template without an artifact contract or prerequisites; only one rule is allowed'});
+            const agent=engine.agents[b.realAgentId];
+            if(!agent||agent.retired||!previewWorkers(t).some(a=>a.id===agent.id))return json(res,400,{error:'Choose an authorised worker'});
+            let normalized;
+            try{const {normalizeRecurrence}=await import('../db/recurrence-calendar.mjs');normalized=normalizeRecurrence(b.rule);}catch(e){return json(res,400,{error:'Choose daily or weekly frequency, valid HH:MM and an explicit IANA timezone'});}
+            const workerId=await preview.dispatch('workerRef',{...link,realAgentId:agent.id,name:agent.name});
+            const result=await preview.dispatch('createRecurrence',{organisationId,id:link.taskId,templateTaskId:link.taskId,workerId,rule:normalized});
+            if(!result)return json(res,409,{error:'Recurrence already exists or template is no longer eligible'});
+            engine.emit('event',{type:'task',taskId:t.id});
+            return json(res,200,{result});
+          }
+          if(!rule||typeof b.enabled!=='boolean')return json(res,400,{error:'Choose an existing recurrence and explicit enabled state'});
+          if(b.enabled){
+            const {workerIdentity}=await import('../db/preview.mjs');
+            if(!previewWorkers(t).some(a=>workerIdentity(organisationId,a.id)===rule.worker_id))return json(res,409,{error:'The recurring worker is no longer authorised'});
+          }
+          const result=await preview.dispatch('setRecurrenceEnabled',{organisationId,id:rule.id,enabled:b.enabled});
+          engine.emit('event',{type:'task',taskId:t.id});
+          return json(res,200,{result});
         }
         if(req.method==='POST'&&operation==='run')return await runPreview(await readBody(req),(status,data)=>json(res,status,data));
         if(req.method==='POST'&&['artifactContract','schedule','reschedule','listSchedules','cancelSchedule','approveDelegation'].includes(operation)){

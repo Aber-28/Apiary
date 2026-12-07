@@ -5,6 +5,10 @@ umask 077
 DIR="$HOME/.local/share/apiary-preview"
 DATA="$HOME/.apiary-preview"
 PORT="${APIARY_PREVIEW_PORT:-7790}"
+UNIT="$HOME/.config/systemd/user/apiary-preview.service"
+SERVICE=apiary-preview.service
+UNIT_MARKER='# Managed by the Apiary preview installer'
+USER_SYSTEMD=0
 REPO="${APIARY_PREVIEW_REPO:-https://github.com/Aber-28/Apiary.git}"
 PIN="${APIARY_PREVIEW_COMMIT:-}"
 YES="${APIARY_PREVIEW_YES:-0}"
@@ -59,6 +63,22 @@ nodeok && command -v npm >/dev/null || die "Node.js 20+ and npm are required"
 if [ "$TTY" = 1 ]; then command -v stty >/dev/null || die "stty is required for secure credential entry"; fi
 say "Prerequisites OK: $(node -v), npm $(npm -v), $(git --version)"
 command -v flock >/dev/null || die "util-linux (flock) is required"
+if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then USER_SYSTEMD=1; fi
+if [ -e "$UNIT" ] || [ -L "$UNIT" ]; then
+ [ -f "$UNIT" ] && [ ! -L "$UNIT" ] && [ -O "$UNIT" ] && grep -Fxq "$UNIT_MARKER" "$UNIT" || die "An unrelated or unsafe $SERVICE exists; inspect it before continuing"
+ [ "$USER_SYSTEMD" = 1 ] || die "Existing preview service found, but the user systemd manager is unavailable; sign into the VM and rerun"
+ fragment=$(systemctl --user show -p FragmentPath --value "$SERVICE")
+ [ -z "$fragment" ] || [ "$fragment" = "$UNIT" ] || die "Unexpected systemd unit location: $fragment"
+ if systemctl --user is-active --quiet "$SERVICE" || systemctl --user is-enabled --quiet "$SERVICE"; then
+  [ "$TTY" = 1 ] || die "Stop and disable the existing preview service before unattended setup"
+  confirm "Stop the existing Apiary preview service for this upgrade? Running agent work may be interrupted." y || die "No upgrade performed"
+  systemctl --user stop "$SERVICE" || die "Could not stop preview service"
+ fi
+elif [ "$USER_SYSTEMD" = 1 ]; then
+ fragment=$(systemctl --user show -p FragmentPath --value "$SERVICE")
+ [ -z "$fragment" ] || die "A different $SERVICE already exists: $fragment"
+fi
+if [ -z "${APIARY_PREVIEW_PORT:-}" ] && [ -f "$DATA/service-port" ]; then PORT=$(cat "$DATA/service-port"); fi
 exec 9>"$DATA/install.lock"
 flock -n 9 || die "This preview is already running or being installed. Stop it before running setup again."
 portfree(){ node -e 'const net=require("node:net"),p=Number(process.argv[1]);if(!Number.isInteger(p)||p<1024||p>65535)process.exit(1);const s=net.createServer();s.on("error",()=>process.exit(1));s.listen(p,"127.0.0.1",()=>s.close());' "$1"; }
@@ -221,8 +241,65 @@ if [ "$TTY" = 1 ]; then
 fi
 # Validate the actual listener before startup, including the wildcard binding.
 node --input-type=module -e 'import net from "node:net";import {previewAccess} from "./src/preview-access.js";previewAccess(process.env);const s=net.createServer();s.on("error",()=>process.exit(1));s.listen(Number(process.env.APIARY_PORT),process.env.APIARY_HOST,()=>s.close());' || die "Selected listener is unavailable; stop the conflicting service or choose another port."
+RUN_SERVICE=0
+if [ "$TTY" = 1 ]; then
+ default_service=n
+ if [ "$USER_SYSTEMD" = 1 ]; then default_service=y; fi
+ if confirm "Install Apiary as a systemd service (start at boot and keep running after logout)?" "$default_service"; then
+  [ "$USER_SYSTEMD" = 1 ] || die "User systemd is unavailable. Rerun and choose foreground mode, or configure a user systemd session first."
+  command -v loginctl >/dev/null || die "loginctl is required for boot startup"
+  if [ "$mode" = local ]; then
+   say "Boot startup requires the system Docker daemon and the isolated Apiary database container."
+   confirm "Enable system Docker at boot and set the Apiary database restart policy?" y || die "Boot startup requires a persistent database; rerun and choose foreground mode"
+   sudo_ready
+   system_docker=(sudo docker --host unix:///var/run/docker.sock)
+   existing_id=$("${DOCKER[@]}" inspect -f '{{.Id}}' apiary-preview-db)
+   system_id=$("${system_docker[@]}" inspect -f '{{.Id}}' apiary-preview-db 2>/dev/null) || die "Local database is not on system Docker; use foreground mode or a boot-managed external PostgreSQL instance"
+   [ "$system_id" = "$existing_id" ] || die "Docker daemon mismatch; refusing to alter another container"
+   sudo systemctl enable --now docker.service || die "Could not enable system Docker"
+   "${system_docker[@]}" update --restart unless-stopped apiary-preview-db >/dev/null || die "Could not configure database restart"
+  fi
+  if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)" != yes ]; then
+   say "Boot startup requires systemd lingering for this user; this lets user services run without a login."
+   confirm "Enable lingering for $(id -un)?" y || die "Boot startup declined; rerun and choose foreground mode"
+   sudo_ready
+   sudo loginctl enable-linger "$(id -un)" || die "Could not enable lingering"
+  fi
+  # The launcher reads private files as data; no shell-sourcing of credentials.
+  printf '%s\n' "$(command -v node)" >"$DATA/service-node"
+  printf '%s\n' "$PORT" >"$DATA/service-port"
+  printf '%s\n' "$(git rev-parse HEAD)" >"$DATA/service-commit"
+  mkdir -p "$(dirname "$UNIT")"
+  unit_tmp=$(mktemp "$(dirname "$UNIT")/.apiary-preview.XXXXXX")
+  cat >"$unit_tmp" <<'UNIT_EOF'
+# Managed by the Apiary preview installer
+[Unit]
+Description=Apiary Developer Preview
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+WorkingDirectory="%h/.local/share/apiary-preview"
+ExecStart=/bin/bash "%h/.local/share/apiary-preview/scripts/preview-service.sh"
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=45
+KillMode=control-group
+UMask=0077
+
+[Install]
+WantedBy=default.target
+UNIT_EOF
+  mv -f "$unit_tmp" "$UNIT"
+  systemctl --user daemon-reload || die "Could not reload user systemd"
+  RUN_SERVICE=1
+ fi
+fi
+if [ "$RUN_SERVICE" = 0 ] && [ -f "$UNIT" ]; then
+ systemctl --user disable --now "$SERVICE" || die "Could not disable the existing service"
+fi
 say "Preview commit: $(git rev-parse HEAD)"
-say "Open http://127.0.0.1:$PORT/ (keep this terminal open)"
+say "Open http://127.0.0.1:$PORT/"
 say "Complete the browser onboarding to install/sign in to Claude or Codex and create an agent."
 case "$APIARY_PREVIEW_ACCESS" in
  lan)
@@ -242,5 +319,26 @@ case "$APIARY_PREVIEW_ACCESS" in
   ;;
  *) say "From another computer, use: ssh -N -L $PORT:127.0.0.1:$PORT $(id -un)@YOUR_VM_IP";;
 esac
-say "To stop, press Ctrl+C. To restart, rerun the same one-line command."
+if [ "$RUN_SERVICE" = 1 ]; then
+ # Transfer ownership of the lock to the service; the launcher reacquires it.
+ flock -u 9
+ exec 9>&-
+ systemctl --user enable --now "$SERVICE" || die "Service could not start; inspect journalctl --user -u $SERVICE"
+ service_ready=0
+ for i in $(seq 1 60); do
+  if systemctl --user is-active --quiet "$SERVICE"; then
+   code=$(curl --noproxy '*' --max-time 2 -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/api/preview/health" || true)
+   if [ "$code" = 401 ]; then service_ready=1; break; fi
+  fi
+  sleep 1
+ done
+ [ "$service_ready" = 1 ] || die "Service enabled but not ready. Inspect journalctl --user -u $SERVICE -n 100; it will retry on failure."
+ say "Apiary service is running. You may close this terminal."
+ say "Status: systemctl --user status $SERVICE"
+ say "Logs: journalctl --user -u $SERVICE -f"
+ say "Stop: systemctl --user stop $SERVICE"
+ say "Restart: systemctl --user restart $SERVICE"
+ exit 0
+fi
+say "Foreground mode: keep this terminal open. To stop, press Ctrl+C. To restart, rerun the same one-line command."
 exec node src/server.js

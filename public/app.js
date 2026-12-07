@@ -1124,6 +1124,7 @@ function getStartedCard(after) {
 // ---------- export and import: move everything to another computer ----------
 function pageTransfer() {
   crumbs('Settings', 'Export and import');
+  if(S.previewEnabled){view.replaceChildren(h('h1',{},'Export and import'),h('div',{class:'card',role:'status'},"This developer preview stores execution records in PostgreSQL. File-only transfers would omit those records. Stop Apiary and take a coordinated VM and database backup instead."));return;}
   const vault = h('input', { type: 'checkbox', checked: true, 'aria-label': 'Include the secrets vault' }), files = h('input', { type: 'checkbox', checked: true, 'aria-label': 'Include project files and repositories' });
   const info = h('p', { class: 'hint', role: 'status' }, 'Checking what will be included…');
   const refresh = () => api(`/api/export?info=1&vault=${vault.checked ? 1 : 0}&files=${files.checked ? 1 : 0}`).then((i) => {
@@ -2891,6 +2892,7 @@ async function pageAudit() {
 }
 async function pageBackups() {
   crumbs('Settings', 'Backups');
+  if(S.previewEnabled){view.replaceChildren(h('h1',{},'Backups'),h('div',{class:'card',role:'status'},"Automatic file-only backups are disabled because they do not include PostgreSQL execution records. Use a stopped VM backup and a coordinated backup of any external PostgreSQL database."));return;}
   const draw = async () => {
     let d; try { d = await api('/api/backups'); } catch (e) { view.replaceChildren(h('div', { class: 'card empty' }, e.message)); return; }
     const c = d.config, st = d.status;
@@ -3142,6 +3144,7 @@ function autoTroubleToggle(i, redraw) {
 // ---------- factory reset ----------
 function pageReset() {
   crumbs('Settings', 'Factory reset');
+  if(S.previewEnabled){view.replaceChildren(h('h1',{},'Factory reset'),h('div',{class:'card',role:'status'},"To reset the isolated developer preview, use the supplied reset script on the disposable VM. The old file-only factory reset would leave PostgreSQL records behind. Back up anything you need first."));return;}
   const removeAcc = h('input', { type: 'checkbox' });
   const begin = guard(async () => {
     let q = await api('/api/reset', 'POST', { action: 'start' });
@@ -3552,7 +3555,7 @@ function pageStartup() {
   const box = h('div', { class: 'card', style: 'max-width:640px' }, h('p', { class: 'hint' }, 'Checking…'));
   view.replaceChildren(h('h1', {}, 'Startup'), h('p', { class: 'sub-title' }, 'Start Apiary automatically when you log in.'), box);
   const draw = (s) => {
-    if (!s.supported) { box.replaceChildren(h('p', {}, s.reason), h('p', { class: 'hint' }, 'Start it yourself with: apiary')); return; }
+    if (!s.supported) { box.replaceChildren(h('p', {}, s.reason), h('p', { class: 'hint' }, S.previewEnabled ? 'Use the guided preview installer or systemctl --user status apiary-preview.service for an existing service.' : 'Start it yourself with: apiary')); return; }
     box.replaceChildren(h('div', { class: 'kv', style: 'justify-content:space-between' }, h('div', {}, h('b', {}, 'Run automatically at login'), h('p', { class: 'hint', style: 'margin:2px 0 0' }, s.enabled ? `On${s.active ? ' (running as a service now)' : ''}` : 'Off')),
       h('button', { class: s.enabled ? 'btn' : 'btn primary', onclick: guard(async () => { draw(await api('/api/service', 'POST', { enabled: !s.enabled })); toast(s.enabled ? 'Turned off' : 'Turned on. It starts at your next login'); }) }, s.enabled ? 'Turn off' : 'Turn on')),
       h('p', { class: 'hint', style: 'margin-top:14px' }, 'Uses a systemd user service. Turning it on does not interrupt this running copy.'));

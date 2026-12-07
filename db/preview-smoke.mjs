@@ -429,6 +429,7 @@ try {
  console.log('DP6 parallel scheduled execution and same-worker exclusion passed');
  // Recurrence uses real database scheduling. Move only the cursor in this
  // disposable CI database so the test need not wait for tomorrow.
+ let recurrenceRestart=null;
  if(process.env.PREVIEW_RECURRENCE_DB_FILE){
   const {readFileSync}=await import('node:fs');
   const {default:pg}=await import('pg');
@@ -481,6 +482,8 @@ try {
    page.once('dialog',d=>d.accept());
    await recurrence.getByRole('button',{name:'Enable recurrence'}).click();
    await recurrence.getByText('Recurrence enabled',{exact:true}).waitFor();
+   const resumed=await call('/api/preview/recurrenceStatus',link);
+   recurrenceRestart={templateLink:link,occurrenceId:occurrence.id,runLink,attemptId:actual.attempts[0].id,nextDueAt:resumed.rule.next_due_at};
    console.log('DP9 recurring UI, scheduler dispatch, independent occurrence review and pause/resume passed');
   }finally{await db.end();}
  }
@@ -492,7 +495,7 @@ try {
  assert.ok(schedule);assert.equal(schedule.state,'queued');
  await call('/api/preview/run',{...scheduledLink,realAgentId:agent.id},409);
  assert.equal((await call('/api/preview/status',scheduledLink)).attempts.length,0);
- if(process.env.PREVIEW_RESTART_RECORD)writeFileSync(process.env.PREVIEW_RESTART_RECORD,JSON.stringify({id:board.id,link:left.link,agentId:agent.id,scheduledLink,scheduleId:schedule.id}));
+ if(process.env.PREVIEW_RESTART_RECORD)writeFileSync(process.env.PREVIEW_RESTART_RECORD,JSON.stringify({id:board.id,link:left.link,agentId:agent.id,scheduledLink,scheduleId:schedule.id,recurrenceRestart}));
  assert.deepEqual(errors,[]);
  console.log('Installed preview HTTP, browser and mock agent execution passed');
 }finally{await browser.close();}

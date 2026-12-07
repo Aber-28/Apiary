@@ -95,6 +95,10 @@ jobs:
             # Preserve a future intent to prove that activation quarantines it.
             node --input-type=module -e 'import fs from "node:fs";const record=JSON.parse(fs.readFileSync(process.env.PREVIEW_RESTART_RECORD));async function call(path,body){const r=await fetch("http://127.0.0.1:7790"+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});if(!r.ok)throw Error(path+" "+r.status);const d=await r.json();return d.result??d;}const t=await call("/api/tasks",{title:"Recovery quarantine fixture"});const b=await call("/api/preview/board",{legacyTaskId:t.id});const s=await call("/api/preview/schedule",{...b.link,realAgentId:record.agentId,dueAt:new Date(Date.now()+3600000).toISOString()});if(s.state!=="queued")throw Error("Expected queued recovery fixture");fs.writeFileSync(process.env.PREVIEW_RESTART_RECORD,JSON.stringify({...record,quarantineId:s.id}));'
             kill "$PID"; wait "$PID"; PID=
+            # Simulate interruption after reserving, before publishing an occurrence.
+            # Only this disposable CI database is modified; the application is stopped.
+            docker exec -u postgres apiary-preview-db psql -X -v ON_ERROR_STOP=1 -d apiary_preview -c "INSERT INTO recurrence_occurrences (organisation_id,id,recurrence_id,due_at) SELECT organisation_id,gen_random_uuid(),id,next_due_at FROM recurrence_rules WHERE enabled"
+            test "$(docker exec -u postgres apiary-preview-db psql -XAt -d apiary_preview -c "SELECT count(*) FROM recurrence_occurrences WHERE state='reserved'")" = 1
             if HOME="$TEST_HOME" bash scripts/preview-backup.sh "$TEST_HOME/.apiary-preview" >"$TEST_HOME/backup-nested.log" 2>&1; then
               echo "Backup accepted a recursive destination"; exit 1
             fi
@@ -167,6 +171,8 @@ jobs:
           assert not receipt['schedule_states_after'].get('leased')
           assert receipt['schedule_states_after']['interrupted'] >= receipt['schedule_states_before']['queued']
           assert receipt['schedule_states_after']['dispatched'] == receipt['schedule_states_before']['dispatched']
+          assert receipt['recurrences_before'] == {'enabled': 1, 'reserved': 1}
+          assert receipt['recurrences_after'] == {'enabled': 0, 'reserved': 0}
           PY
             echo "Activation cancellation retained hold; explicit review quarantined queued schedules while preserving dispatched history and leaving server stopped"
           fi

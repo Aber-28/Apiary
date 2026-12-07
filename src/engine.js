@@ -1260,10 +1260,10 @@ export class Engine extends EventEmitter {
     const cancel = () => { for (const r of Object.values(this.store.data.approvals)) if (r.status === 'pending' && r.kind === 'command' && r.agentId === agent.id) this.decide(r.id, { decision: 'deny', note: 'The run was stopped.' }); };
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      // The trust slider allows a command before anyone is asked, unless a Deny rule blocks it.
-      const denied = this.policy.match({ kind: 'command', title, project: this.rootOf(agent).id, agent: agent.id, command: isShell ? command : '' })?.action === 'deny';
+      // Explicit deny and ask rules take precedence over automatic trust.
+      const action = this.policy.match({ kind: 'command', title, project: this.rootOf(agent).id, agent: agent.id, command: isShell ? command : '' }, { includeAsk: true })?.action;
       const level = Math.trunc(Number(agent.trust)) || 0;
-      if (!denied && (isShell ? levelAllows(level, command) : level >= 5)) {
+      if (action !== 'deny' && action !== 'ask' && (isShell ? levelAllows(level, command) : level >= 5)) {
         this._recordAuto(agent, { title, detail: shown, status: 'approved', note: `Allowed automatically by the trust setting: ${TRUST_LEVELS[level]}.` });
         return { behavior: 'allow', updatedInput: input };
       }

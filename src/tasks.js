@@ -14,6 +14,30 @@ export class Tasks {
   get list() { return Object.values(this.all).sort((a, b) => b.updatedAt - a.updatedAt); }
   get(id) { const t = this.all[id]; if (!t) throw err(404, 'No such task'); return t; }
 
+  assertLegacy(id) {
+    const t=this.get(id);
+    if(t.postgresLink) throw err(409,'This task is managed by PostgreSQL. Open its PostgreSQL execution and review page.');
+    return t;
+  }
+  // Internal projection only. Never invoke legacy completion or unblock callbacks.
+  projectPostgres(id,state) {
+    const t=this.get(id);
+    if(!t.postgresLink||state?.task?.id!==t.postgresLink.taskId) throw err(409,'PostgreSQL task identity mismatch');
+    const pg=state.task.status;
+    const status={todo:'todo',running:'inprogress',blocked:'blocked',done:'done',failed:'blocked'}[pg];
+    if(!status)throw err(503,'Unknown PostgreSQL task status');
+    if(pg==='done'&&!state.verifications?.some(v=>v.accepted&&v.attempt_id===state.attempts?.[0]?.id))throw err(503,'Verified completion missing');
+    if(t.postgresStatus===pg&&t.status===status)return t;
+    const now=Date.now();
+    t.postgresStatus=pg;t.status=status;t.updatedAt=now;
+    t.log.push({at:now,text:'PostgreSQL execution status: '+pg});t.log=t.log.slice(-40);
+    delete t.plain;
+    if(pg==='done'){t.doneAt=now;t.closedBy='Independent reviewer';t.closure='Verified in PostgreSQL.';}
+    else {delete t.doneAt;delete t.closedBy;delete t.closure;}
+    this.store.flush();
+    return t;
+  }
+
   // Every task gets a code that is never reused, even after a task is deleted: T-0001, T-0002, ...
   _nextCode() { const n = (this.store.data.taskSeq = (this.store.data.taskSeq || 0) + 1); return { num: n, code: `T-${String(n).padStart(4, '0')}` }; }
   // Tasks made before codes existed get one, oldest first.
@@ -37,6 +61,7 @@ export class Tasks {
     if (!STATUSES.includes(status)) throw err(400, 'Unknown status');
     const now = Date.now();
     const par = parent ? this.all[parent] : null;
+    if(par?.postgresLink)throw err(409,'Cannot add a legacy subtask to a PostgreSQL task');
     const t = { id: randomUUID().slice(0, 8), ...this._nextCode(), parent: par ? par.id : null, title, notes: clean(notes, 4000), images, status, labels: this._labels(labels), assignee, project, source, ref, createdAt: now, updatedAt: now, log: [{ at: now, text: `Created as ${STATUS_LABELS[status]}` }] };
     while (Object.values(this.all).some((x) => x.id === t.id)) t.id = randomUUID().slice(0, 8);
     this.all[t.id] = t;
@@ -47,7 +72,7 @@ export class Tasks {
   _labels(l) { return [...new Set((Array.isArray(l) ? l : String(l || '').split(',')).map((x) => clean(x, 24).toLowerCase()).filter(Boolean))].slice(0, 8); }
 
   update(id, patch = {}, who = 'you') {
-    const t = this.get(id), now = Date.now();
+    const t = this.assertLegacy(id), now = Date.now();
     if (patch.title !== undefined) { const v = clean(patch.title, 140); if (!v) throw err(400, 'Give the task a title'); t.title = v; }
     if (patch.notes !== undefined) t.notes = clean(patch.notes, 4000);
     if (patch.images !== undefined) t.images = patch.images;
@@ -70,7 +95,7 @@ export class Tasks {
     if (patch._nowBlocked) { try { this.onBlocked?.(t); } catch { /* helping is best effort */ } }
     return t;
   }
-  remove(id) { this.get(id); delete this.all[id]; for (const x of Object.values(this.all)) if (x.blockedBy?.includes(id)) x.blockedBy = x.blockedBy.filter((i) => i !== id); this.store.save(); }
+  remove(id) { this.assertLegacy(id); delete this.all[id]; for (const x of Object.values(this.all)) if (x.blockedBy?.includes(id)) x.blockedBy = x.blockedBy.filter((i) => i !== id); this.store.save(); }
   // ----- dependencies: "T-0007 cannot continue until T-0004 is done" -----
   // Who a task waits for: the tasks it is blocked by, plus its own unfinished subtasks (a task cannot finish before its parts).
   waitsFor(t) { return [...new Set([...(t.blockedBy || []).filter((i) => this.all[i]), ...this.children(t).map((k) => k.id)])]; }

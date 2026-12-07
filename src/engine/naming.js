@@ -56,9 +56,22 @@ export class NamingMethods {
       for (const job of jobs) { const n = clean(j[job.key]); if (n && !used.has(n.toLowerCase())) { names[job.key] = n; used.add(n.toLowerCase()); } }
     } catch { source = 'list'; }
     // anything the AI did not cover (or no AI at all): the built-in character names for those kinds of story
-    const pool = themeNames(kinds.length ? kinds : Object.keys(NAME_THEMES).filter(id => typed.some(t => t.toLowerCase().includes(NAME_THEMES[id].label.toLowerCase()))));
+    const preference = typed.join(' ').toLowerCase();
+    // Prefer specific selected worlds over broad category defaults when offline.
+    const worlds = [
+      [/\bmatrix\b/, ['Morpheus','Neo','Trinity','Oracle','Link','Niobe','Tank']],
+      [/lord of the rings|middle.earth|\blotr\b/, ['Gandalf','Aragorn','Elrond','Galadriel','Samwise','Legolas','Gimli','Frodo','Éowyn']],
+      [/greek mythology|greek gods/, ['Athena','Zeus','Apollo','Hermes','Artemis','Hera','Hephaestus','Demeter','Poseidon']],
+      [/norse mythology|norse gods/, ['Odin','Freya','Thor','Frigg','Tyr','Heimdall','Bragi','Idunn','Baldr']],
+      [/real names|ordinary names/, ['Alex','Morgan','Jordan','Taylor','Sam','Robin','Casey','Jamie','Charlie']]
+    ];
+    const specific = worlds.filter(([pattern]) => pattern.test(preference)).flatMap(([, pool]) => pool);
+    const broad = themeNames(kinds.length ? kinds : Object.keys(NAME_THEMES).filter(id => typed.some(t => t.toLowerCase().includes(NAME_THEMES[id].label.toLowerCase()))));
+    const pool = specific.length ? specific : broad;
     for (const job of jobs) if (!names[job.key]) {
-      const n = pool.find((x) => !used.has(x.toLowerCase())) || pickName(job.department || 'general', used);
+      let n = pool.find((x) => !used.has(x.toLowerCase()));
+      if (!n && typed.length) { n = job.title || 'Agent'; let i = 2; while (used.has(n.toLowerCase())) n = (job.title || 'Agent').slice(0,35) + ' ' + i++; }
+      n ||= pickName(job.department || 'general', used);
       names[job.key] = n; used.add(n.toLowerCase()); if (source === 'ai') source = 'mixed';
     }
     return { names, source };

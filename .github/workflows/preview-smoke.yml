@@ -132,6 +132,10 @@ jobs:
   systemd-service:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [docker, external]
     services:
       postgres:
         image: postgres:17
@@ -169,7 +173,7 @@ jobs:
             sleep 1
           done
           test "$ready" = 1
-          PREVIEW_SYSTEMD_SMOKE=1 python3 db/preview-guided-smoke.py
+          PREVIEW_SYSTEMD_SMOKE=1 PREVIEW_SERVICE_DATABASE=${{ matrix.database }} python3 db/preview-guided-smoke.py
 
   populated-upgrade:
     runs-on: ubuntu-latest

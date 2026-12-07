@@ -17,7 +17,9 @@ await check('after signing in, the install window runs the test and shows the re
   assert.match(src, /Testing the connection with a tiny request/); assert.match(src, /works\. You can close this window/);
 });
 await check('closing the window or re-opening the step shows the real state, not an old "Not connected"', () => {
-  assert.match(src, /c\.ready && !W\.tests\[id\]\?\.ok && W\.tests\[id\]\?\.state !== 'checking'/);
+  assert.match(src, /c\.ready && !W\.tests\[id\]/);
+  assert.match(src, /c\.readiness\?\.status==='verified'/);
+  assert.match(src, /finally \{ notifyConnection\(id\); void refreshConns\(\); \}/);
   assert.match(src, /const done = \(\) => \{ close\(\); if \(after\) after\(\); else route\(\); \}/);
 });
 await check('the install buttons are not shown twice when none is installed', () => {

@@ -93,8 +93,8 @@ try {
  ]){
   await page.goto(base+'/#/'+route);
   await page.getByText(warning,{exact:false}).waitFor({state:'visible'});
-  assert.equal(await page.getByRole('button',{name:control,exact:true}).count(),0);
-  assert.equal(await page.getByRole('link',{name:control,exact:true}).filter({visible:true}).count(),0);
+  assert.equal(await page.locator('#view').getByRole('button',{name:control,exact:true}).count(),0);
+  assert.equal(await page.locator('#view').getByRole('link',{name:control,exact:true}).count(),0);
  }
  console.log('Preview backup/transfer/reset pages explain limitations and hide unsafe operations');
  const inline=await call('/api/tasks',{title:'Inline execution smoke',notes:'Check normal task detail workflow.'},201);

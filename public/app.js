@@ -2128,7 +2128,7 @@ async function pageTask(id) {
     send.disabled = !!t.postgresLink;
     text.disabled = !!t.postgresLink;
     legacyPanel.hidden=!!t.postgresLink;
-    const eligible=S.previewEnabled&&t.source==='human'&&!t.parent&&!t.project&&!t.ref&&['todo','backburner'].includes(t.status)&&!t.subtasks?.length&&!t.images?.length;
+    const eligible=S.previewEnabled&&t.source==='human'&&!t.ref&&['todo','backburner'].includes(t.status)&&!t.images?.length;
     await managed.show(t.postgresLink||eligible?t:null);
     const cancelBtn = !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;
     const statusSel = h('select', { disabled: !!t.postgresLink, 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));

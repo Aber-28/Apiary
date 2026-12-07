@@ -55,6 +55,7 @@ try {
   await page.screenshot({ path: process.env.SMOKE_SHOT || '/tmp/apiary-smoke-devices.png' });
   // A slow connection test can finish after the wizard replaces its panel.
   // Route fixtures isolate the browser state race from a paid AI request.
+  await call('/api/whatsnew/seen','POST',{});
   const setupPage=await browser.newPage();
   setupPage.on('pageerror',e=>errors.push(String(e)));
   const connections=(await call('/api/connections')).body.map(c=>c.id==='codex'?{...c,method:'cli',cli:{found:true,path:'/fixture/codex',version:'fixture'},ready:true,readiness:{status:'untested'}}:c.id==='claude'?{...c,method:'cli',cli:{found:false,path:null,version:null},ready:false,readiness:{status:'missing'}}:c);

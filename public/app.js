@@ -1099,7 +1099,8 @@ function installOverlay(ids, after) {
           if (r.ok) { verified.add(i); login.replaceChildren(); }
           else { verified.delete(i); login.replaceChildren(h('button', { class: 'btn', onclick: guard(() => checkConnection(i, res, login)) }, 'Check again')); }
           if (ids.every((id) => verified.has(id))) { title.textContent = 'Successfully connected'; sub.textContent = 'All selected AI providers are ready.'; actions.replaceChildren(h('button', { class: 'btn primary', onclick: done }, 'OK / Close')); }
-          void refreshConns().then(()=>{try { if (after) after(); } catch { /* ignore */ }});
+          try { if (after) after({provider:i,result:r}); } catch { /* ignore */ }
+          void refreshConns();
         };
         next.replaceChildren(...ids.map((i) => {
           const res = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' }), login = h('div');
@@ -1438,7 +1439,7 @@ const CINFO = {
   gh: { title: 'GitHub tool', login: 'gh auth login', install: 'See cli.github.com' },
 };
 // Sign in to Claude or Codex from the page: open the sign-in page, paste the code it shows, and Apiary checks it.
-function aiSignIn(c, onDone = () => route()) {
+function aiSignIn(c, onDone = null) {
   const box = h('div', {}); let timer = null, shownDone = false, lastSig = '', draft = '';
   const base = `/api/ai-login/${c.id}`;
   const signInBtn = (label) => h('button', { class: 'btn primary big', onclick: start }, label);
@@ -1448,7 +1449,7 @@ function aiSignIn(c, onDone = () => route()) {
     const sig = `${st.state}|${st.url || ''}|${st.code || ''}|${st.message || ''}`;
     if (sig !== lastSig) draw(st);   // only redraw on a real change, so what you are typing is not wiped
     if (['starting', 'waiting', 'checking'].includes(st.state)) timer = setTimeout(poll, 1500);
-    else if (st.state === 'done' && !shownDone) { shownDone = true; toast(`Signed in to ${CINFO[c.id].title}`); onDone(); void refreshConns(); }
+    else if (st.state === 'done' && !shownDone) { shownDone = true; toast(`Signed in to ${CINFO[c.id].title}`); if(onDone){onDone();void refreshConns();}else void refreshConns().then(()=>route()); }
   };
   const start = guard(async () => { draw({ state: 'starting' }); draw(await api(base, 'POST')); clearTimeout(timer); timer = setTimeout(poll, 1000); });
   const draw = (st) => {
@@ -3312,9 +3313,9 @@ async function openSetup(startAt = 0) {
     const isGh = id === 'github', webM = isGh ? 'token' : 'api', info = CINFO[id];
     const test = async () => {
       if(W.tests[id]?.state==='checking')return;
-      W.tests[id] = { state: 'checking' }; notifyConnection(id);
-      try { const r = await api(`/api/connections/${id}/test`, 'POST', {}, {signal:AbortSignal.timeout(40000)}); W.tests[id] = r.ok ? { ok: true, detail: r.detail } : { ok: false, error: r.error }; }
-      catch (e) { W.tests[id] = { ok: false, error: e.name==='TimeoutError'||e.name==='AbortError'?'Connection test timed out. Check provider sign-in and network, then try again.':e.message }; }
+      const checking={state:'checking'};W.tests[id]=checking;notifyConnection(id);
+      try { const r = await api(`/api/connections/${id}/test`, 'POST', {}, {signal:AbortSignal.timeout(40000)}); if(W.tests[id]===checking)W.tests[id] = r.ok ? { ok: true, detail: r.detail } : { ok: false, error: r.error }; }
+      catch (e) { if(W.tests[id]===checking)W.tests[id] = { ok: false, error: e.name==='TimeoutError'||e.name==='AbortError'?'Connection test timed out. Check provider sign-in and network, then try again.':e.message }; }
       finally { notifyConnection(id); void refreshConns(); }
     };
     const setMethod = async (m) => { await api('/api/connections/' + id, 'PUT', { method: m }); await refreshConns(); W.tests[id] = { ok: false, error: '' }; notifyConnection(id); };
@@ -3359,7 +3360,13 @@ async function openSetup(startAt = 0) {
       const ids = ['claude', 'codex'];
       const missing = ids.filter((id) => !conn(id).cli.found);
       const visible = ids.filter((id) => conn(id).cli.found || conn(id).method === 'api');
-      const afterInstall = () => refreshConns().then(() => go(1));
+      const afterInstall = (event) => {
+        if(event?.result?.ok&&ids.includes(event.provider)){
+          W.tests[event.provider]={ok:true,detail:event.result.detail};
+          notifyConnection(event.provider);
+        }
+        return refreshConns().then(()=>{if(root.isConnected&&W.step===1)go(1);});
+      };
       // A fresh persisted test is sufficient; do not make a second AI request
       // just because the browser was refreshed. Failed checks are manual retries.
       for(const id of visible){const c=conn(id);if(!W.tests[id]&&c.readiness?.status==='verified')W.tests[id]={ok:true,detail:'Last connection test passed'};}

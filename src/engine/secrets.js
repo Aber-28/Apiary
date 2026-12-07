@@ -49,11 +49,9 @@ export class SecretMethods {
       }
       if (!it || !(agent.member || !agent.parentId)) { notes.push(`There is no secret called "${r.name}" that you can use.`); continue; }
       const key = this._mkey(agent), asg = it.assigned?.[key] || it.assigned?.[agent.memKey || slug(agent.name)];   // the second is how it was assigned before projects were led by the CEO
-      // The CEO (and a project led by the CEO) may use any secret in the vault without a per-secret assignment. A secret you
-      // explicitly set to "ask" still asks. Everyone else is asked on the spot, and you give the final yes.
-      const ceoDefault = !asg && !picked && !agent.parentId && this._persona(agent).kind === 'general';
-      let asgd = asg || (picked ? { grant: 'ask' } : ceoDefault ? { grant: 'ceo' } : asg);
-      if (!asg && !picked && !ceoDefault) {
+      // Unassigned secrets require explicit approval for every agent, including the CEO.
+      let asgd = asg || { grant: 'ask' };
+      if (!asg && !picked) {
         // Not assigned to this agent yet (for example you gave it to the CEO and the project's lead is asking). Ask the human on the spot.
         this._setStatus(agent, 'waiting');
         this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for your approval to use a secret' });
@@ -76,8 +74,8 @@ export class SecretMethods {
       (this.leases.get(agent.id) || this.leases.set(agent.id, new Map()).get(agent.id)).set(it.name, val);
       const uname = this.vault.user(it.id);
       if (uname) (this.userLeases.get(agent.id) || this.userLeases.set(agent.id, new Map()).get(agent.id)).set(it.name, uname);
-      this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `used secret "${it.name}"`, detail: asgd.grant === 'always' ? 'always allowed' : asgd.grant === 'ceo' ? 'CEO has access to every secret by default' : 'approved' });
-      this._log(agent, `🔑 using secret "${it.name}"${asgd.grant === 'always' ? ' (always allowed)' : asgd.grant === 'ceo' ? ' (CEO default access)' : ''}`);
+      this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `used secret "${it.name}"`, detail: asgd.grant === 'always' ? 'always allowed' : 'approved' });
+      this._log(agent, `🔑 using secret "${it.name}"${asgd.grant === 'always' ? ' (always allowed)' : ''}`);
       const type = typeOf(it), EV = envName(it.name), meta = this.vault.list().find((x) => x.id === it.id) || {};
       if (type === 'ssh') { const mm = this.metaLeases.get(agent.id) || this.metaLeases.set(agent.id, {}).get(agent.id); Object.assign(mm, { [`${EV}_HOST`]: meta.host, [`${EV}_PORT`]: String(meta.port || 22), [`${EV}_AUTH`]: meta.auth || 'password' }); }
       if (type === 'ssh') notes.push(`"${it.name}" is an SSH login for ${uname}@${meta.host}:${meta.port || 22}. To use it run: apiary-ssh "${it.name}" -- <command on the server>   (leave out "-- <command>" for a shell). Add ssh options before the "--", for example -L 8080:localhost:80. The helper handles the ${meta.auth === 'key' ? 'private key' : 'password'} and the server's fingerprint for you. Do not call ssh, sshpass or ssh-keygen yourself, and never print the secret. It is available for this task only.`);

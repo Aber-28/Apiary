@@ -1,9 +1,8 @@
 # Apiary — next milestones
 
-## DP7: freeze and validate
+## DP7: approved for controlled personal testing
 
-DP6 remains the approved personal-test pin: `76371d95bbd1ba5e24cb239b143ddec5c6e2dc22`.
-Recovery candidate baseline: `985c5ca154c6a34b9bfdb2bc35edb3d27d26a9a2` (includes the dedicated recovery-unit workflow). Do not install the moving Gpt-branch or merge into main.
+DP7 is now approved at exact commit `81b90d541c4ef020b09b2c1d33697b953460356b`. See [DP7 release and installer](developer-preview-7.md). All three exact-commit CI workflows passed. Do not install the moving Gpt-branch or merge into main.
 
 As checked on 2026-12-07, rescheduling installed-preview run 47899573070 passed; application run 47899703623 and PostgreSQL run 47899573950 were queued. Newer recovery runs have not supplied full passing job results. Startup failures without jobs are not test failures or passes. Inspect Actions workflow annotations, repository Actions settings, account usage/billing and runner availability; the cause remains unconfirmed. Stop adding unrelated runtime changes until a final candidate is verified.
 
@@ -11,7 +10,7 @@ As checked on 2026-12-07, rescheduling installed-preview run 47899573070 passed;
 
 GitHub Actions has resumed processing jobs. The exact runtime candidate `81b90d541c4ef020b09b2c1d33697b953460356b` passed [application CI](https://github.com/Aber-28/Apiary/actions/runs/47904894621) and [PostgreSQL CI](https://github.com/Aber-28/Apiary/actions/runs/47904894680). Its [installed-preview workflow](https://github.com/Aber-28/Apiary/actions/runs/47904894559) has passed clean Ubuntu, both systemd database modes and populated upgrade; Docker and external installed-browser jobs are still in progress at the last check.
 
-The earlier, runtime-identical activation candidate `2754625dca9842714b5fe25102680845cf580987` passed the actual [Docker backup and recovery integration job](https://github.com/Aber-28/Apiary/actions/runs/47905033409/job/146927256288). Logs confirm offline backup, isolated restore, fresh-VM staging, installer/server hold enforcement, cancellation retaining the hold, and explicit release quarantining queued work without starting the server. The later candidate adds recovery tests, CI wiring and documentation, not runtime changes. The full-source [application and dedicated recovery-unit workflow](https://github.com/Aber-28/Apiary/actions/runs/47905314041) also passed, including all 12 Python tests. These are real CI results, but the complete installed-preview gate for the exact candidate has not yet finished. DP6 remains the approved pin; freeze runtime changes pending that result.
+The earlier, runtime-identical activation candidate `2754625dca9842714b5fe25102680845cf580987` passed the actual [Docker backup and recovery integration job](https://github.com/Aber-28/Apiary/actions/runs/47905033409/job/146927256288). Logs confirm offline backup, isolated restore, fresh-VM staging, installer/server hold enforcement, cancellation retaining the hold, and explicit release quarantining queued work without starting the server. The later candidate adds recovery tests, CI wiring and documentation, not runtime changes. The full-source [application and dedicated recovery-unit workflow](https://github.com/Aber-28/Apiary/actions/runs/47905314041) also passed, including all 12 Python tests. Subsequent check: all six installed-preview jobs at the exact DP7 pin completed successfully. The release gate is satisfied for controlled personal testing. Earlier pending results in this section are historical.
 
 Release gate for a single exact commit:
 - Application Node 20/22 and browser CI.
@@ -21,7 +20,7 @@ Release gate for a single exact commit:
 - Record exact commit and job links; do not approve based on mock reports or a partial pass.
 - Document external PostgreSQL recovery, encryption and external workspace limitations. Do not claim production readiness.
 
-## DP8: real-world agent operation
+## DP8: real-world agent operation — next priority
 
 Use the approved pin on a disposable Ubuntu VM or a backed-up test VM. Do not use the unapproved recovery candidate for real accounts. Keep the existing DNS and HTTPS proxy configuration separate. Check actual provider availability in Connections; CI uses mocks and does not prove a live provider works.
 

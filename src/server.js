@@ -366,7 +366,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           timer.unref();
           try {
             if(linked)await projectTask(linked);
-            const opts={noQuick:true,noTask:true};
+            const opts={noQuick:true,noTask:true,managedExecution:!!linked};
             const reply=await engine.send(agent.id,state.task.title,null,opts);
             clearInterval(timer); await renewing;
             if(lost) return json(res,409,{error:'Execution lease lost; outcome not recorded'});

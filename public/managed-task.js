@@ -24,6 +24,7 @@ export function managedTaskPanel({h,api,onChange}) {
  const dueLabel=h('label',{class:'f'},'Scheduled execution time (local)',due);
  const scheduleControls=h('div',{class:'formrow',style:'flex-wrap:wrap'},dueLabel,schedule,reschedule,cancel);
  const activeSchedule=()=>state?.schedules?.find(s=>['queued','leased'].includes(s.state));
+ const interrupted=()=>!activeSchedule()&&state?.schedules?.[0]?.state==='interrupted';
  const canAccept=()=>loaded&&!busy&&!!rationale.value.trim()&&(!state?.delegation||state.delegation.verified)&&(!state?.task?.artifact_contract||state.evidence.some(e=>e.attempt_id===state.attempts[0]?.id&&e.kind==='independent-artifact'&&e.payload.accepted));
  const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
  const post=async(op,body)=>(await api('/api/preview/'+op,'POST',body)).result;
@@ -62,6 +63,7 @@ export function managedTaskPanel({h,api,onChange}) {
    linked?h('p',{},h('a',{href:'/preview.html?board='+encodeURIComponent(task.id)},'Artifact contracts and scheduled execution')):null,
    state?.task?.artifact_contract?h('p',{class:'hint'},'Locked artifact: '+state.task.artifact_contract.relativePath):null,
    artifact?h('p',{},'Independent artifact check: '+artifact.reason):null,
+   interrupted()&&pg==='todo'?h('p',{class:'hint',role:'alert'},'Previous schedule was interrupted. It will not be replayed automatically. Inspect the worker and any external effects before explicitly starting or scheduling new work.'):null,
    queued?h('p',{class:'hint'},'Scheduled worker: '+queued.worker_name+' — '+new Date(queued.due_at).toLocaleString()+ (waiting.length?' (waiting for verified prerequisites)':'')):null,
    ...(state?.schedules||[]).slice(0,5).map(s=>h('p',{class:'hint'},'Schedule: '+new Date(s.due_at).toLocaleString()+' · '+s.worker_name+' · '+s.state+(s.state==='dispatched'?' (not proof of completion)':''))),
    delegated?h('p',{},delegated.verified?'Delegated work independently verified':!delegated.scheduleState?'Delegation awaiting approval':('Delegation: '+delegated.scheduleState+' · target '+(delegated.targetStatus||'unavailable'))):null,
@@ -90,7 +92,7 @@ export function managedTaskPanel({h,api,onChange}) {
   if(busy)return;
   busy=true;error='';draw();
   try{await fn();await load();await onChange();}
-  catch(e){error=e.message||String(e);try{await load();await onChange();}catch{}}
+  catch(e){error=e.message||String(e);try{await load();await onChange();}catch{loaded=false;}}
   finally{busy=false;draw();}
  };
  activate.onclick=()=>{if(confirm('Transfer execution control to PostgreSQL? The task instructions will be locked.'))act(async()=>{
@@ -98,7 +100,7 @@ export function managedTaskPanel({h,api,onChange}) {
   task={...task,postgresLink:linked.link,postgresStatus:linked.state.task.status};state=linked.state;
  });};
  refresh.onclick=()=>act(async()=>{if(task.postgresStatus==='pending')await post('board',{legacyTaskId:task.id});});
- run.onclick=()=>act(async()=>{state=await post('run',{...context(),realAgentId:worker.value});});
+ run.onclick=()=>{if(interrupted()&&!confirm('The previous schedule was interrupted. Have you checked for external side effects and confirmed it is safe to start new work?'))return;act(async()=>{state=await post('run',{...context(),realAgentId:worker.value});});};
  recover.onclick=()=>act(async()=>{if(!await post('recover',context()))throw Error('The lease has not expired or execution is no longer running. Refresh and check.');});
  const review=accepted=>act(async()=>{
   const id=state?.attempts?.[0]?.id,notes=rationale.value.trim();
@@ -111,12 +113,12 @@ export function managedTaskPanel({h,api,onChange}) {
  approve.onclick=()=>{if(confirm('Approve the proposed delegation and schedule its authorised worker now?'))act(async()=>{
   if(!await post('approveDelegation',{...context(),id:state?.attempts?.[0]?.id}))throw Error('Delegation could not be approved. Check the target task, its prerequisites, worker and active schedule.');
  });};
- schedule.onclick=()=>act(async()=>{
+ schedule.onclick=()=>{if(interrupted()&&!confirm('The previous schedule was interrupted. Have you confirmed it is safe to schedule new work?'))return;act(async()=>{
   const date=new Date(due.value);
   if(!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw Error('Choose a future execution time.');
   if(!await post('schedule',{...context(),realAgentId:worker.value,dueAt:date.toISOString()}))throw Error('Could not schedule this task. Refresh and check its execution state.');
   due.value='';editBase=null;
- });
+ });};
  reschedule.onclick=()=>act(async()=>{
   const base=editBase,date=new Date(due.value);
   if(!base||!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw Error('Choose a future execution time.');
@@ -126,7 +128,7 @@ export function managedTaskPanel({h,api,onChange}) {
  cancel.onclick=()=>{const job=activeSchedule();if(job&&confirm('Cancel this queued execution?'))act(async()=>{
   if(!await post('cancelSchedule',{...context(),id:job.id}))throw Error('Execution is no longer queued; refresh its state.');
  });};
- rationale.oninput=()=>{accept.disabled=!canAccept();reject.disabled=busy||!rationale.value.trim();};
+ rationale.oninput=()=>{accept.disabled=!canAccept();reject.disabled=busy||!loaded||!rationale.value.trim();};
  due.oninput=()=>{const job=activeSchedule();if(job?.state==='queued'&&!editBase)editBase={id:job.id,due_at:job.due_at};if(!due.value)editBase=null;schedule.disabled=busy||!loaded||!worker.value||!due.value;reschedule.disabled=busy||!loaded||!due.value||!editBase;};
  worker.onchange=()=>{run.disabled=busy||!loaded||!worker.value||!!activeSchedule();schedule.disabled=busy||!loaded||!worker.value||!due.value;};
  buttons.append(activate,refresh,run,recover,approve,accept,reject);

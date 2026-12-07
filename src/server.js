@@ -72,7 +72,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
     const previous=projectionQueues.get(t.id)||Promise.resolve();
     const next=previous.catch(()=>{}).then(async()=>{
       if(!preview)throw Object.assign(Error('Managed task database unavailable'),{status:503});
-      const state=await preview.dispatch('status',t.postgresLink);
+      let state;
+      try{state=await preview.dispatch('status',t.postgresLink);}catch{throw Object.assign(Error('Managed task database unavailable'),{status:503});}
       if(!state){
         if(t.postgresStatus==='pending')return null;
         throw Object.assign(Error('Managed task missing from PostgreSQL'),{status:503});
@@ -349,7 +350,9 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
               await preview.dispatch('finish',{...ctx,outcome:'failed'});
               return json(res,409,{error:'Agent did not finish; task not completed'});
             }
-            const recorded=await preview.dispatch('evidence',{...ctx,kind:'agent-report',payload:{agent:agent.id,report:engine._redact(String(reply||'')).slice(0,16000)}});
+            const report=engine._redact(String(reply||'')).trim().slice(0,16000);
+            if(!report){await preview.dispatch('finish',{...ctx,outcome:'failed'});return json(res,409,{error:'No execution report received'});}
+            const recorded=await preview.dispatch('evidence',{...ctx,kind:'agent-report',payload:{agent:agent.id,report}});
             if(!recorded||!await preview.dispatch('finish',{...ctx,outcome:'succeeded'})) return json(res,409,{error:'Execution lease lost'});
             return json(res,200,{result:await preview.dispatch('status',ctx)});
           } catch(e) {
@@ -828,7 +831,14 @@ export async function main(links = []) {
   if (process.env.APIARY_PREVIEW_DATABASE_URL && !LOOPBACK.has(HOST)) throw new Error('Developer preview requires loopback access');
   const preview = process.env.APIARY_PREVIEW_DATABASE_URL ? await (await import('../db/preview.mjs')).openPreview(process.env.APIARY_PREVIEW_DATABASE_URL) : null;
   const store = new Store();
+  if(!preview&&Object.values(store.data.tasks||{}).some(t=>t.postgresLink))
+    throw new Error('This installation has PostgreSQL-managed tasks; configure the original preview database before starting');
   const engine = new Engine(store);
+  for(const t of engine.tasks.list.filter(t=>t.postgresLink)){
+    const state=await preview.dispatch('status',t.postgresLink);
+    if(state)engine.tasks.projectPostgres(t.id,state);
+    else if(t.postgresStatus!=='pending')throw new Error('Managed task database record missing; refusing legacy fallback');
+  }
   if (!engine.available.length) console.warn('No AI connected yet. Open the web UI > Connections, or install the `claude` / `codex` CLI.');
   const updater = preview ? null : new Updater({ dir: fileURLToPath(new URL('..', import.meta.url)), current: VERSION, authArgs: () => authArgs(engine.connections.get('github')) });
   const restart = () => {

@@ -959,6 +959,7 @@ export class Engine extends EventEmitter {
   // While an update is queued, no new work starts: messages are refused with a clear reason until it is cancelled or installed.
   holdNewWork(on) { this.updateHold = !!on; }
   send(agentId, text, from = null, opts = {}) {
+    if(opts.taskId&&this.tasks.all[opts.taskId]?.postgresLink)this.tasks.assertLegacy(opts.taskId);
     const agent = this.agents[agentId];
     if (!agent) throw httpErr(404, 'No such agent');
     if (agent.retired) throw httpErr(409, `${agent.name} is retired. Bring them back first (Restore on their page) to give them work. Their record is kept.`);
@@ -1779,7 +1780,7 @@ export class Engine extends EventEmitter {
   }
   // Hand the task to its agent now.
   startTask(id) {
-    const t = this.tasks.get(id), who = (t.assignee && this.agents[t.assignee.id]) || this._ceo();
+    const t = this.tasks.assertLegacy(id), who = (t.assignee && this.agents[t.assignee.id]) || this._ceo();
     if (!who) throw httpErr(409, 'There is no agent to do this yet. Set up your CEO first.');
     if (t.status === 'done') throw httpErr(409, 'This task is already done. Move it back to To do first.');
     if (t.status !== 'inprogress') this.tasks.update(id, { status: 'inprogress', assignee: { id: who.id, name: who.name } }, 'you');
@@ -1904,7 +1905,7 @@ export class Engine extends EventEmitter {
   // sender carries on with the result.
   _openWork(agent, text, from, opts) {
     if (opts.taskId && this.tasks.all[opts.taskId]) {
-      const t = this.tasks.all[opts.taskId]; this.curTask.set(agent.id, t.id); opts.onTask?.(t);
+      const t = this.tasks.assertLegacy(opts.taskId); this.curTask.set(agent.id, t.id); opts.onTask?.(t);
       if (t.status === 'todo' || t.status === 'blocked') this.tasks.update(t.id, { status: 'inprogress' }, 'you');   // a follow-up carries the same task on; it never opens another
       return { task: t, own: false };
     }
@@ -2097,6 +2098,7 @@ export class Engine extends EventEmitter {
   // The person's message in a chat. With no @tag it goes to this chat's agent as usual.
   // With tags, the tagged agents get it (in their own chats) and each answer is also shown here.
   tag(agentId, text, images = [], opts = {}) {
+    if(opts.taskId&&this.tasks.all[opts.taskId]?.postgresLink)this.tasks.assertLegacy(opts.taskId);
     const me = this.agents[agentId];
     if (!me) throw httpErr(404, 'No such agent');
     const { found, problems, clean, rest } = this.findMentions(String(text), this.mentionables(agentId));

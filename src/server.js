@@ -74,12 +74,14 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
     const next=previous.catch(()=>{}).then(async()=>{
       if(!preview)throw Object.assign(Error('Managed task database unavailable'),{status:503});
       let state;
-      try{state=await preview.dispatch('status',t.postgresLink);}catch{throw Object.assign(Error('Managed task database unavailable'),{status:503});}
+      try{state=await preview.dispatch('status',t.postgresLink);}catch(e){console.error('Managed task status query failed:',e.code||(/timeout/i.test(e.message||'')?'TIMEOUT':'UNKNOWN'));throw Object.assign(Error('Managed task database unavailable'),{status:503});}
       if(!state){
         if(t.postgresStatus==='pending')return null;
         throw Object.assign(Error('Managed task missing from PostgreSQL'),{status:503});
       }
+      const before=t.postgresStatus;
       engine.tasks.projectPostgres(t.id,state);
+      if(before!==t.postgresStatus)engine.emit('event',{type:'task',taskId:t.id});
       return state;
     });
     projectionQueues.set(t.id,next);
@@ -202,7 +204,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         res.writeHead(302, { location: '/', 'cache-control': 'no-store', 'set-cookie': `apiary_token=${encodeURIComponent(TOKEN)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${req.socket.encrypted ? '; Secure' : ''}` });
         return res.end();
       }
-      if(req.method==='GET'&&(['/api/tasks','/api/state','/api/dashboard','/api/dependencies','/api/work','/api/refs'].includes(url.pathname)||/^\/api\/tasks\/[\w-]+$/.test(url.pathname)))await projectBoard();
+      if(req.method==='GET'&&['/api/tasks','/api/state','/api/dashboard','/api/dependencies','/api/work','/api/refs'].includes(url.pathname))await projectBoard();
+      else if(req.method==='GET'&&/^\/api\/tasks\/[\w-]+$/.test(url.pathname)){const t=engine.tasks.all[url.pathname.split('/').pop()];if(t?.postgresLink)await projectTask(t);}
       const m = (re) => re.exec(url.pathname);
       let r;
 

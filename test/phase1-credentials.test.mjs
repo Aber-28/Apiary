@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { childEnv } from '../src/providers.js';
+import { SecretMethods } from '../src/engine/secrets.js';
+process.env.OPENAI_API_KEY = 'synthetic-host-key';
+process.env.APIARY_SECRET_OLD = 'synthetic-stale-lease';
+process.env.APIARY_TOKEN = 'synthetic-server-token';
+const env = childEnv({ APIARY_SECRET_NEW: 'synthetic-approved', APIARY_TOKEN: 'not-allowed' });
+for (const k of ['OPENAI_API_KEY','APIARY_SECRET_OLD','APIARY_TOKEN']) assert.equal(env[k], undefined);
+assert.equal(env.APIARY_SECRET_NEW, 'synthetic-approved');
+assert.ok(env.PATH);
+const agent = {id:'ceo', name:'CEO'};
+let asked = 0;
+const engine = {vault:{unlocked:true, byName:()=>({id:'s',name:'test'}),value(){throw Error('denied secret must not be read');}}, _mkey:()=> 'ceo', _persona:()=>({kind:'general'}), _setStatus(){}, emit(){}, async _ask(){asked++;return {decision:'deny'};}};
+await SecretMethods.prototype._secrets.call(engine,agent,[{name:'test'}],[]);
+assert.equal(asked,1);
+console.log('Credential containment checks passed');

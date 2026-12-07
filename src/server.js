@@ -95,6 +95,27 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
     try{return await next;}finally{if(projectionQueues.get(t.id)===next)projectionQueues.delete(t.id);}
   }
   async function projectBoard(){for(const t of engine.tasks.list)if(t.postgresLink)await projectTask(t);}
+  async function verifiedProject(rootId){
+    const root=engine.agents[rootId];
+    if(!root||root.parentId||root.kind==='general')throw Object.assign(Error('No such project'),{status:404});
+    const linked=engine.tasks.list.filter(t=>t.project===rootId&&t.postgresLink);
+    if(!linked.length)return {managed:false,ready:false};
+    if(!preview)throw Object.assign(Error('Managed project database unavailable'),{status:503});
+    const first=linked[0].postgresLink;
+    if(linked.some(t=>t.postgresLink.organisationId!==first.organisationId||t.postgresLink.projectId!==first.projectId))
+      return {...engine.managedProjectCompletion(rootId),managed:true,ready:false,reason:'Project database identity mismatch'};
+    for(const t of linked)await projectTask(t);
+    const db=await preview.dispatch('projectStatus',first);
+    if(!db)throw Object.assign(Error('Managed project missing from PostgreSQL'),{status:503});
+    const current=engine.tasks.list.filter(t=>t.project===rootId&&t.postgresLink);
+    const local=engine.managedProjectCompletion(rootId);
+    const expected=current.map(t=>t.postgresLink.taskId).sort();
+    const actual=db.tasks.map(t=>t.id).sort();
+    const match=JSON.stringify(expected)===JSON.stringify(actual)&&current.every(t=>t.postgresLink.organisationId===first.organisationId&&t.postgresLink.projectId===first.projectId);
+    const verified=db.tasks.filter(t=>t.verified).length;
+    return {...local,managed:true,databaseTasks:db.tasks.length,databaseVerified:verified,ready:!!local?.ready&&match&&verified===db.tasks.length,reason:!match?'Project membership differs from PostgreSQL':undefined};
+  }
+
 
   const resetGate = new ResetGate();
   engine.on('event', (ev) => {
@@ -302,6 +323,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         if (!preview) return json(res,404,{error:'PostgreSQL preview disabled'});
         const operation=url.pathname.slice('/api/preview/'.length);
         if (operation==='health' && req.method==='GET') return json(res,200,await preview.dispatch(operation));
+        if(operation==='project'&&req.method==='GET')return json(res,200,{result:await verifiedProject(url.searchParams.get('project'))});
         if (req.method==='GET' && operation==='agents') {const id=url.searchParams.get('board');return json(res,200,{result:previewWorkers(id?engine.tasks.get(id):null)});}
         if (req.method==='POST' && operation==='board') {
           const b=await readBody(req);
@@ -480,7 +502,15 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       if ((r = m(/^\/api\/tickets\/([\w-]+)\/status$/)) && req.method === 'POST') return json(res, 200, engine.tickets.setStatus(r[1], (await readBody(req)).status));
       // ----- project stages -----
       if ((r = m(/^\/api\/projects\/([\w-]+)\/owner$/)) && req.method === 'PUT') { const b = await readBody(req); return json(res, 200, { ownerId: engine.setOwner(r[1], b.agent).ownerId }); }
-      if ((r = m(/^\/api\/projects\/([\w-]+)\/stage$/)) && req.method === 'PUT') { const b = await readBody(req); const root = engine.setStage(r[1], b.stage, b.note); return json(res, 200, { stage: engine.stageOf(root), stageLog: root.stageLog || [] }); }
+      if ((r = m(/^\/api\/projects\/([\w-]+)\/stage$/)) && req.method === 'PUT') {
+        const b=await readBody(req);
+        if(['maintenance','closed'].includes(b.stage)&&engine.managedProjectCompletion(r[1])){
+          const verified=await verifiedProject(r[1]);
+          if(!verified.ready)return json(res,409,{error:verified.reason||'All project tasks and plan steps must be independently verified before completion',verification:verified});
+        }
+        const root=engine.setStage(r[1],b.stage,b.note);
+        return json(res,200,{stage:engine.stageOf(root),stageLog:root.stageLog||[]});
+      }
       // ----- export and import: move everything to another computer -----
       if (url.pathname === '/api/export' && req.method === 'GET') {
         const opt = { vault: url.searchParams.get('vault') !== '0', files: url.searchParams.get('files') !== '0', version: VERSION };

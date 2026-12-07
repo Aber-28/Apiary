@@ -751,24 +751,23 @@ export class Engine extends EventEmitter {
 
   // ---------- organisation: the CEO and the standing team ----------
   // One short question at a time, written by the AI, until it knows enough to propose a team.
-  async interview({ answers = [], ceoName = '' } = {}) {
-    answers = (Array.isArray(answers) ? answers : []).slice(0, 12).map((a) => ({ q: String(a.q || '').slice(0, 400), a: String(a.a || '').slice(0, 1500) }));
-    const MAX = 8;
+  async interview({ answers = [], ceoName = '', finish = false, workforce = null } = {}) {
+    answers = (Array.isArray(answers) ? answers : []).map((a) => ({ q: String(a.q || '').slice(0, 400), a: String(a.a || '').slice(0, 1500) }));
     const transcript = answers.map((a, i) => `Q${i + 1}: ${a.q}\nA${i + 1}: ${a.a}`).join('\n\n');
-    const system = `ONBOARDING INTERVIEW. You are helping a person set up their personal organisation of AI agents: a CEO and a few specialists. Interview them to learn their setup and goals. Ask ONE short question at a time (the person can pick several of your choices and add their own words, so offer choices that can be combined and say so when they cannot), each building on earlier answers (their infrastructure and network, servers and hosting, websites, tools they use, what they want help with, how much the agents may change without asking, how they like to be kept informed). Offer 2 to 5 short quick-answer choices. Never ask for passwords, keys or tokens: those go in an encrypted vault later. Ask at most ${MAX} questions in total${answers.length >= MAX - 1 ? '; you have asked enough, so finish now' : ''}.\n` +
-      'Reply with JSON only, no other text. To ask: {"question":"...","choices":["..."]}. When you know enough: {"done":true,"overview":"markdown summary of their setup and goals, no secrets","team":[{"title":"Job title","department":"engineering|marketing|design|security|networking|research|data|product|operations|finance|legal","role":"what they do","reason":"why this person needs them","instructions":"specifics for this setup"}]} with 3 to 6 specialists that fit what they said and no one they do not need.';
+    const system = `ONBOARDING INTERVIEW. You are helping a person set up their personal organisation of AI agents: a CEO and a few specialists. Interview them to learn their setup and goals. Ask ONE short question at a time (the person can pick several of your choices and add their own words, so offer choices that can be combined and say so when they cannot), each building on earlier answers (their infrastructure and network, servers and hosting, websites, tools they use, what they want help with, how much the agents may change without asking, how they like to be kept informed). Offer 2 to 5 short quick-answer choices. Never ask for passwords, keys or tokens: those go in an encrypted vault later. Ask only questions that resolve material uncertainty. No minimum or maximum number of questions. Do not repeat answered questions. Finish as soon as the goals, constraints and responsibilities are clear. ${finish ? 'The user chose to finish: summarise now, do not ask another question.' : ''}\n` +
+      'Reply with JSON only, no other text. To ask: {"question":"...","choices":["..."]}. When you know enough: {"done":true,"overview":"markdown summary of their setup and goals, no secrets","team":[{"title":"Job title","department":"engineering|marketing|design|security|networking|research|data|product|operations|finance|legal","role":"what they do","reason":"why this person needs them","instructions":"specifics for this setup"}]} with only specialists that fit what they said and no one they do not need. If the user already selected a workforce, respect that selection, including CEO-only; do not propose additional hires.';
     let out;
-    try { out = await this._oneShot(system, transcript ? `Interview so far:\n\n${transcript}\n\nContinue.` : 'Start the interview.'); }
+    try { out = await this._oneShot(system, `CEO: ${String(ceoName).slice(0, 40)}\nSelected workforce: ${Array.isArray(workforce) ? JSON.stringify(workforce.map(t => ({title: String(t.title || '').slice(0, 60), name: String(t.name || '').slice(0, 40)}))) : 'not selected'}\nInterview so far:\n${transcript}\n${finish ? 'Finish now.' : 'Continue.'}`); }
     catch (e) { out = null; this._lastInterviewError = e.message; }
     let j = null;
     try { const m = /\{[\s\S]*\}/.exec(out || ''); if (m) j = JSON.parse(m[0]); } catch { j = null; }
-    if (!j || (!j.done && !j.question)) j = fallbackInterview(answers);
-    if (answers.length >= MAX && !j.done) j = fallbackInterview(answers, true);
-    if (!j.done) return { question: String(j.question).slice(0, 400), choices: [].concat(j.choices || []).map(String).slice(0, 5).map((c) => c.slice(0, 80)), asked: answers.length + 1, max: MAX };
+    if (!j || (!j.done && !j.question) || (finish && !j.done)) j = fallbackInterview(answers, finish);
+    if (!j.done && answers.some(a => a.q.trim().toLowerCase() === String(j.question).trim().toLowerCase())) j = fallbackInterview(answers, true);
+    if (!j.done) return { question: String(j.question).slice(0, 400), choices: [].concat(j.choices || []).map(String).slice(0, 5).map((c) => c.slice(0, 80)), asked: answers.length + 1 };
     const taken = new Set([ceoName].filter(Boolean));
-    const team = (Array.isArray(j.team) ? j.team : []).slice(0, 6).filter((t) => t && String(t.title || '').trim()).map((t) => {
+    const team = (Array.isArray(workforce) ? workforce : Array.isArray(j.team) ? j.team : []).slice(0, 8).filter((t) => t && String(t.title || '').trim()).map((t) => {
       const title = String(t.title).trim().slice(0, 60), dept = DEPARTMENTS[t.department] ? t.department : inferDepartment(title, t.role);
-      const name = pickName(dept, taken); taken.add(name.toLowerCase());
+      const name = (Array.isArray(workforce) ? String(t.name || '').trim().slice(0,40) : '') || pickName(dept, taken); taken.add(name.toLowerCase());
       const profile = buildProfile({ name, title, role: t.role, department: dept, reason: t.reason, instructions: t.instructions });
       return { name, title, department: dept, departmentLabel: profile.departmentLabel, role: String(t.role || '').slice(0, 300), reason: String(t.reason || '').slice(0, 400), custom: String(t.instructions || '').slice(0, 2000), instructions: profile.instructions, guardrails: profile.guardrails };
     });
@@ -790,14 +789,14 @@ export class Engine extends EventEmitter {
   }
 
   // Turn the interview into the CEO (the main chat agent) and its team. Safe to run again: it only adds.
-  async createOrg({ ceoName, overview, team = [] } = {}) {
+  async createOrg({ ceoName, ceoProfile = '', overview, team = [] } = {}) {
     const g = await this.general();
     const name = String(ceoName || '').trim().slice(0, 40) || pickName('leadership', new Set());
     if (this.store.data.settings.orgDone && g.name !== name && Object.values(this.agents).some((a) => a.id !== g.id && a.name.toLowerCase() === name.toLowerCase())) throw httpErr(409, `Someone is already called ${name}`);
     Object.assign(g, { name, title: 'CEO', role: 'Chief executive: understands what you need, hands each job to the right specialist, and reports back', department: 'leadership', team: { id: 'org', name: 'My organisation', leadName: name }, org: true, memKey: 'ceo' });
     const ov = String(overview || '').trim();
     if (ov) orgfiles.writeCompany(`# About my setup\n\n${ov}\n`);
-    g.mdFile = orgfiles.writeAgent('org', 'ceo', { name, title: 'CEO', department: 'Leadership', reportsTo: 'you', reason: '', instructions: 'You are the CEO of this person\'s organisation. Decide who should do each job, hand it over, and give the human a short, clear summary when it is done. Do not do specialist work yourself when a team member can. Use the overview of their setup (shown below as "About the human\'s setup") to make good decisions.', hired: g.createdAt });
+    g.mdFile = orgfiles.writeAgent('org', 'ceo', { name, title: 'CEO', department: 'Leadership', reportsTo: 'you', reason: '', instructions: 'You are the CEO of this person\'s organisation. Decide who should do each job, hand it over, and give the human a short, clear summary when it is done. Do not do specialist work yourself when a team member can. Use the overview of their setup (shown below as "About the human\'s setup") to make good decisions.' + (ceoProfile ? '\n\nSpecific responsibilities and skills:\n' + String(ceoProfile).slice(0, 2000) : ''), hired: g.createdAt });
     this.emit('event', { type: 'agent', agent: g });
     const made = [];
     for (const t of (Array.isArray(team) ? team : []).slice(0, 8)) {

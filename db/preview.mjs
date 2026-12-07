@@ -1,6 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { migrate } from './migrate.mjs';
 import { claimTask, renewClaim, recordEvidence, finishAttempt, verifyAttempt } from './claims.mjs';
+// Internal single-owner bridge: IDs are stable across retries and server restarts.
+function boardIds(namespace,legacyTaskId) {
+ const uuid=kind=>{
+  const h=createHash('sha256').update(JSON.stringify([namespace,legacyTaskId,kind])).digest('hex');
+  return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
+ };
+ return Object.fromEntries(['organisationId','projectId','agentId','verifierId','taskId'].map(kind=>[kind,uuid(kind)]));
+}
 export async function openPreview(connectionString) {
  const {default:pg}=await import('pg');
  const pool=new pg.Pool({connectionString,max:4,connectionTimeoutMillis:5000});
@@ -11,15 +19,17 @@ export async function openPreview(connectionString) {
   const c=await pool.connect();
   try {
    if(method==='health')return {enabled:true, database:(await c.query('SELECT current_database() AS name')).rows[0].name};
-   if(method==='seed'){
-    const organisationId=randomUUID(),projectId=randomUUID(),agentId=randomUUID(),verifierId=randomUUID(),taskId=randomUUID();
+   if(method==='boardRef')return boardIds(body.namespace,body.legacyTaskId);
+   if(method==='seed'||method==='seedBoard'){
+    const linked=method==='seedBoard';
+    const {organisationId,projectId,agentId,verifierId,taskId}=linked?boardIds(body.namespace,body.legacyTaskId):{organisationId:randomUUID(),projectId:randomUUID(),agentId:randomUUID(),verifierId:randomUUID(),taskId:randomUUID()};
     await c.query('BEGIN');
     try{
      await c.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
-     await c.query('INSERT INTO organisations VALUES ($1,$2)',[organisationId,'Preview']);
-     await c.query('INSERT INTO projects VALUES ($1,$2,$3)',[organisationId,projectId,'Preview']);
-     await c.query('INSERT INTO agents VALUES ($1,$2,$3),($1,$4,$5)',[organisationId,agentId,'Worker',verifierId,'Verifier']);
-     await c.query('INSERT INTO tasks (organisation_id,id,project_id,title) VALUES ($1,$2,$3,$4)',[organisationId,taskId,projectId,String(body.title||'Preview task').slice(0,500)]);
+     await c.query('INSERT INTO organisations VALUES ($1,$2) ON CONFLICT DO NOTHING',[organisationId,'Preview']);
+     await c.query('INSERT INTO projects VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',[organisationId,projectId,'Preview']);
+     await c.query('INSERT INTO agents VALUES ($1,$2,$3),($1,$4,$5) ON CONFLICT DO NOTHING',[organisationId,agentId,'Worker',verifierId,'Verifier']);
+     await c.query('INSERT INTO tasks (organisation_id,id,project_id,title) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',[organisationId,taskId,projectId,String(body.title||'Preview task').slice(0,linked?4300:500)]);
      await c.query('COMMIT');
      return {organisationId,projectId,agentId,verifierId,taskId};
     }catch(e){await c.query('ROLLBACK');throw e;}

@@ -17,8 +17,13 @@ export class Tasks {
   assertLegacy(id) {
     const t=this.get(id);
     if(t.postgresLink) throw err(409,'This task is managed by PostgreSQL. Open its PostgreSQL execution and review page.');
-    if(this.children(t).some(child=>child.postgresLink))throw err(409,'This parent has managed subtasks. Activate the parent in PostgreSQL before executing or editing it.');
+    if(this.hasManagedDescendant(t))throw err(409,'This parent has managed subtasks. Activate the parent in PostgreSQL before executing or editing it.');
     return t;
+  }
+  hasManagedDescendant(t) {
+    const pending=this.children(t),seen=new Set([t.id]);
+    while(pending.length){const child=pending.pop();if(seen.has(child.id))continue;seen.add(child.id);if(child.postgresLink)return true;pending.push(...this.children(child));}
+    return false;
   }
   // Internal projection only. Never invoke legacy completion or unblock callbacks.
   projectPostgres(id,state) {
@@ -135,6 +140,6 @@ export class Tasks {
   }
   // Used by the engine when work starts, finishes or gets stuck.
   byRef(ref) { return this.list.find((t) => t.ref === ref); }
-  view(t, agents = {}) { const par = t.parent && this.all[t.parent], kids = this.children(t); const brief = (x) => ({ id: x.id, code: x.code, title: x.title, status: x.status, assignee: x.assignee?.name || '' }); return { ...t, dependsOn: (t.blockedBy || []).map((i) => this.all[i]).filter(Boolean).map(brief), blocks: Object.values(this.all).filter((x) => (x.blockedBy || []).includes(t.id)).map(brief), parentCode: par?.code || '', subtasks: kids.map((k) => ({ id: k.id, code: k.code, title: k.title, status: k.status, assignee: k.assignee?.name || '' })), waitingFor: kids.filter((k) => k.status !== 'done').map((k) => k.code) }; }
+  view(t, agents = {}) { const par = t.parent && this.all[t.parent], kids = this.children(t); const brief = (x) => ({ id: x.id, code: x.code, title: x.title, status: x.status, assignee: x.assignee?.name || '' }); return { ...t, postgresDescendants:this.hasManagedDescendant(t), dependsOn: (t.blockedBy || []).map((i) => this.all[i]).filter(Boolean).map(brief), blocks: Object.values(this.all).filter((x) => (x.blockedBy || []).includes(t.id)).map(brief), parentCode: par?.code || '', subtasks: kids.map((k) => ({ id: k.id, code: k.code, title: k.title, status: k.status, assignee: k.assignee?.name || '' })), waitingFor: kids.filter((k) => k.status !== 'done').map((k) => k.code) }; }
   counts() { const c = Object.fromEntries(STATUSES.map((s) => [s, 0])); for (const t of Object.values(this.all)) c[t.status]++; return c; }
 }

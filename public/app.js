@@ -3237,24 +3237,12 @@ async function openSetup(startAt = 0) {
   document.querySelector('.wizard')?.remove();
   await refreshConns();
   try { S.account = await api('/api/account'); } catch { /* keep what we have */ }   // never trust an old copy: the installer may have created the sign-in
-  const W = { step: startAt, iv: { answers: [], cur: null, busy: false, result: null, err: '' }, ceoName: S.agents.find((a) => a.kind === 'general' && S.orgDone)?.name || 'Captain Atlas', meet: { frequency: S.meeting?.frequency && S.meeting.frequency !== 'off' ? S.meeting.frequency : 'daily', time: S.meeting?.time || '00:00', weekday: S.meeting?.weekday ?? 0 }, tests: {}, models: {}, pick: {}, other: {}, defAI: S.defaultProvider, svc: null, svcWant: true, startNow: false, github: null };
+  const W = { step: startAt, iv: { answers: [], cur: null, busy: false, result: null, err: '' }, ceoName: S.agents.find((a) => a.kind === 'general' && S.orgDone)?.name || '', meet: { frequency: S.meeting?.frequency && S.meeting.frequency !== 'off' ? S.meeting.frequency : 'daily', time: S.meeting?.time || '00:00', weekday: S.meeting?.weekday ?? 0 }, tests: {}, models: {}, pick: {}, other: {}, defAI: S.defaultProvider, svc: null, svcWant: true, startNow: false, github: null };
   const root = h('div', { class: 'wizard', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Set up Apiary' });
   document.body.append(root);
   const NAMES = ['Welcome', 'Connect your AI', 'Default models', 'Your team', 'Your CEO', 'Meetings', 'GitHub', 'Secrets', 'Sign-in', 'Startup', 'All set'];
   const conn = (id) => S.conns.find((c) => c.id === id);
   const okAI = () => ['claude', 'codex'].filter((id) => W.tests[id]?.ok);
-  // ---- naming themes: asked once, before the CEO is named; the suggestions for the CEO and the team come from it ----
-  const NM = (W.nm ||= { kinds: new Set(), picked: new Set(), typed: '', done: false, applied: false, ceoSet: false, ideas: [], busy: false, msg: '' });
-  const typedList = () => NM.typed.split(',').map((x) => x.trim()).filter(Boolean);
-  const hasPick = () => !!(NM.kinds.size || NM.picked.size || typedList().length);
-  const loadThemes = (then) => { if (W.themes) { then(); return; } api('/api/name-themes').then((t) => { W.themes = t; then(); }).catch(() => then()); };
-  // the kinds of story, the 20 titles of each, and a box to type your own, separated by commas
-  const pickerUI = (redraw, onType) => [
-    h('div', { class: 'choice', role: 'group', 'aria-label': 'Kinds of story' }, (W.themes || []).map((t) => h('button', { type: 'button', 'aria-pressed': String(NM.kinds.has(t.id)), onclick: () => { if (NM.kinds.has(t.id)) NM.kinds.delete(t.id); else NM.kinds.add(t.id); redraw(); } }, h('b', {}, t.label)))),
-    ...(W.themes || []).filter((t) => NM.kinds.has(t.id)).map((t) => h('div', { style: 'margin-top:8px' }, h('b', {}, t.label), h('div', { class: 'choice', role: 'group', 'aria-label': `${t.label} titles`, style: 'margin-top:4px' }, t.titles.map((x) => h('button', { type: 'button', 'aria-pressed': String(NM.picked.has(x)), onclick: () => { if (NM.picked.has(x)) NM.picked.delete(x); else NM.picked.add(x); redraw(); } }, x))))),
-    h('label', { class: 'f', style: 'margin-top:8px' }, 'Or type your own, separated by commas', h('input', { type: 'text', value: NM.typed, placeholder: 'For example: Star Wars, The Matrix', 'aria-label': 'Your own titles, separated by commas', oninput: (e) => { NM.typed = e.target.value; onType?.(); } })),
-  ];
-  const suggest = (jobs) => api('/api/names/suggest', 'POST', { themes: [...NM.kinds], titles: [...NM.picked, ...typedList()], jobs });
   const finish = guard(async () => {
     await api('/api/settings', 'PUT', { onboardingDone: true, ...(W.defAI ? { defaultProvider: W.defAI } : {}) });
     S.onboardingDone = true; if (W.defAI) S.defaultProvider = W.defAI;
@@ -3387,7 +3375,7 @@ async function openSetup(startAt = 0) {
             h('div',{class:'wiz-actions'},h('button',{class:'btn',onclick:()=>{t.stage='themes';paint();}},'Back'),h('span',{style:'flex:1'}),h('button',{class:'btn primary',disabled:t.mode==='starter'&&(!t.roles.size||t.roles.size>8),onclick:generate},'Generate names and profiles')),t.roles.size>8&&t.mode==='starter'?h('p',{class:'hint'},'Choose up to eight specialists in this release.'):null);
         } else {
           const profiles=[t.profiles.ceo,...W.team];
-          box.replaceChildren(h('h2',{},'Review your workforce'),h('p',{class:'hint'},t.profiles.source==='ai'?'Names were suggested by your AI.':'Some names use built-in defaults; edit any name to match your theme.'),...profiles.map((p,i)=>h('div',{class:'card wiz-card'},h('h3',{},p.title),h('label',{class:'f'},i===0?'Name your CEO':'Agent name',h('input',{type:'text',value:p.name,'aria-label':i===0?'Name your CEO':p.title+' name',oninput:e=>{p.name=e.target.value;if(i===0)W.ceoName=p.name;}})),h('p',{},p.role),h('details',{},h('summary',{},'Profile and guardrails'),h('pre',{class:'diffstat mono',style:'white-space:pre-wrap'},p.instructions)))),err,
+          box.replaceChildren(h('h2',{},'Review your workforce'),h('p',{class:'hint'},t.profiles.source==='ai'?'Names were suggested by your AI.':'AI suggestions were incomplete or unavailable. Review the fallback names; edit any name to match your theme.'),...profiles.map((p,i)=>h('div',{class:'card wiz-card'},h('h3',{},p.title),h('label',{class:'f'},i===0?'Name your CEO':'Agent name',h('input',{type:'text',value:p.name,'aria-label':i===0?'Name your CEO':p.title+' name',oninput:e=>{p.name=e.target.value;if(i===0)W.ceoName=p.name;}})),h('p',{},p.role),h('details',{},h('summary',{},'Profile and guardrails'),h('pre',{class:'diffstat mono',style:'white-space:pre-wrap'},p.instructions)))),err,
             h('div',{class:'wiz-actions'},h('button',{class:'btn',onclick:()=>{t.stage='roles';paint();}},'Back'),h('button',{class:'btn',onclick:generate},'Suggest the names again'),h('span',{style:'flex:1'}),h('button',{class:'btn primary',onclick:()=>{const names=profiles.map(p=>p.name.trim().toLowerCase());if(names.some(n=>!n)||new Set(names).size!==names.length){t.error='Enter a different name for every agent.';paint();return;}W.iv={answers:[],cur:null,busy:false,result:null,err:''};go(4);}},'Continue to interview')));
         }
       }

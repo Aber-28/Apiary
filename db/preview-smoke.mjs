@@ -301,6 +301,30 @@ try {
  assert.equal(cancelled.schedules[0].state,'cancelled');
  assert.equal(cancelled.attempts.length,0);
  console.log('DP6 normal task scheduling, persistent queue display, cancellation and manual-run fencing passed');
+ // Distinct scheduled workers may overlap, but two tasks for one worker must not.
+ const parallelA=await call('/api/agents',{name:'DP6 parallel A',provider:'mock'},201);
+ const parallelB=await call('/api/agents',{name:'DP6 parallel B',provider:'mock'},201);
+ const fixtureLinks=[];
+ for(const [index,worker] of [parallelA,parallelB,parallelA].entries()){
+  const task=await call('/api/tasks',{title:'dp6-parallel-fixture '+index,project:worker.id},201);
+  fixtureLinks.push({worker:worker.id,link:(await call('/api/preview/board',{legacyTaskId:task.id})).link});
+ }
+ const parallelDue=Date.now()+3500;
+ for(const [index,item] of fixtureLinks.entries()){
+  assert.ok(await call('/api/preview/schedule',{...item.link,realAgentId:item.worker,dueAt:new Date(parallelDue+index*50).toISOString()}));
+ }
+ let observedOverlap=false,parallelStates=[];
+ for(let i=0;i<100;i++){
+  parallelStates=await Promise.all(fixtureLinks.map(item=>call('/api/preview/status',item.link)));
+  const statuses=parallelStates.map(s=>s.task.status);
+  assert.ok(!(statuses[0]==='running'&&statuses[2]==='running'),'same worker cannot execute twice');
+  if(statuses[0]==='running'&&statuses[1]==='running')observedOverlap=true;
+  if(statuses.every(s=>s==='blocked'))break;
+  await new Promise(r=>setTimeout(r,200));
+ }
+ assert.ok(observedOverlap,'two distinct scheduled workers must overlap');
+ assert.ok(parallelStates.every(s=>s.task.status==='blocked'&&s.attempts.length===1&&s.schedules[0].state==='dispatched'));
+ console.log('DP6 parallel scheduled execution and same-worker exclusion passed');
  // A future intent remains queued through the process stop/restart.
  const scheduled=await call('/api/tasks',{title:'DP5 restart schedule fixture'},201);
  const scheduledLink=(await call('/api/preview/board',{legacyTaskId:scheduled.id})).link;

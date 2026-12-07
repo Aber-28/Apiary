@@ -54,7 +54,7 @@ done
 tar -C "$HOME" --exclude='.apiary-preview/install.lock' -czf "$TMP/local-state.tar.gz" .apiary-preview || die "Local-state archive failed"
 tar -tzf "$TMP/local-state.tar.gz" >"$TMP/local-state.contents" || die "Cannot read local-state archive"
 grep -Fxq '.apiary-preview/state.json' "$TMP/local-state.contents" || die "State file is missing from archive"
-printf 'format=apiary-preview-offline-v1\ncommit=%s\ncreated_utc=%s\ndatabase_mode=local\n' "$PIN" "$(date -u +%FT%TZ)" >"$TMP/manifest.txt"
+printf 'format=apiary-preview-offline-v1\ncommit=%s\ncreated_utc=%s\ndatabase_mode=local\nsource_home=%s\n' "$PIN" "$(date -u +%FT%TZ)" "$(dirname "$DATA_REAL")" >"$TMP/manifest.txt"
 (cd "$TMP" && sha256sum database.dump database.contents local-state.tar.gz local-state.contents manifest.txt >SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
 NAME=${TMP##*/}
 FINAL="$DEST/$(date -u +%Y%m%dT%H%M%SZ)-${NAME#.}"

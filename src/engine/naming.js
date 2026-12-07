@@ -50,7 +50,7 @@ export class NamingMethods {
     const used = new Set([...(Array.isArray(taken) ? taken : [])].map((n) => String(n).toLowerCase()));
     const names = {}; let source = 'ai';
     try {
-      const out = await this._oneShot('You name AI team members according to the user's chosen themes. Reply with JSON only: {"names":{"<key>":"Character name"}}. Rules: one name per key; each name follows the chosen themes, which may include ordinary names, mythology or fictional characters, and fits the job (for example a wise leader for the CEO, a careful guard for security). Use the character\'s short, well-known name, at most 3 words. No two the same. For real-name themes use ordinary first names; avoid impersonation.',
+      const out = await this._oneShot('You name AI team members according to the chosen naming themes. Reply with JSON only: {"names":{"<key>":"Character name"}}. Rules: one name per key; each name follows the chosen themes, which may include ordinary names, mythology or fictional characters, and fits the job (for example a wise leader for the CEO, a careful guard for security). Use the character\'s short, well-known name, at most 3 words. No two the same. For real-name themes use ordinary first names; avoid impersonation.',
         `Kinds of story: ${kinds.map((k) => NAME_THEMES[k].label).join(', ') || 'any'}\nStories chosen: ${typed.join(', ') || '(choose well-known ones from those kinds)'}\nJobs:\n${jobs.map((j) => `- key ${j.key}: ${j.title}${j.role ? ' (' + j.role + ')' : ''}`).join('\n')}`);
       const m = /\{[\s\S]*\}/.exec(out || ''); const j = JSON.parse(m[0]).names || {};
       for (const job of jobs) { const n = clean(j[job.key]); if (n && !used.has(n.toLowerCase())) { names[job.key] = n; used.add(n.toLowerCase()); } }

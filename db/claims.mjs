@@ -31,7 +31,7 @@ export async function claimTask(client,{organisationId,taskId,agentId,leaseMs=60
    if(dispatched.rowCount!==1){await client.query('ROLLBACK');return null;}
   }
   await client.query('COMMIT');
-  return {id,generation};
+  return {id,generation,artifactContract:task.artifact_contract||null};
  } catch(e){await client.query('ROLLBACK');throw e;}
 }
 
@@ -81,6 +81,15 @@ export async function verifyAttempt(client,{organisationId,taskId,id,verifierId,
   if(accepted&&task.artifact_contract){
    const check=await client.query("SELECT 1 FROM evidence WHERE organisation_id=$1 AND attempt_id=$2 AND kind='independent-artifact' AND payload->'accepted'='true'::jsonb AND payload->'contract'=$3::jsonb",[organisationId,id,JSON.stringify(task.artifact_contract)]);
    if(attempt.agent_id!==task.artifact_contract.workerId||!check.rowCount){await client.query('ROLLBACK');return false;}
+  }
+  if(accepted){
+   const unresolved=await client.query(`SELECT 1 FROM evidence e WHERE e.organisation_id=$1 AND e.attempt_id=$2 AND e.kind='managed-delegation' AND NOT EXISTS (
+     SELECT 1 FROM execution_schedule s JOIN tasks t ON t.organisation_id=s.organisation_id AND t.id=s.task_id
+     JOIN LATERAL (SELECT agent_id,status FROM attempts WHERE organisation_id=t.organisation_id AND task_id=t.id ORDER BY generation DESC LIMIT 1) a ON TRUE
+     WHERE s.organisation_id=e.organisation_id AND s.id=e.attempt_id AND s.task_id=(e.payload->>'targetTaskId')::uuid
+     AND s.worker_id=(e.payload->>'targetWorkerId')::uuid AND s.state='dispatched' AND t.status='done' AND a.status='succeeded' AND a.agent_id=s.worker_id
+   ) LIMIT 1`,[organisationId,id]);
+   if(unresolved.rowCount){await client.query('ROLLBACK');return false;}
   }
   const unmet=await client.query("SELECT 1 FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=$1 AND d.task_id=$2 AND p.status<>'done' LIMIT 1",[organisationId,taskId]);
   if(accepted&&unmet.rowCount){await client.query('ROLLBACK');return false;}

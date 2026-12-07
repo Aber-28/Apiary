@@ -65,6 +65,26 @@ const EXTRA_HOSTS = new Set((process.env.APIARY_ALLOWED_HOSTS || '').split(',').
 export function createServer(engine, { updater = null, restart = () => {}, preview = null, auth = new Auth(path.join(HOME, 'auth.json')) } = {}) {
   engine.backups.version = VERSION;
   const clients = new Set();
+  const projectionQueues=new Map();
+  const managed=(b)=>engine.tasks.list.find(t=>t.postgresLink&&(t.postgresLink.organisationId===b.organisationId||t.postgresLink.taskId===b.taskId));
+  const canonicalUuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
+  async function projectTask(t) {
+    const previous=projectionQueues.get(t.id)||Promise.resolve();
+    const next=previous.catch(()=>{}).then(async()=>{
+      if(!preview)throw Object.assign(Error('Managed task database unavailable'),{status:503});
+      const state=await preview.dispatch('status',t.postgresLink);
+      if(!state){
+        if(t.postgresStatus==='pending')return null;
+        throw Object.assign(Error('Managed task missing from PostgreSQL'),{status:503});
+      }
+      engine.tasks.projectPostgres(t.id,state);
+      return state;
+    });
+    projectionQueues.set(t.id,next);
+    try{return await next;}finally{if(projectionQueues.get(t.id)===next)projectionQueues.delete(t.id);}
+  }
+  async function projectBoard(){for(const t of engine.tasks.list)if(t.postgresLink)await projectTask(t);}
+
   const resetGate = new ResetGate();
   engine.on('event', (ev) => {
     const data = `data: ${JSON.stringify(ev)}\n\n`;
@@ -180,6 +200,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         res.writeHead(302, { location: '/', 'cache-control': 'no-store', 'set-cookie': `apiary_token=${encodeURIComponent(TOKEN)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${req.socket.encrypted ? '; Secure' : ''}` });
         return res.end();
       }
+      if(req.method==='GET'&&(['/api/tasks','/api/state','/api/dashboard','/api/dependencies','/api/work','/api/refs'].includes(url.pathname)||/^\/api\/tasks\/[\w-]+$/.test(url.pathname)))await projectBoard();
       const m = (re) => re.exec(url.pathname);
       let r;
 
@@ -275,21 +296,38 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if(typeof b.legacyTaskId!=='string') return json(res,400,{error:'Choose an existing board task'});
           const t=engine.tasks.get(b.legacyTaskId);
           const settings=engine.store.data.settings;
-          if(!settings.previewNamespace){settings.previewNamespace=randomBytes(16).toString('hex');engine.store.flush();}
-          const input={namespace:settings.previewNamespace,legacyTaskId:t.id};
-          let link=await preview.dispatch('boardRef',input);
-          let state=await preview.dispatch('status',link);
-          if(!state){
-            if(!['todo','backburner'].includes(t.status)) return json(res,409,{error:'Only a not-yet-started board task can be copied into PostgreSQL'});
-            if(t.images?.length) return json(res,409,{error:'Image attachments are not supported in this preview'});
-            if(engine.tasks.waitsFor(t).some(id=>engine.tasks.all[id]?.status!=='done'))return json(res,409,{error:'Finish the source task dependencies before copying'});
-            link=await preview.dispatch('seedBoard',{...input,title:[t.code+' '+t.title,t.notes].filter(Boolean).join('\n\n')});
-            state=await preview.dispatch('status',link);
+          if(!t.postgresLink){
+            if(!['todo','backburner'].includes(t.status)||t.source!=='human'||t.parent||t.project||t.ref||engine.tasks.waitsFor(t).length||t.images?.length)
+              return json(res,409,{error:'Managed preview supports standalone, not-started human tasks without images or prerequisites'});
+            if(!settings.previewNamespace)settings.previewNamespace=randomBytes(16).toString('hex');
+            // New managed namespace: old independent simulation copies must not confer verified completion.
+            const input={namespace:settings.previewNamespace+':managed-v1',legacyTaskId:t.id};
+            // Recheck synchronously after the await: another request may have started or linked this task.
+            const link=await preview.dispatch('boardRef',input);
+            if(!t.postgresLink){
+              if(engine.tasks.all[t.id]!==t||!['todo','backburner'].includes(t.status)||t.parent||t.project||t.ref||engine.tasks.waitsFor(t).length||t.images?.length)
+                return json(res,409,{error:'Source task changed; reopen it'});
+              t.postgresLink=link;t.postgresStatus='pending';
+              t.postgresSnapshot=[t.code+' '+t.title,t.notes].filter(Boolean).join('\n\n');
+            }
           }
-          return json(res,200,{result:{link,state,sourceCode:t.code,preferredAgent:t.assignee?.id||null}});
+          // Persist the guard before creating any executable database record.
+          engine.store.flush();
+          if(t.postgresStatus==='pending'){
+            await preview.dispatch('seedBoard',{namespace:settings.previewNamespace+':managed-v1',legacyTaskId:t.id,title:t.postgresSnapshot});
+          }
+          const state=await projectTask(t);
+          if(!state)return json(res,503,{error:'Managed task initialization incomplete; reopen to retry'});
+          return json(res,200,{result:{link:t.postgresLink,state,sourceCode:t.code,preferredAgent:t.assignee?.id||null}});
         }
         if (req.method==='POST' && operation==='run') {
-          const b=await readBody(req);
+          let b=await readBody(req);
+          if(!canonicalUuid(b.organisationId)||!canonicalUuid(b.taskId))return json(res,400,{error:'Invalid task identity'});
+          const linked=managed(b);
+          if(linked){
+            if(b.organisationId!==linked.postgresLink.organisationId||b.taskId!==linked.postgresLink.taskId)return json(res,409,{error:'Task identity mismatch'});
+            b={...linked.postgresLink,realAgentId:b.realAgentId};
+          }
           const agent=engine.agents[b.realAgentId];
           if (!agent || agent.retired || !engine.assignable().some(a=>a.id===agent.id)) return json(res,400,{error:'Choose an active agent'});
           if (engine.chains.get(agent.id) && agent.status==='working') return json(res,409,{error:'Agent is busy'});
@@ -302,6 +340,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           const timer=setInterval(()=>{renewing=renewing.then(async()=>{if(!await preview.dispatch('renew',ctx))lost=true;}).catch(()=>{lost=true;});},15000);
           timer.unref();
           try {
+            if(linked)await projectTask(linked);
             const opts={noQuick:true,noTask:true};
             const reply=await engine.send(agent.id,state.task.title,null,opts);
             clearInterval(timer); await renewing;
@@ -317,10 +356,26 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             clearInterval(timer); await renewing;
             if(!lost) await preview.dispatch('finish',{...ctx,outcome:'failed'}).catch(()=>{});
             return json(res,500,{error:'Agent execution failed; inspect agent logs'});
-          } finally {clearInterval(timer);}
+          } finally {clearInterval(timer);if(linked)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
         }
         if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify','status'].includes(operation)) {
-          try { return json(res,200,{result:await preview.dispatch(operation,await readBody(req))}); }
+          try {
+            let b=await readBody(req);
+            if(operation!=='seed'&&(!canonicalUuid(b.organisationId)||!canonicalUuid(b.taskId)))return json(res,400,{error:'Invalid task identity'});
+            const linked=managed(b);
+            if(linked){
+              if(b.organisationId!==linked.postgresLink.organisationId||b.taskId!==linked.postgresLink.taskId)return json(res,409,{error:'Task identity mismatch'});
+              if(!['status','verify'].includes(operation))return json(res,409,{error:'Manual execution is disabled for managed tasks'});
+              if(operation==='status')return json(res,200,{result:await projectTask(linked)});
+              const state=await projectTask(linked);
+              if(!state||!state.evidence.some(e=>e.attempt_id===b.id&&e.kind==='agent-report'))return json(res,409,{error:'A real execution report is required for review'});
+              b={...linked.postgresLink,id:b.id,accepted:b.accepted,rationale:b.rationale};
+              const result=await preview.dispatch('verify',b);
+              await projectTask(linked);
+              return json(res,200,{result});
+            }
+            return json(res,200,{result:await preview.dispatch(operation,b)});
+          }
           catch(e){ return json(res,e.status||400,{error:'Preview operation failed'}); }
         }
         return json(res,404,{error:'Unknown preview operation'});

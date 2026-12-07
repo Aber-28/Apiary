@@ -39,12 +39,12 @@ function logOutput(onLog, text) {
   if (lines.length > 8) onLog(`  … ${lines.length - 8} more lines`);
 }
 
-// What an agent's process gets to see: our environment, without Apiary's own access token,
+// What an agent's process gets to see: a minimal host environment,
 // plus only the secrets that were approved for this turn.
 export function childEnv(extra = {}) {
-  const env = { ...process.env }; delete env.APIARY_TOKEN;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TERM', 'COLORTERM', 'TMPDIR', 'TMP', 'TEMP', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'TZ', 'SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATHEXT'].includes(k) || /^LC_[A-Z_]+$/.test(k)));
   env.PATH = [HELPERS, env.PATH].filter(Boolean).join(path.delimiter);   // apiary-ssh and friends
-  return { ...env, ...extra };
+  return { ...env, ...Object.fromEntries(Object.entries(extra).filter(([k]) => /^APIARY_SECRET_[A-Z0-9_]+$/.test(k))) };
 }
 // Codex hides variables with KEY, SECRET or TOKEN in the name from its shell unless told not to,
 // which would hide an approved secret from the agent. Only turned on when a secret was approved.

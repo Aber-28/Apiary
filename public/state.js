@@ -19,7 +19,7 @@ export function taskState(t, { approvals = [] } = {}) {
   if(t.postgresLink){
     const labels={
       pending:['needs','Preparing the PostgreSQL task; reopen to retry'],
-      todo:['todo','Ready for PostgreSQL execution'],
+      todo:t.postgresWaiting?['waiting','Waiting for '+t.postgresWaiting+' independently verified prerequisite(s)']:['todo','Ready for PostgreSQL execution'],
       running:['working','Execution running or awaiting lease recovery'],
       blocked:['needs','Execution report ready for independent review'],
       done:['done','Independently verified in PostgreSQL'],

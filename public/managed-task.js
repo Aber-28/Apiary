@@ -1,7 +1,7 @@
 // Normal task-detail panel. PostgreSQL remains the authority; all mutations use
 // the same guarded preview endpoints as the standalone diagnostic page.
 export function managedTaskPanel({h,api,onChange}) {
- let task=null,state=null,workers=[],busy=false,error='',loaded=false,request=0,editBase=null;
+ let task=null,state=null,workers=[],busy=false,error='',loaded=false,request=0,editBase=null,recurrence=null;
  const panel=h('section',{class:'card','aria-label':'PostgreSQL execution',style:'margin:12px 0'});
  const status=h('p',{role:'status','aria-live':'polite'});
  const details=h('div');
@@ -23,6 +23,36 @@ export function managedTaskPanel({h,api,onChange}) {
  const reschedule=h('button',{class:'btn'},'Reschedule queued execution');
  const dueLabel=h('label',{class:'f'},'Scheduled execution time (local)',due);
  const scheduleControls=h('div',{class:'formrow',style:'flex-wrap:wrap'},dueLabel,schedule,reschedule,cancel);
+ const recurring=h('section',{'aria-label':'Recurring execution',style:'margin-top:16px'});
+ const recurringInfo=h('div');
+ const recurringWorker=h('select',{'aria-label':'Recurring worker'});
+ const frequency=h('select',{'aria-label':'Recurrence frequency'},h('option',{value:'daily'},'Daily'),h('option',{value:'weekly'},'Weekly'));
+ const weekday=h('select',{'aria-label':'Recurrence weekday'},...['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].map((d,i)=>h('option',{value:String(i+1)},d)));
+ const weekdayLabel=h('label',{class:'f'},'Weekday',weekday);weekdayLabel.hidden=true;
+ frequency.onchange=()=>{weekdayLabel.hidden=frequency.value!=='weekly';};
+ const wallTime=h('input',{type:'time','aria-label':'Recurring local time',value:'08:00'});
+ const timezone=h('input',{'aria-label':'Recurrence timezone',value:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});
+ const createRule=h('button',{class:'btn'},'Create paused recurrence');
+ const recurringForm=h('div',{},h('label',{class:'f'},'Recurring worker',recurringWorker),h('label',{class:'f'},'Frequency',frequency),weekdayLabel,h('label',{class:'f'},'Local time',wallTime),h('label',{class:'f'},'Timezone (IANA)',timezone),createRule);
+ const toggleRule=h('button',{class:'btn'},'Enable recurrence');
+ recurring.append(h('h3',{},'Recurring execution'),h('p',{class:'hint'},'Each run creates a separate task requiring independent verification. Missed runs are not replayed; overlapping unfinished runs are skipped.'),recurringInfo,recurringForm,toggleRule);
+ const drawRecurrence=()=>{
+  const rule=recurrence?.rule;
+  recurring.hidden=!recurrence?.eligible&&!rule;
+  recurringForm.hidden=!!rule;
+  toggleRule.hidden=!rule;
+  toggleRule.disabled=busy||!loaded||(!rule?.enabled&&!rule?.workerAvailable);
+  toggleRule.textContent=rule?.enabled?'Pause recurrence':'Enable recurrence';
+  createRule.disabled=busy||!loaded||!recurringWorker.value;
+  const local=(value,zone)=>{try{return new Date(value).toLocaleString(undefined,{timeZone:zone,timeZoneName:'short'});}catch{return String(value);}};
+  recurringInfo.replaceChildren(
+   rule?h('p',{role:'status'},rule.enabled?'Recurrence enabled':'Recurrence paused'):null,
+   rule?h('p',{},rule.frequency+' · '+rule.local_time+' · '+rule.timezone+' · '+rule.workerLabel):null,
+   rule?h('p',{class:'hint'},rule.enabled?'Next due: '+local(rule.next_due_at,rule.timezone):'Enabling starts at the next future occurrence.'):null,
+   rule?.last_skipped_through?h('p',{class:'hint'},'Skipped through: '+local(rule.last_skipped_through,rule.timezone)):null,
+   rule?h('p',{class:'hint'},'Pausing cancels unpublished reservations and prevents new ones. Already published tasks remain on the board; cancel their queued execution separately.'):null,
+   ...(recurrence?.occurrences||[]).slice(0,20).map(o=>h('p',{},local(o.due_at,rule.timezone)+' · '+o.state+(o.task_status?' · task '+o.task_status:'')+(o.schedule_state?' · schedule '+o.schedule_state:''),o.boardId?h('a',{href:'/#/task/'+encodeURIComponent(o.boardId),style:'margin-left:8px'},'Open occurrence'):null)));
+ };
  const activeSchedule=()=>state?.schedules?.find(s=>['queued','leased'].includes(s.state));
  const interrupted=()=>!activeSchedule()&&state?.schedules?.[0]?.state==='interrupted';
  const failedAttempt=()=>['failed','interrupted'].includes(state?.attempts?.[0]?.status);
@@ -63,6 +93,7 @@ export function managedTaskPanel({h,api,onChange}) {
   accept.hidden=reject.hidden=!reviewable;
   approve.hidden=!reviewable||!proposal||!delegated?.canApprove;approve.disabled=busy||!loaded;
   accept.disabled=!canAccept();reject.disabled=busy||!loaded||!rationale.value.trim();
+  drawRecurrence();
   details.replaceChildren(
    linked?h('p',{class:'hint'},'Instructions are locked after activation. An execution report is not proof of completion; only an independent review can close the task.'):null,
    linked?h('p',{},h('a',{href:'/preview.html?board='+encodeURIComponent(task.id)},'Artifact contracts and scheduled execution')):null,
@@ -83,11 +114,16 @@ export function managedTaskPanel({h,api,onChange}) {
    linked&&pg==='running'?h('p',{class:'hint'},'Recovery is allowed only after the current database lease has expired. Avoid repeating work with external side effects.'):null);
  };
  const load=async()=>{
-  if(!task?.postgresLink){request++;state=null;loaded=false;return;}
+  if(!task?.postgresLink){request++;state=null;recurrence=null;loaded=false;return;}
   const id=++request;
   const [next,list]=await Promise.all([post('status',context()),api('/api/preview/agents?board='+encodeURIComponent(task.id))]);
   if(id!==request)return;
-  state=next;workers=list.result||[];
+  const recurringState=next?.task?.status==='done'&&!task.recurrenceOccurrence&&task.postgresNamespace?.endsWith(':managed-v2')?await post('recurrenceStatus',context()):null;
+  if(id!==request)return;
+  state=next;recurrence=recurringState;workers=list.result||[];
+  const previousRecurring=recurringWorker.value;
+  recurringWorker.replaceChildren(...workers.map(a=>h('option',{value:a.id,selected:a.id===previousRecurring},a.label)));
+  if(!workers.some(a=>a.id===previousRecurring)&&workers.length)recurringWorker.value=workers[0].id;
   if(editBase&&activeSchedule()?.id!==editBase.id){editBase=null;due.value='';}
   const previous=worker.value||task.assignee?.id;
   worker.replaceChildren(...workers.map(a=>h('option',{value:a.id,selected:a.id===previous},a.label)));
@@ -101,6 +137,8 @@ export function managedTaskPanel({h,api,onChange}) {
   catch(e){error=e.message||String(e);try{await load();await onChange();}catch{loaded=false;}}
   finally{busy=false;draw();}
  };
+ createRule.onclick=()=>act(async()=>{await post('createRecurrence',{...context(),realAgentId:recurringWorker.value,rule:{frequency:frequency.value,weekday:Number(weekday.value),time:wallTime.value,timezone:timezone.value.trim()}});});
+ toggleRule.onclick=()=>{const enabled=!recurrence?.rule?.enabled;if(!confirm(enabled?'Enable recurring work with this worker? Each occurrence can execute independently and will require review.':'Pause future recurring work? Already published tasks remain on the board.'))return;act(async()=>{await post('setRecurrenceEnabled',{...context(),enabled});});};
  activate.onclick=()=>{if(confirm('Transfer execution control to PostgreSQL? The task instructions will be locked.'))act(async()=>{
   const linked=await post('board',{legacyTaskId:task.id});
   task={...task,postgresLink:linked.link,postgresStatus:linked.state.task.status};state=linked.state;
@@ -138,12 +176,12 @@ export function managedTaskPanel({h,api,onChange}) {
  due.oninput=()=>{const job=activeSchedule();if(job?.state==='queued'&&!editBase)editBase={id:job.id,due_at:job.due_at};if(!due.value)editBase=null;schedule.disabled=busy||!loaded||!worker.value||!due.value;reschedule.disabled=busy||!loaded||!due.value||!editBase;};
  worker.onchange=()=>{run.disabled=busy||!loaded||!worker.value||!!activeSchedule();schedule.disabled=busy||!loaded||!worker.value||!due.value;};
  buttons.append(activate,refresh,run,recover,approve,accept,reject);
- panel.append(h('h2',{},'PostgreSQL execution'),status,workerLabel,scheduleControls,details,reviewLabel,buttons);
+ panel.append(h('h2',{},'PostgreSQL execution'),status,workerLabel,scheduleControls,details,reviewLabel,buttons,recurring);
  panel.hidden=true;
  return {element:panel,async show(t){
   const changed=task?.id!==t?.id||task?.postgresLink?.taskId!==t?.postgresLink?.taskId||task?.postgresStatus!==t?.postgresStatus;
   task=t;
-  if(changed&&!busy){state=null;loaded=false;error='';due.value='';editBase=null;rationale.value='';draw();}
+  if(changed&&!busy){state=null;recurrence=null;loaded=false;error='';due.value='';editBase=null;rationale.value='';draw();}
   // Queue changes do not necessarily change the task's status. Refresh on
   // task events even if the previous snapshot was ready and had no schedule.
   if(!busy){

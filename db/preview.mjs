@@ -16,7 +16,9 @@ export async function openPreview(connectionString) {
  try {await migrate(client);} catch(e){client.release();await pool.end();throw e;}
  client.release();
  return {close:()=>pool.end(), async dispatch(method,body={}) {
+  // Never release a pooled connection before its transaction settles.
   const c=await pool.connect();
+  let failure;
   try {
    if(method==='health')return {enabled:true, database:(await c.query('SELECT current_database() AS name')).rows[0].name};
    if(method==='boardRef')return boardIds(body.namespace,body.legacyTaskId);
@@ -58,13 +60,13 @@ export async function openPreview(connectionString) {
      await c.query('COMMIT');return {task,attempts,evidence,verifications,dependencies,lease};
     }catch(e){await c.query('ROLLBACK');throw e;}
    }
-   if(method==='recover')return recoverExpired(c,body);
-   if(method==='claim')return claimTask(c,body);
-   if(method==='renew')return renewClaim(c,body);
-   if(method==='evidence')return recordEvidence(c,body,body.kind,body.payload);
-   if(method==='finish')return finishAttempt(c,body,body.outcome);
-   if(method==='verify')return verifyAttempt(c,body);
+   if(method==='recover')return await recoverExpired(c,body);
+   if(method==='claim')return await claimTask(c,body);
+   if(method==='renew')return await renewClaim(c,body);
+   if(method==='evidence')return await recordEvidence(c,body,body.kind,body.payload);
+   if(method==='finish')return await finishAttempt(c,body,body.outcome);
+   if(method==='verify')return await verifyAttempt(c,body);
    throw Object.assign(Error('Unknown preview operation'),{status:404});
-  }finally{c.release();}
+  }catch(e){failure=e;throw e;}finally{c.release(failure);}
  }};
 }

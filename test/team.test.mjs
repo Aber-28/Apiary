@@ -26,6 +26,15 @@ await check('creating an agent is written to the audit log', async () => {
 const idleAll = async (ids) => { await t.until(() => ids.every((i) => engine.agents[i].status === 'idle'), 15000); };
 const kids = (p) => Object.values(engine.agents).filter((a) => a.parentId === p.id);
 
+await check('managed execution rejects implicit legacy delegation without creating tasks or agents', async () => {
+  const p = await engine.createLead({ name: 'Managed guard', provider: 'mock', approvals: false });
+  const taskIds=engine.tasks.list.map(t=>t.id).sort(), agentIds=Object.keys(engine.agents).sort();
+  await assert.rejects(engine.send(p.id,'please delegate this',null,{noTask:true,noQuick:true,managedExecution:true}),/cannot dispatch legacy work/);
+  assert.deepEqual(engine.tasks.list.map(t=>t.id).sort(),taskIds);
+  assert.deepEqual(Object.keys(engine.agents).sort(),agentIds);
+  await engine.remove(p.id);
+});
+
 await check('a second task reuses an agent of the same project instead of creating a new one', async () => {
   const p1 = await engine.createLead({ name: 'Reuse one', provider: 'mock', approvals: false });
   await engine.send(p1.id, 'please delegate this'); await idleAll([p1.id]);

@@ -70,3 +70,26 @@ export async function listSchedules(client,{organisationId,taskId}){
  return scoped(client,organisationId,async()=>(await client.query(
   "SELECT id,task_id,worker_id,due_at,state,created_at,finished_at FROM execution_schedule WHERE organisation_id=$1 AND task_id=$2 ORDER BY created_at DESC LIMIT 50",[organisationId,taskId])).rows);
 }
+
+ // Human approval for one agent-proposed delegation to a predeclared task.
+ // Source attempt id is the stable schedule id, so replay cannot dispatch twice.
+export async function approveDelegation(client,{organisationId,taskId,id,targetTaskId,targetWorkerId}){
+ return scoped(client,organisationId,async()=>{
+  const source=(await client.query('SELECT status,project_id FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,taskId])).rows[0];
+  const attempt=(await client.query('SELECT id,status,agent_id FROM attempts WHERE organisation_id=$1 AND task_id=$2 ORDER BY generation DESC LIMIT 1',[organisationId,taskId])).rows[0];
+  if(source?.status!=='blocked'||attempt?.id!==id||attempt.status!=='succeeded'||attempt.agent_id===targetWorkerId||taskId===targetTaskId)return null;
+  const proposal=await client.query("SELECT 1 FROM evidence WHERE organisation_id=$1 AND attempt_id=$2 AND kind='managed-delegation' AND payload->>'targetTaskId'=$3 AND payload->>'targetWorkerId'=$4",[organisationId,id,targetTaskId,targetWorkerId]);
+  if(!proposal.rowCount)return null;
+  const existing=(await client.query('SELECT * FROM execution_schedule WHERE organisation_id=$1 AND id=$2',[organisationId,id])).rows[0];
+  if(existing)return existing.task_id===targetTaskId&&existing.worker_id===targetWorkerId?existing:null;
+  const target=(await client.query('SELECT status,project_id,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,targetTaskId])).rows[0];
+  if(target?.status!=='todo'||target.project_id!==source.project_id||(target.artifact_contract&&target.artifact_contract.workerId!==targetWorkerId))return null;
+  const circular=await client.query(`WITH RECURSIVE deps(id) AS (
+   SELECT prerequisite_id FROM task_dependencies WHERE organisation_id=$1 AND task_id=$2
+   UNION SELECT d.prerequisite_id FROM task_dependencies d JOIN deps p ON p.id=d.task_id WHERE d.organisation_id=$1
+  ) SELECT 1 FROM deps WHERE id=$3`,[organisationId,targetTaskId,taskId]);
+  if(circular.rowCount)return null;
+  const result=await client.query("INSERT INTO execution_schedule (organisation_id,id,task_id,worker_id,due_at) VALUES ($1,$2,$3,$4,clock_timestamp()) ON CONFLICT DO NOTHING RETURNING *",[organisationId,id,targetTaskId,targetWorkerId]);
+  return result.rows[0]||null;
+ });
+}

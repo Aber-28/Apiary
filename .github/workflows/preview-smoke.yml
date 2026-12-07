@@ -1,0 +1,62 @@
+name: Developer preview smoke
+on:
+  push:
+    branches: [Gpt-branch]
+    paths: ['db/**','src/**','public/**','install-preview.sh','.github/workflows/preview-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [docker, external]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: preview-test-only
+          POSTGRES_DB: apiary_preview
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1
+      - run: npx playwright install --with-deps chromium
+      - name: Install and test preview
+        env:
+          MODE: ${{ matrix.database }}
+          APIARY_MOCK: '1'
+          APIARY_PREVIEW_PORT: '7790'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n install-preview.sh
+          git branch -f Gpt-branch HEAD
+          export APIARY_PREVIEW_REPO="$PWD"
+          if [ "$MODE" = external ]; then
+            export APIARY_PREVIEW_DATABASE_URL=postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview
+          fi
+          TEST_HOME=$(mktemp -d)
+          LOG=$(mktemp)
+          HOME="$TEST_HOME" bash install-preview.sh >"$LOG" 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true; cat "$LOG"; if [ "$MODE" = docker ]; then docker rm -f apiary-preview-db || true; docker volume rm apiary-preview-db || true; fi; rm -rf "$TEST_HOME"' EXIT
+          ready=0
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:7790/api/preview/health >/dev/null 2>&1; then ready=1; break; fi
+            kill -0 "$PID" || exit 1
+            sleep 1
+          done
+          test "$ready" = 1
+          node db/preview-smoke.mjs

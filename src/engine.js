@@ -765,9 +765,9 @@ export class Engine extends EventEmitter {
     if (!j.done && answers.some(a => a.q.trim().toLowerCase() === String(j.question).trim().toLowerCase())) j = fallbackInterview(answers, true);
     if (!j.done) return { question: String(j.question).slice(0, 400), choices: [].concat(j.choices || []).map(String).slice(0, 5).map((c) => c.slice(0, 80)), asked: answers.length + 1 };
     const taken = new Set([ceoName].filter(Boolean));
-    const team = (Array.isArray(j.team) ? j.team : []).slice(0, 6).filter((t) => t && String(t.title || '').trim()).map((t) => {
+    const team = (Array.isArray(workforce) ? workforce : Array.isArray(j.team) ? j.team : []).slice(0, 8).filter((t) => t && String(t.title || '').trim()).map((t) => {
       const title = String(t.title).trim().slice(0, 60), dept = DEPARTMENTS[t.department] ? t.department : inferDepartment(title, t.role);
-      const name = pickName(dept, taken); taken.add(name.toLowerCase());
+      const name = (Array.isArray(workforce) ? String(t.name || '').trim().slice(0,40) : '') || pickName(dept, taken); taken.add(name.toLowerCase());
       const profile = buildProfile({ name, title, role: t.role, department: dept, reason: t.reason, instructions: t.instructions });
       return { name, title, department: dept, departmentLabel: profile.departmentLabel, role: String(t.role || '').slice(0, 300), reason: String(t.reason || '').slice(0, 400), custom: String(t.instructions || '').slice(0, 2000), instructions: profile.instructions, guardrails: profile.guardrails };
     });
@@ -789,14 +789,14 @@ export class Engine extends EventEmitter {
   }
 
   // Turn the interview into the CEO (the main chat agent) and its team. Safe to run again: it only adds.
-  async createOrg({ ceoName, overview, team = [] } = {}) {
+  async createOrg({ ceoName, ceoProfile = '', overview, team = [] } = {}) {
     const g = await this.general();
     const name = String(ceoName || '').trim().slice(0, 40) || pickName('leadership', new Set());
     if (this.store.data.settings.orgDone && g.name !== name && Object.values(this.agents).some((a) => a.id !== g.id && a.name.toLowerCase() === name.toLowerCase())) throw httpErr(409, `Someone is already called ${name}`);
     Object.assign(g, { name, title: 'CEO', role: 'Chief executive: understands what you need, hands each job to the right specialist, and reports back', department: 'leadership', team: { id: 'org', name: 'My organisation', leadName: name }, org: true, memKey: 'ceo' });
     const ov = String(overview || '').trim();
     if (ov) orgfiles.writeCompany(`# About my setup\n\n${ov}\n`);
-    g.mdFile = orgfiles.writeAgent('org', 'ceo', { name, title: 'CEO', department: 'Leadership', reportsTo: 'you', reason: '', instructions: 'You are the CEO of this person\'s organisation. Decide who should do each job, hand it over, and give the human a short, clear summary when it is done. Do not do specialist work yourself when a team member can. Use the overview of their setup (shown below as "About the human\'s setup") to make good decisions.', hired: g.createdAt });
+    g.mdFile = orgfiles.writeAgent('org', 'ceo', { name, title: 'CEO', department: 'Leadership', reportsTo: 'you', reason: '', instructions: 'You are the CEO of this person\'s organisation. Decide who should do each job, hand it over, and give the human a short, clear summary when it is done. Do not do specialist work yourself when a team member can. Use the overview of their setup (shown below as "About the human\'s setup") to make good decisions.' + (ceoProfile ? '\n\nSpecific responsibilities and skills:\n' + String(ceoProfile).slice(0, 2000) : ''), hired: g.createdAt });
     this.emit('event', { type: 'agent', agent: g });
     const made = [];
     for (const t of (Array.isArray(team) ? team : []).slice(0, 8)) {

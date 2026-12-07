@@ -77,6 +77,30 @@ export class Tasks {
     this.store.save();
     return t;
   }
+  // Trusted recurrence bridge: stage the complete protected local record in
+  // one synchronous flush before the database publishes a runnable intent.
+  stageRecurrence(template,occurrence) {
+    const id='rec-'+occurrence.id,existing=this.all[id];
+    if(existing){
+      if(existing.recurrenceOccurrence?.id!==occurrence.id||existing.recurrenceOccurrence?.recurrenceId!==occurrence.recurrence_id||existing.postgresLink?.taskId!==occurrence.id||existing.postgresLink?.organisationId!==template.postgresLink.organisationId||existing.postgresLink?.projectId!==template.postgresLink.projectId)
+        throw err(409,'Recurring task identity conflict');
+      this.store.flush();
+      return existing;
+    }
+    const now=Date.now();
+    const t={id,...this._nextCode(),parent:null,title:template.title,notes:template.notes||'',images:[],status:'todo',labels:[...(template.labels||[])],assignee:null,project:template.project||null,source:'recurrence',ref:template.id,createdAt:now,updatedAt:now,log:[{at:now,text:'Reserved recurring occurrence; awaiting database publication'}],
+      postgresLink:{...template.postgresLink,taskId:occurrence.id},postgresStatus:'pending',postgresNamespace:template.postgresNamespace,postgresProjectKey:template.postgresProjectKey||null,postgresProjectName:template.postgresProjectName,postgresPrerequisites:[],postgresSnapshot:template.postgresSnapshot,
+      recurrenceOccurrence:{id:occurrence.id,recurrenceId:occurrence.recurrence_id,templateId:template.id,dueAt:new Date(occurrence.due_at).toISOString()}};
+    this.all[id]=t;
+    this.store.flush();
+    return t;
+  }
+  discardCancelledRecurrence(t) {
+    // Only the trusted dispatcher calls this after PostgreSQL confirms an
+    // unpublished reservation was cancelled; never delete a linked task.
+    if(t?.postgresStatus==='pending'&&t.recurrenceOccurrence&&this.all[t.id]===t){delete this.all[t.id];this.store.flush();return true;}
+    return false;
+  }
   _labels(l) { return [...new Set((Array.isArray(l) ? l : String(l || '').split(',')).map((x) => clean(x, 24).toLowerCase()).filter(Boolean))].slice(0, 8); }
 
   update(id, patch = {}, who = 'you') {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import pg from 'pg';
-import { mkdtemp, cp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, cp, writeFile, rm, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { claimTask, renewClaim, finishAttempt, recordEvidence, verifyAttempt, recoverExpired } from './claims.mjs';
 import { migrate } from './migrate.mjs';
 import { openPreview } from './preview.mjs';
+const migrationCount=(await readdir(new URL('./migrations/',import.meta.url))).filter(x=>x.endsWith('.sql')).length;
 const client = new pg.Client({connectionString:process.env.DATABASE_URL});
 await client.connect();
 try {
@@ -18,14 +19,14 @@ try {
  const dir = await mkdtemp(join(tmpdir(),'apiary-migration-'));
  try {
   await cp(new URL('./migrations/',import.meta.url),dir,{recursive:true});
-  await writeFile(join(dir,'004_failure.sql'),'CREATE TABLE rollback_probe (id int); SELECT nonexistent_function();');
+  await writeFile(join(dir,'999_failure.sql'),'CREATE TABLE rollback_probe (id int); SELECT nonexistent_function();');
   await assert.rejects(migrate(client,pathToFileURL(dir+'/')));
   assert.equal((await client.query("SELECT to_regclass('public.rollback_probe') AS relation")).rows[0].relation,null);
-  assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,3);
+  assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,migrationCount);
   await writeFile(join(dir,'001_core.sql'),'SELECT 1;');
   await assert.rejects(migrate(client,pathToFileURL(dir+'/')), /checksum mismatch/);
  } finally { await rm(dir,{recursive:true,force:true}); }
- assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,3);
+ assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,migrationCount);
  await client.query('CREATE ROLE apiary_spike_app NOLOGIN NOSUPERUSER NOBYPASSRLS');
  await client.query('GRANT USAGE ON SCHEMA public TO apiary_spike_app');
  await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON organisations, projects, agents, tasks, attempts, evidence, task_claims, task_dependencies, verifications TO apiary_spike_app');

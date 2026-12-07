@@ -200,7 +200,19 @@ try {
   assert.equal(await preview.dispatch('verify',{...source,accepted:true,rationale:'Still unverified'}),false);
   assert.equal(await preview.dispatch('verify',{...delegated,accepted:true,rationale:'Verified delegated work'}),true);
   assert.equal(await preview.dispatch('verify',{...source,accepted:true,rationale:'Delegated task independently verified'}),true);
-  console.log('DP5 artifact contract, independent evidence, approval replay and atomic scheduled claims passed');
+  const unavailable=await preview.dispatch('seedBoard',{...dp5,legacyTaskId:'unavailable',title:'Unavailable'});
+  const later=await preview.dispatch('seedBoard',{...dp5,legacyTaskId:'later',title:'Later'});
+  const firstSchedule=await preview.dispatch('schedule',{...unavailable,workerId,dueAt:new Date(Date.now()-2000).toISOString()});
+  const laterSchedule=await preview.dispatch('schedule',{...later,workerId,dueAt:new Date(Date.now()-1000).toISOString()});
+  const firstLease=await preview.dispatch('leaseSchedule',unavailable);
+  assert.equal(firstLease.id,firstSchedule.id);
+  assert.equal(await preview.dispatch('releaseSchedule',{...unavailable,id:firstLease.id,leaseToken:firstLease.lease_token}),true);
+  const laterLease=await preview.dispatch('leaseSchedule',{...later,excludeIds:[firstLease.id]});
+  assert.equal(laterLease.id,laterSchedule.id);
+  assert.equal(await preview.dispatch('interruptSchedule',{...later,id:laterLease.id,leaseToken:randomUUID()}),false);
+  assert.equal(await preview.dispatch('interruptSchedule',{...later,id:laterLease.id,leaseToken:laterLease.lease_token}),true);
+  assert.equal(await preview.dispatch('cancelSchedule',{...unavailable,id:firstSchedule.id}),true);
+  console.log('DP5 artifact contract, independent evidence, approval replay, atomic scheduled claims and fairness passed');
   console.log('Pooled dispatcher concurrency and immutable managed dependencies passed');
  }finally{await preview.close();}
  // A durable schedule can be read by a fresh database connection. Competing

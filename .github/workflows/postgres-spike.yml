@@ -1,7 +1,7 @@
 name: PostgreSQL spike
 on:
   push:
-    branches: [Gpt-branch]
+    branches: [Gpt-branch, main]
     paths: ['db/**', '.github/workflows/postgres-spike.yml']
 jobs:
   integration:

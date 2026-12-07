@@ -120,6 +120,20 @@ try {
  await page.reload();
  await page.getByText('Agent execution report',{exact:true}).waitFor({state:'visible'});
  assert.equal((await call('/api/tasks/'+inline.id)).status,'done');
+ // Multiple simultaneous requests for the same managed task must produce
+ // only one execution, one report, and one attempt awaiting review.
+ const concurrent=await call('/api/tasks',{title:'Concurrent HTTP execution smoke'},201);
+ const concurrentLink=(await call('/api/preview/board',{legacyTaskId:concurrent.id})).link;
+ const runs=await Promise.all(Array.from({length:5},()=>fetch(base+'/api/preview/run',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...concurrentLink,realAgentId:agent.id})})));
+ assert.deepEqual(runs.map(r=>r.status).sort(),[200,409,409,409,409]);
+ await Promise.all(runs.map(r=>r.text()));
+ const once=await call('/api/preview/status',concurrentLink);
+ assert.equal(once.task.status,'blocked');
+ assert.equal(once.attempts.length,1);
+ assert.equal(once.evidence.filter(e=>e.kind==='agent-report').length,1);
+ assert.equal(await call('/api/preview/verify',{...concurrentLink,id:once.attempts[0].id,accepted:true,rationale:'Single execution verified'}),true);
+ assert.equal((await call('/api/tasks/'+concurrent.id)).status,'done');
+ console.log('Concurrent managed HTTP requests produced exactly one execution');
  if(process.env.PREVIEW_RESTART_RECORD)writeFileSync(process.env.PREVIEW_RESTART_RECORD,JSON.stringify({id:board.id,link:left.link,agentId:agent.id}));
  assert.deepEqual(errors,[]);
  console.log('Installed preview HTTP, browser and mock agent execution passed');

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Guided, isolated Ubuntu/Debian personal preview. Do not run this as root.
 set -euo pipefail
 umask 077
 DIR="$HOME/.local/share/apiary-preview"
@@ -6,40 +7,149 @@ DATA="$HOME/.apiary-preview"
 PORT="${APIARY_PREVIEW_PORT:-7790}"
 REPO="${APIARY_PREVIEW_REPO:-https://github.com/Aber-28/Apiary.git}"
 PIN="${APIARY_PREVIEW_COMMIT:-}"
-if [ -n "$PIN" ] && ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then echo "APIARY_PREVIEW_COMMIT must be a full Git commit SHA"; exit 1; fi
-for cmd in git node npm; do command -v "$cmd" >/dev/null || { echo "Install git and Node.js 22 (including npm) first"; exit 1; }; done
-node -e 'if(+process.versions.node.split(".")[0]<20)process.exit(1)'
-mkdir -p "$DATA"
-if [ -z "${APIARY_PREVIEW_DATABASE_URL:-}" ]; then
- command -v docker >/dev/null || { echo "Install Docker or supply APIARY_PREVIEW_DATABASE_URL for a dedicated empty database"; exit 1; }
- if [ ! -f "$DATA/db-password" ]; then node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))' > "$DATA/db-password"; fi
- PW=$(cat "$DATA/db-password")
- if ! docker container inspect apiary-preview-db >/dev/null 2>&1; then
-  docker run -d --name apiary-preview-db -e POSTGRES_PASSWORD="$PW" -e POSTGRES_DB=apiary_preview -p 127.0.0.1:55432:5432 -v apiary-preview-db:/var/lib/postgresql/data postgres:16 >/dev/null
- else docker start apiary-preview-db >/dev/null; fi
- export APIARY_PREVIEW_DATABASE_URL="postgresql://postgres:$PW@127.0.0.1:55432/apiary_preview"
+YES="${APIARY_PREVIEW_YES:-0}"
+TTY=0
+if [ "$YES" != 1 ] && ( : </dev/tty ) 2>/dev/null; then exec 3<>/dev/tty; TTY=1; fi
+say(){ printf '%s\n' "$*"; }
+die(){ say "Setup stopped: $*" >&2; exit 1; }
+ask(){ local answer; if [ "$TTY" = 1 ]; then printf '%s [%s]: ' "$1" "$2" >&3; IFS= read -r answer <&3 || die "Input cancelled"; printf '%s' "${answer:-$2}"; else printf '%s' "$2"; fi; }
+confirm(){ local answer; answer=$(ask "$1" "$2"); case "$answer" in y|Y|yes|YES) return 0;; *) return 1;; esac; }
+secret(){ local answer; [ "$TTY" = 1 ] || die "Supply the database URL through APIARY_PREVIEW_DATABASE_URL for unattended setup"; printf '%s: ' "$1" >&3; IFS= read -rs answer <&3 || die "Input cancelled"; printf '\n' >&3; printf '%s' "$answer"; }
+[ "$(id -u)" != 0 ] || die "Run as your normal Ubuntu user, not sudo/root. The installer will request sudo when needed."
+[ "$TTY" = 1 ] || [ "$YES" = 1 ] || die "Use an interactive terminal or explicitly set APIARY_PREVIEW_YES=1 for unattended setup."
+if [ -n "$PIN" ] && ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then die "APIARY_PREVIEW_COMMIT must be a full Git commit SHA"; fi
+say "Apiary Next — guided personal developer preview"
+say "Existing normal Apiary installations and AI credentials will not be removed."
+if [ -e "$DIR" ] || [ -e "$DATA" ]; then
+ say "Existing preview detected. Its database and data will be preserved."
+ confirm "Continue with the existing preview installation?" y || die "No changes made"
 fi
+mkdir -p "$DATA"; chmod 700 "$DATA"
+nodeok(){ command -v node >/dev/null && node -e 'process.exit(+process.versions.node.split(".")[0]>=20?0:1)'; }
+sudo_ready(){ command -v sudo >/dev/null || die "sudo is required to install missing Ubuntu packages"; sudo -v || die "Administrator permission was not granted"; }
+apt_ready(){ command -v apt-get >/dev/null || die "Automatic prerequisites are supported on Ubuntu/Debian; use a supported test VM"; sudo_ready; }
+missing=()
+for cmd in git curl; do command -v "$cmd" >/dev/null || missing+=("$cmd"); done
+if [ "${#missing[@]}" -gt 0 ] || ! nodeok || ! command -v npm >/dev/null; then
+ say "Required software: Git, curl, Node.js 20+ (22 recommended), npm."
+ confirm "Install missing prerequisites using apt and, if needed, the official NodeSource Node.js 22 repository?" y || die "Prerequisites were not installed"
+ apt_ready
+ sudo apt-get update
+ sudo apt-get install -y git curl ca-certificates
+ if ! nodeok; then
+  setup=$(mktemp)
+  if ! curl -fsSL https://deb.nodesource.com/setup_22.x -o "$setup" || ! sudo bash "$setup"; then rm -f "$setup"; die "NodeSource setup failed"; fi
+  rm -f "$setup"
+  sudo apt-get install -y nodejs
+ elif ! command -v npm >/dev/null; then sudo apt-get install -y npm; fi
+fi
+nodeok && command -v npm >/dev/null || die "Node.js 20+ and npm are required"
+say "Prerequisites OK: $(node -v), npm $(npm -v), $(git --version)"
+portfree(){ node -e 'const net=require("node:net"),p=Number(process.argv[1]);if(!Number.isInteger(p)||p<1024||p>65535)process.exit(1);const s=net.createServer();s.on("error",()=>process.exit(1));s.listen(p,"127.0.0.1",()=>s.close());' "$1"; }
+while ! portfree "$PORT"; do
+ [ "$TTY" = 1 ] || die "Port $PORT is occupied or invalid; choose APIARY_PREVIEW_PORT"
+ say "Port $PORT is occupied or invalid. Stop an existing preview, or choose another port."
+ PORT=$(ask "Preview HTTP port" 7791)
+done
+if [ -f "$DATA/db-url" ]; then
+ saved=$(cat "$DATA/db-url")
+ if [ -n "${APIARY_PREVIEW_DATABASE_URL:-}" ] && [ "$APIARY_PREVIEW_DATABASE_URL" != "$saved" ]; then die "Database differs from the saved preview configuration; refusing to switch databases"; fi
+ export APIARY_PREVIEW_DATABASE_URL="$saved"
+fi
+mode=""
+if [ -f "$DATA/db-mode" ]; then mode=$(cat "$DATA/db-mode"); fi
+if [ -z "${APIARY_PREVIEW_DATABASE_URL:-}" ]; then
+ if [ -z "$mode" ]; then
+  if [ -f "$DATA/db-password" ]; then mode=local; else mode=$(ask "Database: local (automatic Docker) or external" local); fi
+ fi
+ case "$mode" in
+  external)
+   say "Use a dedicated empty PostgreSQL database, not your production database."
+   say "Connection format: postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=verify-full"
+   say "Percent-encode special characters in the username/password. The URL will be hidden while you enter it."
+   export APIARY_PREVIEW_DATABASE_URL="$(secret "PostgreSQL connection URL")"
+   [ -n "$APIARY_PREVIEW_DATABASE_URL" ] || die "A database URL is required";;
+  local) ;;
+  *) die "Choose local or external";;
+ esac
+elif [ -z "$mode" ]; then mode=external; fi
+if [ "$mode" = local ]; then
+ if ! command -v docker >/dev/null; then
+  confirm "Install Docker for the local PostgreSQL database?" y || die "Docker is required for local database mode"
+  apt_ready; sudo apt-get update; sudo apt-get install -y docker.io
+ fi
+ DOCKER=(docker)
+ if ! docker info >/dev/null 2>&1; then
+  confirm "Docker needs administrator access or its service is stopped. Start it if necessary and use sudo for Docker?" y || die "Docker is unavailable"
+  sudo_ready
+  if command -v systemctl >/dev/null; then sudo systemctl start docker || true; fi
+  DOCKER=(sudo docker)
+  "${DOCKER[@]}" info >/dev/null || die "Docker is not running"
+ fi
+ if [ ! -f "$DATA/db-password" ]; then
+  if "${DOCKER[@]}" container inspect apiary-preview-db >/dev/null 2>&1 || "${DOCKER[@]}" volume inspect apiary-preview-db >/dev/null 2>&1; then
+   die "An existing preview database has no matching local password file; recover its original configuration rather than deleting data"
+  fi
+  node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))' >"$DATA/db-password"
+ fi
+ PW=$(cat "$DATA/db-password")
+ if ! "${DOCKER[@]}" container inspect apiary-preview-db >/dev/null 2>&1; then
+  portfree 55432 || die "Local database port 55432 is occupied; free it or use an external database on a fresh VM"
+  printf 'POSTGRES_PASSWORD=%s\nPOSTGRES_DB=apiary_preview\n' "$PW" >"$DATA/docker-db.env"
+  "${DOCKER[@]}" run -d --name apiary-preview-db --env-file "$DATA/docker-db.env" -p 127.0.0.1:55432:5432 -v apiary-preview-db:/var/lib/postgresql/data postgres:16 >/dev/null
+ else
+  mount=$("${DOCKER[@]}" inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' apiary-preview-db)
+  [ "$mount" = apiary-preview-db ] || die "Container name collision; refusing to use an unrelated database"
+  "${DOCKER[@]}" start apiary-preview-db >/dev/null
+ fi
+ export APIARY_PREVIEW_DATABASE_URL="postgresql://postgres:$PW@127.0.0.1:55432/apiary_preview"
+ unset PW
+fi
+case "${APIARY_PREVIEW_DATABASE_URL:-}" in postgres://*|postgresql://*) ;; *) die "Invalid PostgreSQL connection URL";; esac
 if [ -d "$DIR/.git" ]; then
- [ -z "$(git -C "$DIR" status --porcelain --untracked-files=no)" ] || { echo "Preview checkout has local modifications; refusing to overwrite"; exit 1; }
- [ "$(git -C "$DIR" remote get-url origin)" = "$REPO" ] || { echo "Unexpected preview repository"; exit 1; }
-else git clone --branch Gpt-branch --single-branch "$REPO" "$DIR"; fi
+ [ -z "$(git -C "$DIR" status --porcelain --untracked-files=no)" ] || die "Preview checkout has local modifications; refusing to overwrite"
+ [ "$(git -C "$DIR" remote get-url origin)" = "$REPO" ] || die "Unexpected preview repository"
+else
+ [ ! -e "$DIR" ] || die "Preview directory exists but is not a Git checkout"
+ git clone --branch Gpt-branch --single-branch "$REPO" "$DIR"
+fi
 cd "$DIR"
 if [ -n "$PIN" ]; then
  git fetch origin Gpt-branch
- git merge-base --is-ancestor "$PIN" FETCH_HEAD || { echo "Requested commit is not on Gpt-branch"; exit 1; }
+ git merge-base --is-ancestor "$PIN" FETCH_HEAD || die "Requested commit is not on Gpt-branch"
  git checkout --detach "$PIN"
 else
- [ "$(git branch --show-current)" = Gpt-branch ] || { echo "Pinned checkout: specify APIARY_PREVIEW_COMMIT again, or switch to Gpt-branch manually"; exit 1; }
+ [ "$(git branch --show-current)" = Gpt-branch ] || die "Pinned checkout: specify the preview commit again"
  git pull --ff-only
 fi
 npm install --no-save --package-lock=false pg@8.16.3
 export APIARY_HOME="$DATA" APIARY_KEYFILE="$DATA/vault.key" APIARY_PORT="$PORT" APIARY_HOST=127.0.0.1 APIARY_NO_UPDATE_CHECK=1
+unset APIARY_TOKEN
 ready=0
+say "Checking PostgreSQL connection..."
 for i in $(seq 1 30); do
  if node --input-type=module -e 'import pg from "pg"; const c=new pg.Client({connectionString:process.env.APIARY_PREVIEW_DATABASE_URL,connectionTimeoutMillis:1000}); try{await c.connect();await c.end()}catch{process.exit(1)}'; then ready=1; break; fi
  sleep 1
 done
-[ "$ready" = 1 ] || { echo "PostgreSQL connection failed"; exit 1; }
-echo "Preview commit: $(git rev-parse HEAD)"
-echo "Open http://127.0.0.1:$PORT/preview.html (keep this terminal open)"
+[ "$ready" = 1 ] || die "PostgreSQL connection failed. Check host, credentials and database availability; rerun setup."
+printf '%s\n' "$APIARY_PREVIEW_DATABASE_URL" >"$DATA/db-url"
+printf '%s\n' "$mode" >"$DATA/db-mode"
+chmod 600 "$DATA/db-url" "$DATA/db-mode"
+if [ "$TTY" = 1 ]; then
+ if ! node bin/apiary.js user status | grep -q 'Sign-in is on'; then
+  say "Create the preview web login. Your password must be at least 10 characters and will not be displayed."
+  while true; do
+   username=$(ask "Web login username" apiary)
+   if node bin/apiary.js user set "$username" <&3 >&3 2>&3; then break; fi
+   confirm "Try entering the web login again?" y || die "Web login setup cancelled"
+  done
+ else say "Existing preview web login retained."; fi
+else
+ say "Unattended mode: no new web login is configured; keep this instance isolated."
+fi
+say "Preview commit: $(git rev-parse HEAD)"
+say "Open http://127.0.0.1:$PORT/ (keep this terminal open)"
+say "Complete the browser onboarding to install/sign in to Claude or Codex and create an agent."
+say "From another computer, use: ssh -N -L $PORT:127.0.0.1:$PORT $(id -un)@YOUR_VM_IP"
+say "To stop, press Ctrl+C. To restart, rerun the same one-line command."
 exec node src/server.js

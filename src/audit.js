@@ -9,11 +9,11 @@ const DAY = 86400000;
 const FILE_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|str_replace)/i;
 
 export class Audit {
-  constructor(file, redact = (s) => s) { this.file = file; this.redact = redact; this.lastPrune = 0; this.prune(); }
+  constructor(file, redact = (s) => s) { this.file = file; this.redact = redact; this.lastPrune = 0; this.lastWriteError = null; this.prune(); }
   // kind: one of KINDS. actor: who (an agent name, or "You"). detail: short text (never output or secrets).
   add(kind, { actor = 'System', project = '', action = '', detail = '' } = {}) {
     const e = { t: Date.now(), kind, actor: String(actor).slice(0, 80), project: String(project || '').slice(0, 80), action: this.redact(String(action)).slice(0, 300), detail: this.redact(String(detail)).slice(0, 600) };
-    try { appendFileSync(this.file, JSON.stringify(e) + '\n', { mode: 0o600 }); try { chmodSync(this.file, 0o600); } catch {} } catch {}
+    try { appendFileSync(this.file, JSON.stringify(e) + '\n', { mode: 0o600 }); try { chmodSync(this.file, 0o600); } catch {} this.lastWriteError = null; } catch (error) { this.lastWriteError = { at: Date.now(), code: error.code || 'UNKNOWN' }; console.error('Apiary audit append failed:', this.lastWriteError.code); return null; }
     if (Date.now() - this.lastPrune > DAY) this.prune();
     return e;
   }
@@ -55,6 +55,6 @@ export class Audit {
     const hit = all.filter((e) => (!kinds.length || kinds.includes(e.kind)) && (!actor || e.actor === actor) && (!project || e.project === project) && (!from || e.t >= from) && (!to || e.t <= to)
       && words.every((w) => `${e.actor} ${e.project} ${e.kind} ${e.action} ${e.detail}`.toLowerCase().includes(w))).sort((a, b) => b.t - a.t);
     limit = Math.min(Math.max(+limit || 100, 1), 500);
-    return { total: hit.length, items: hit.slice(+offset || 0, (+offset || 0) + limit), facets, retentionDays: RETENTION_DAYS };
+    return { total: hit.length, items: hit.slice(+offset || 0, (+offset || 0) + limit), facets, retentionDays: RETENTION_DAYS, lastWriteError: this.lastWriteError };
   }
 }

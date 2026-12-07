@@ -2,7 +2,7 @@ name: Test VM reset
 on:
   workflow_dispatch:
   push:
-    branches: [Gpt-branch]
+    branches: [Gpt-branch, main]
     paths: ['reset-test-vm.sh','db/reset-test-vm-smoke.py','db/reset-full-ubuntu-smoke.sh','db/release-gate.md','.github/workflows/test-vm-reset.yml']
 permissions:
   contents: read

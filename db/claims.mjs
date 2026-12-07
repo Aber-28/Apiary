@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 // Dedicated client, trusted organisation context, no existing transaction.
-export async function claimTask(client,{organisationId,taskId,agentId,leaseMs=60000}) {
+export async function claimTask(client,{organisationId,taskId,agentId,leaseMs=60000,scheduleId=null,scheduleToken=null}) {
  if(!Number.isSafeInteger(leaseMs)||leaseMs<1000||leaseMs>3600000) throw Error('Invalid lease duration');
  await client.query('BEGIN');
  try {
   await client.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
   const args=[organisationId,taskId];
-  const task=(await client.query('SELECT status,max_attempts FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',args)).rows[0];
+  const task=(await client.query('SELECT status,max_attempts,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',args)).rows[0];
   if(!task||!['todo','running'].includes(task.status)) {await client.query('ROLLBACK');return null;}
+  if(task.artifact_contract&&task.artifact_contract.workerId!==agentId){await client.query('ROLLBACK');return null;}
+  const intent=(await client.query("SELECT *,lease_until>clock_timestamp() AS live FROM execution_schedule WHERE organisation_id=$1 AND task_id=$2 AND state IN ('queued','leased') FOR UPDATE",args)).rows[0];
+  if(scheduleId ? (!intent||intent.id!==scheduleId||intent.state!=='leased'||!intent.live||intent.lease_token!==scheduleToken||intent.worker_id!==agentId||task.status!=='todo') : !!intent){await client.query('ROLLBACK');return null;}
   const unmet=await client.query("SELECT 1 FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=$1 AND d.task_id=$2 AND p.status<>'done' LIMIT 1",args);
   if(unmet.rowCount){await client.query('ROLLBACK');return null;}
   const old=(await client.query('SELECT *, expires_at > clock_timestamp() AS live FROM task_claims WHERE organisation_id=$1 AND task_id=$2',args)).rows[0];
@@ -23,6 +26,10 @@ export async function claimTask(client,{organisationId,taskId,agentId,leaseMs=60
   await client.query("INSERT INTO attempts (organisation_id,id,task_id,agent_id,generation,status) VALUES ($1,$2,$3,$4,$5,'running')",[organisationId,id,taskId,agentId,generation]);
   await client.query("INSERT INTO task_claims VALUES ($1,$2,$3,$4,clock_timestamp()+$5::bigint*interval '1 millisecond') ON CONFLICT (organisation_id,task_id) DO UPDATE SET attempt_id=excluded.attempt_id,generation=excluded.generation,expires_at=excluded.expires_at",[organisationId,taskId,id,generation,leaseMs]);
   await client.query("UPDATE tasks SET status='running' WHERE organisation_id=$1 AND id=$2",args);
+  if(scheduleId){
+   const dispatched=await client.query("UPDATE execution_schedule SET state='dispatched',finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE organisation_id=$1 AND id=$2 AND state='leased' AND lease_token=$3 AND lease_until>clock_timestamp()",[organisationId,scheduleId,scheduleToken]);
+   if(dispatched.rowCount!==1){await client.query('ROLLBACK');return null;}
+  }
   await client.query('COMMIT');
   return {id,generation};
  } catch(e){await client.query('ROLLBACK');throw e;}
@@ -66,11 +73,15 @@ export async function verifyAttempt(client,{organisationId,taskId,id,verifierId,
  await client.query('BEGIN');
  try {
   await client.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
-  const task=(await client.query('SELECT status,max_attempts FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,taskId])).rows[0];
+  const task=(await client.query('SELECT status,max_attempts,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,taskId])).rows[0];
   const attempt=(await client.query('SELECT * FROM attempts WHERE organisation_id=$1 AND task_id=$2 ORDER BY generation DESC LIMIT 1',[organisationId,taskId])).rows[0];
   if(task?.status!=='blocked'||attempt?.id!==id||attempt.status!=='succeeded'||attempt.agent_id===verifierId){await client.query('ROLLBACK');return false;}
   const evidence=await client.query('SELECT 1 FROM evidence WHERE organisation_id=$1 AND attempt_id=$2 LIMIT 1',[organisationId,id]);
   if(accepted&&!evidence.rowCount){await client.query('ROLLBACK');return false;}
+  if(accepted&&task.artifact_contract){
+   const check=await client.query("SELECT 1 FROM evidence WHERE organisation_id=$1 AND attempt_id=$2 AND kind='independent-artifact' AND payload->'accepted'='true'::jsonb AND payload->'contract'=$3::jsonb",[organisationId,id,JSON.stringify(task.artifact_contract)]);
+   if(attempt.agent_id!==task.artifact_contract.workerId||!check.rowCount){await client.query('ROLLBACK');return false;}
+  }
   const unmet=await client.query("SELECT 1 FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=$1 AND d.task_id=$2 AND p.status<>'done' LIMIT 1",[organisationId,taskId]);
   if(accepted&&unmet.rowCount){await client.query('ROLLBACK');return false;}
   await client.query('INSERT INTO verifications (organisation_id,attempt_id,verifier_id,accepted,rationale) VALUES ($1,$2,$3,$4,$5)',[organisationId,id,verifierId,accepted,rationale]);
@@ -94,6 +105,25 @@ export async function recoverExpired(client,{organisationId,taskId}) {
   if(interrupted.rowCount!==1)throw Error('Claim and attempt disagree');
   await client.query('DELETE FROM task_claims WHERE organisation_id=$1 AND task_id=$2',args);
   await client.query("UPDATE tasks SET status=CASE WHEN max_attempts<=$3::bigint THEN 'failed' ELSE 'todo' END WHERE organisation_id=$1 AND id=$2",[...args,old.generation]);
+  await client.query('COMMIT');return true;
+ }catch(e){await client.query('ROLLBACK');throw e;}
+}
+
+ // Service-only contract creation, locked against the first claim.
+export async function setArtifactContract(client,{organisationId,taskId,contract}){
+ if(!contract||typeof contract.relativePath!=='string'||contract.relativePath.length>512||contract.relativePath.includes('\\')||contract.relativePath.includes('\0')||contract.relativePath.split('/').some(s=>!s||s==='.'||s==='..')||!/^([a-f0-9]{64})$/.test(contract.expectedSha256)||typeof contract.workspace!=='string'||!contract.workspace.startsWith('/')||typeof contract.workerId!=='string')throw Error('Invalid artifact contract');
+ await client.query('BEGIN');
+ try{
+  await client.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
+  const task=(await client.query('SELECT status,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,taskId])).rows[0];
+  if(!task||task.status!=='todo'){await client.query('ROLLBACK');return false;}
+  if(task.artifact_contract){
+   const equal=(await client.query('SELECT artifact_contract=$3::jsonb AS equal FROM tasks WHERE organisation_id=$1 AND id=$2',[organisationId,taskId,JSON.stringify(contract)])).rows[0].equal;
+   await client.query('COMMIT');return equal;
+  }
+  const busy=await client.query("SELECT 1 FROM attempts WHERE organisation_id=$1 AND task_id=$2 UNION ALL SELECT 1 FROM execution_schedule WHERE organisation_id=$1 AND task_id=$2 AND state IN ('queued','leased')",[organisationId,taskId]);
+  if(busy.rowCount){await client.query('ROLLBACK');return false;}
+  await client.query('UPDATE tasks SET artifact_contract=$3::jsonb WHERE organisation_id=$1 AND id=$2',[organisationId,taskId,JSON.stringify(contract)]);
   await client.query('COMMIT');return true;
  }catch(e){await client.query('ROLLBACK');throw e;}
 }

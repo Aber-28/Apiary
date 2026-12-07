@@ -1,4 +1,5 @@
 import { taskState, GROUPS, GROUP_LABEL, MOVE } from './state.js';
+import { managedTaskPanel } from './managed-task.js';
 import { infraMap as buildInfraMap } from './map.js';
 import { quickFor, questionFor } from './needs.js';
 import { layout, LABEL as DEP_LABEL } from './depgraph.js';
@@ -1970,8 +1971,8 @@ function pageTasks() {
     t.closure ? h('small', { style: 'display:block;color:var(--ok-text);font-weight:600' }, t.closure) : null, t.notes ? rich(t.notes, 'hint tnote') : null, picStrip(t.images),
     t.labels.length ? h('div', { class: 'chips' }, t.labels.map((l) => h('span', { class: 'chip' }, l))) : null,
     h('small', { class: 'hint tmeta' }, [t.source === 'human' ? '' : t.source === 'system' ? 'Added by Apiary' : t.source === 'ticket' ? 'From a ticket' : `Added by ${t.source}`, t.projectName ? `Project ${t.projectName}` : '', ago(t.updatedAt)].filter(Boolean).join(' · ')),
-    h('label', { class: 'tresp', title: 'Responsible' }, (() => { const x = agentSel(t.assignee?.id, `Who does "${t.title}"`); x.onchange = guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { assignee: x.value }); load(); }); return x; })()),
-    h('div', { class: 'kv tctl' }, t.postgresLink ? h('a', {class:'btn',href:'/preview.html?board='+encodeURIComponent(t.id)}, 'Manage in PostgreSQL') : h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load(); }) }, 'Cancel') : null, !t.postgresLink ? h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit') : null)),
+    h('label', { class: 'tresp', title: 'Responsible' }, (() => { const x = agentSel(t.assignee?.id, `Who does "${t.title}"`); x.disabled=!!t.postgresLink; x.onchange = guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { assignee: x.value }); load(); }); return x; })()),
+    h('div', { class: 'kv tctl' }, t.postgresLink ? h('a', {class:'btn',href:'#/task/'+encodeURIComponent(t.id)}, 'Open execution and review') : h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load(); }) }, 'Cancel') : null, !t.postgresLink ? h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit') : null)),
     st.key === 'needs' ? h('a', { class: 'btn primary tgo', href: `#/task/${t.id}` }, 'Open and answer') : null);
   };
   const draw = () => {
@@ -2066,6 +2067,7 @@ async function pageTask(id) {
   const live = h('div', { class: 'live-line', style: 'padding:0 2px 6px' }), needSlot = h('div', { class: 'need-slot' });
   const text = h('textarea', { rows: '3', 'aria-label': 'What to tell the agent next', placeholder: 'Tell the agent what to do next, or answer a question…  (Enter sends, Shift+Enter adds a line)' });
   let t = null, who = null, msgs = [], forceBottom = true;
+  const managed = managedTaskPanel({h,api,onChange:()=>load()});
   // Reads top to bottom like every other conversation; the switch is only for anyone who prefers the newest on top.
   const order = { newest: false };
   const orderBtn = h('button', { class: 'btn', onclick: () => { order.newest = !order.newest; orderBtn.textContent = order.newest ? 'Show newest at the bottom' : 'Show newest on top'; forceBottom = true; drawConvo(); } }, 'Show newest on top');
@@ -2101,9 +2103,10 @@ async function pageTask(id) {
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMsg(); } });
   const send = h('button', { class: 'btn primary', onclick: sendMsg }, 'Send');
   const start = h('button', { class: 'btn', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST'); toast(`${r.agent} is working on it`); load().catch(() => {}); }) }, 'Start work on this task');
+  const legacyPanel=h('div',{},h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;margin:0 0 8px' }, h('h3', { style: 'margin:0' }, 'Conversation'), orderBtn), convo, live, needSlot,
+    h('div', { class: 'card', style: 'margin:6px 0 12px' }, h('div', { class: 'formrow', style: 'flex-direction:column;align-items:stretch' }, text), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, send, start)));
   view.replaceChildren(h('p', {}, h('a', { href: '#/tasks' }, '← Back to Tasks')), info,
-    h('div', { class: 'task-grid' }, h('div', { class: 'task-main' }, h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;margin:0 0 8px' }, h('h3', { style: 'margin:0' }, 'Conversation'), orderBtn), convo, live, needSlot,
-      h('div', { class: 'card', style: 'margin:6px 0 12px' }, h('div', { class: 'formrow', style: 'flex-direction:column;align-items:stretch' }, text), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, send, start))), side));
+    h('div', { class: 'task-grid' }, h('div', { class: 'task-main' }, managed.element, legacyPanel), side));
   // "Waiting for": which tasks must be finished before this one can continue
   const waitBox = () => {
     const mine = new Set((t.dependsOn || []).map((x) => x.id)), pick = h('select', { 'aria-label': 'Add a task this one waits for' }, h('option', { value: '' }, 'Add a task it waits for…'));
@@ -2124,16 +2127,19 @@ async function pageTask(id) {
     start.disabled = !!t.postgresLink || t.status === 'done';
     send.disabled = !!t.postgresLink;
     text.disabled = !!t.postgresLink;
+    legacyPanel.hidden=!!t.postgresLink;
+    const eligible=S.previewEnabled&&t.source==='human'&&!t.parent&&!t.project&&!t.ref&&['todo','backburner'].includes(t.status)&&!t.dependsOn?.length&&!t.subtasks?.length&&!t.images?.length;
+    await managed.show(t.postgresLink||eligible?t:null);
     const cancelBtn = !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;
     const statusSel = h('select', { disabled: !!t.postgresLink, 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));
     info.replaceChildren(
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
       h('div', { class: 'chips' }, h('span', { class: `chip st-${st.key}` }, statusLabel), h('span', { class: 'nextline' }, st.line), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
       cancelBtn ? h('div', { class: 'kv', style: 'margin:0 0 6px' }, cancelBtn) : null,
-      S.previewEnabled ? h('p', {}, h('a', { class: 'btn', href: '/preview.html?board=' + encodeURIComponent(t.id) }, 'Manage in PostgreSQL')) : null,
+      t.postgresLink ? h('p', {class:'hint'}, 'Managed by PostgreSQL') : null,
       h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')));
     const sideBody = [
-      t.status === 'blocked' ? stuckBox(t.help) : null,
+      t.status === 'blocked' && !t.postgresLink ? stuckBox(t.help) : null,
       h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
         t.closure ? h('p', { style: 'color:var(--ok-text);font-weight:600' }, t.closure) : null,
         h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel), t.postgresLink ? h('p', {class:'hint'}, 'Managed by PostgreSQL — use the execution and review page.') : waitBox()),

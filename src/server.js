@@ -498,6 +498,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       }
       if ((r = m(/^\/api\/connections\/(\w+)\/models$/)) && req.method === 'GET') return json(res, 200, await engine.connections.models(r[1]));
       if (url.pathname === '/api/service') {
+        if(preview){const reason='The isolated developer preview runs in its installation terminal; the normal Apiary service is not managed here.';return req.method==='GET'?json(res,200,{supported:false,reason}):json(res,409,{error:reason});}
         if (req.method === 'GET') return json(res, 200, await service.status());
         if (req.method === 'POST') {
           const b = await readBody(req);

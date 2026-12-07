@@ -86,6 +86,8 @@ try {
  await panel.getByRole('button',{name:'Enable PostgreSQL management'}).click();
  const execute=panel.getByRole('button',{name:'Run with selected agent'});
  await execute.waitFor({state:'visible'});
+ assert.equal(await panel.getByLabel('Independent review notes').isVisible(),false);
+ assert.equal(await panel.getByRole('button',{name:'Accept verified result',includeHidden:true}).isVisible(),false);
  const inlineLink=(await call('/api/tasks/'+inline.id)).postgresLink;
  const dep=(await call('/api/preview/board',{legacyTaskId:dependent.id})).link;
  assert.equal(dep.organisationId,inlineLink.organisationId);
@@ -98,6 +100,7 @@ try {
  await panel.getByLabel('Execution worker').selectOption(agent.id);
  await execute.click();
  const reviewNotes=panel.getByLabel('Independent review notes');
+ await page.waitForFunction(()=>document.querySelector('[aria-label="PostgreSQL execution"] [role="status"]')?.textContent==='Awaiting independent review',null,{timeout:30000});
  await reviewNotes.waitFor({state:'visible',timeout:30000});
  assert.equal((await call('/api/tasks/'+inline.id)).postgresStatus,'blocked');
  assert.equal(await panel.getByRole('button',{name:'Accept verified result'}).isDisabled(),true);
@@ -105,6 +108,8 @@ try {
  await panel.getByRole('button',{name:'Accept verified result'}).click();
  await page.waitForFunction(()=>document.querySelector('[aria-label="PostgreSQL execution"] [role="status"]')?.textContent==='Independently verified');
  assert.equal((await call('/api/tasks/'+inline.id)).postgresStatus,'done');
+ assert.equal(await reviewNotes.isVisible(),false);
+ assert.equal(await execute.isVisible(),false);
  assert.equal((await call('/api/tasks/'+dependent.id)).postgresWaiting,0);
  const ready=await call('/api/preview/status',dep);
  assert.equal(ready.dependencies[0].status,'done');

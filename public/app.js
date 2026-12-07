@@ -1073,8 +1073,25 @@ function installOverlay(ids, after) {
         await loadState().catch(() => {}); await refreshConns();
         // the page underneath now knows the tools are installed, so it stops offering to install them
         try { if (after) after(); } catch { /* the overlay still works */ }
-        next.replaceChildren(...ids.flatMap((i) => [h('p', { style: 'margin:10px 0 4px' }, h('b', {}, TOOLNAME[i]), ': sign in here, no terminal needed.'), (i === 'claude' || i === 'codex') ? (() => { const res = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' }); const w = h('div', {}, aiSignIn({ id: i }, async () => { res.className = 'hint'; res.textContent = 'Signed in. Testing the connection with a tiny request…'; let r; try { r = await api(`/api/connections/${i}/test`, 'POST', {}); } catch (e) { r = { ok: false, error: e.message }; } await refreshConns(); res.className = r.ok ? 'pill ok' : 'pill err'; res.style.whiteSpace = 'normal'; res.textContent = r.ok ? `✔ ${TOOLNAME[i]} works. You can close this window.` : `The test did not pass: ${r.error || 'unknown reason'}`; try { if (after) after(); } catch { /* ignore */ } }), res); return w; })() : cmdBox(CINFO[i].login), h('details', { style: 'margin-top:6px' }, h('summary', { class: 'hint' }, 'Prefer the terminal?'), cmdBox(CINFO[i].login))]), h('p', { class: 'hint' }, 'You can also use a web API key instead of signing in: open Connections.'));
-        actions.replaceChildren(h('button', { class: 'btn', onclick: () => { close(); if (after) after(); else route(); } }, 'Close'), h('button', { class: 'btn primary', onclick: () => { close(); if (after) after(); else location.hash = `#/connections/${ids[0]}`; route(); } }, 'I have signed in. Check now')); return;
+        const verified = new Set();
+        const done = () => { close(); if (after) after(); else route(); };
+        const checkConnection = async (i, res, login) => {
+          res.className = 'hint'; res.textContent = 'Testing the connection with a tiny request…';
+          let r; try { r = await api(`/api/connections/${i}/test`, 'POST', {}); } catch (e) { r = { ok: false, error: e.message }; }
+          await refreshConns().catch(() => {});
+          res.className = r.ok ? 'pill ok' : 'pill err'; res.style.whiteSpace = 'normal';
+          res.textContent = r.ok ? `✔ ${TOOLNAME[i]} works. You can close this window.` : `The test did not pass: ${r.error || 'unknown reason'}`;
+          if (r.ok) { verified.add(i); login.replaceChildren(); }
+          else { verified.delete(i); login.replaceChildren(h('button', { class: 'btn', onclick: guard(() => checkConnection(i, res, login)) }, 'Check again')); }
+          if (ids.every((id) => verified.has(id))) { title.textContent = 'Successfully connected'; sub.textContent = 'All selected AI providers are ready.'; actions.replaceChildren(h('button', { class: 'btn primary', onclick: done }, 'OK / Close')); }
+          try { if (after) after(); } catch { /* ignore */ }
+        };
+        next.replaceChildren(...ids.map((i) => {
+          const res = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' }), login = h('div');
+          login.append(aiSignIn({ id: i }, () => checkConnection(i, res, login)));
+          return h('div', {}, h('p', {}, h('b', {}, TOOLNAME[i])), login, res);
+        }));
+        actions.replaceChildren(h('button', { class: 'btn', onclick: done }, 'Close')); return;
       }
     } catch { /* the page keeps trying */ }
     setTimeout(poll, 600);
@@ -1965,7 +1982,7 @@ function pageTasks() {
     const who = agentSel(agents.find((a) => a.ceo)?.id, 'Who does it');
     const att = attacher(); notes.onpaste = att.onPaste; title.onpaste = att.onPaste; ACTIVE_ATTACH = att;
     const clearForm = () => { title.value = ''; notes.value = ''; labels.value = ''; att.clear(); title.focus(); };
-    const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items() }); clearForm(); load(); }) }, 'Add');
+    const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items() }); clearForm(); load(); }) }, 'Submit');
       form = (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })();
     }
     if (!board) { board = h('div', { class: 'board' }); const adder = h('details', { class: 'new-task', open: !tasks.length }, h('summary', { class: 'btn primary' }, svg(ICON.plus, 16, 2.2), 'New task'), form);
@@ -3239,7 +3256,6 @@ async function openSetup(startAt = 0) {
   ];
   const suggest = (jobs) => api('/api/names/suggest', 'POST', { themes: [...NM.kinds], titles: [...NM.picked, ...typedList()], jobs });
   const finish = guard(async () => {
-    if (!S.account?.exists) { go(8); throw new Error('Create your sign-in first.'); }
     await api('/api/settings', 'PUT', { onboardingDone: true, ...(W.defAI ? { defaultProvider: W.defAI } : {}) });
     S.onboardingDone = true; if (W.defAI) S.defaultProvider = W.defAI;
     root.remove(); await loadState(); await refreshConns(); location.hash = '#/chat'; route();
@@ -3279,7 +3295,7 @@ async function openSetup(startAt = 0) {
         h('div', { class: 'seg', role: 'group', 'aria-label': 'Connection method', style: 'margin-bottom:14px' },
           h('button', { 'aria-pressed': String(c.method === 'cli'), onclick: guard(() => setMethod('cli')) }, isGh ? 'Sign in' : 'Terminal'),
           h('button', { 'aria-pressed': String(c.method === webM), onclick: guard(() => setMethod(webM)) }, isGh ? 'Web · token' : 'Web · API key')),
-        c.method === 'cli' ? terminal : web);
+        c.method === 'cli' ? (isGh ? terminal : h('div', {}, c.cli.found ? h('div', { style: 'margin-bottom:10px' }, aiSignIn(c, test)) : null, c.cli.found ? h('button', { class: 'btn', onclick: guard(test) }, 'Check connection') : null)) : web);
     }
     draw();
     box.recheck = test;
@@ -3289,15 +3305,19 @@ async function openSetup(startAt = 0) {
   const steps = [
     // 0 Welcome
     () => h('div', {}, h('h1', {}, 'Welcome to Apiary'), h('p', { class: 'sub-title' }, 'A short setup: connect your AI, create your CEO and team through a few questions, choose when your team meets, and decide whether Apiary starts automatically.'),
-      h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: guard(async () => { if (!S.account?.exists) { go(8); toast('One thing first: create your sign-in. The rest of setup can wait.', true); return; } await api('/api/settings', 'PUT', { onboardingDone: true }); S.onboardingDone = true; root.remove(); toast('You can run setup again from Settings → Setup guide'); if (cur() === '#/setup') location.hash = '#/projects'; }) }, 'Skip for now'), h('span', { style: 'flex:1' }), h('button', { class: 'btn primary big', onclick: () => go(1) }, 'Start setup'))),
+      h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: guard(async () => { await api('/api/settings', 'PUT', { onboardingDone: true }); S.onboardingDone = true; root.remove(); toast('You can run setup again from Settings → Setup guide'); if (cur() === '#/setup') location.hash = '#/projects'; }) }, 'Skip for now'), h('span', { style: 'flex:1' }), h('button', { class: 'btn primary big', onclick: () => go(1) }, 'Start setup'))),
     // 1 Connect AI
     () => {
-      W.nothingYet = !!getStartedCard(() => {});   // the card at the top already offers the installs, so the panels below do not repeat them
-      const panels = ['claude', 'codex'].map((id) => connPanel(id, () => { cont.disabled = !okAI().length; }));
+      const ids = ['claude', 'codex'];
+      const missing = ids.filter((id) => !conn(id).cli.found);
+      const visible = ids.filter((id) => conn(id).cli.found || conn(id).method === 'api');
+      const afterInstall = () => refreshConns().then(() => go(1));
+      const panels = visible.map((id) => connPanel(id, () => { cont.disabled = !okAI().length; }));
+      const install = missing.length ? h('div', { class: 'card start-card' }, h('h2', {}, 'Install AI providers'), h('div', { class: 'kv' }, ...missing.map((id) => installBtn(id, afterInstall)), missing.length === 2 ? h('button', { class: 'btn', onclick: () => installOverlay(missing, afterInstall) }, 'Install both') : null)) : null;
       const cont = h('button', { class: 'btn primary big', disabled: !okAI().length, onclick: () => go(2) }, 'Continue');
       // Detect what is already set up: anything that looks configured gets a real test right away.
-      for (const [i, id] of ['claude', 'codex'].entries()) { const c = conn(id); if (c.ready && !W.tests[id]?.ok && W.tests[id]?.state !== 'checking') panels[i].recheck(); else if (!W.tests[id]) W.tests[id] = { ok: false, error: '' }; }
-      return h('div', {}, h('h1', {}, 'Connect your AI'), h('p', { class: 'sub-title' }, 'Connect at least one. Apiary checks what you already have set up; anything not signed in is explained below.'), getStartedCard(() => { refreshConns().then(() => go(1)); }) || h('span'), ...panels,
+      for (const [i, id] of visible.entries()) { const c = conn(id); if (c.ready && !W.tests[id]?.ok && W.tests[id]?.state !== 'checking') panels[i].recheck(); else if (!W.tests[id]) W.tests[id] = { ok: false, error: '' }; }
+      return h('div', {}, h('h1', {}, 'Connect your AI'), h('p', { class: 'sub-title' }, 'Connect at least one AI provider.'), install, ...panels, h('p', { class: 'hint' }, 'Already have an API key? ', ...ids.filter((id) => !visible.includes(id)).map((id) => h('button', { class: 'btn', onclick: guard(async () => { await api('/api/connections/' + id, 'PUT', { method: 'api' }); await refreshConns(); go(1); }) }, CINFO[id].title + ' API key'))),
         h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => go(0) }, 'Back'), h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => go(3) }, 'Skip'), cont));
     },
     // 2 Default models
@@ -3447,22 +3467,22 @@ async function openSetup(startAt = 0) {
       const box = h('div'), pass = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'Passphrase (8+ characters)', 'aria-label': 'Vault passphrase' }), again = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'Repeat it', 'aria-label': 'Repeat the passphrase' }), err = h('p', { class: 'hint', style: 'color:var(--err)', role: 'alert' });
       const made = S.vault?.exists || W.vaultMade;
       return h('div', {}, h('h1', {}, 'Secrets vault (optional)'), h('p', { class: 'sub-title' }, 'Passwords and keys never go in plain text. The vault encrypts them with a passphrase only you know. You then choose which agent may use which secret, and approve each use: once, or always.'),
-        made ? h('div', { class: 'card wiz-card' }, h('p', {}, '✔ A vault already exists. Add secrets under Settings → Secrets.'))
+        made ? h('div', { class: 'card wiz-card' }, h('p', {}, W.vaultMade ? '✔ Vault created successfully. Your encrypted vault is ready. Add secrets under Settings → Secrets.' : '✔ A vault already exists. Add secrets under Settings → Secrets.'))
           : h('div', { class: 'card wiz-card' }, h('label', { class: 'f' }, 'Passphrase', pass), h('label', { class: 'f' }, 'Repeat passphrase', again), h('small', { class: 'hint' }, 'If you forget it, the secrets cannot be recovered. After Apiary restarts you unlock the vault again with it.'), err,
             h('button', { class: 'btn primary', onclick: guard(async () => { err.textContent = ''; if (pass.value !== again.value) { err.textContent = 'The two passphrases differ.'; return; } try { await api('/api/vault/init', 'POST', { passphrase: pass.value }); W.vaultMade = true; await loadState(); draw(); } catch (e) { err.textContent = e.message; } }) }, 'Create the vault')),
         h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => go(6) }, 'Back'), h('span', { style: 'flex:1' }), h('button', { class: 'btn primary big', onclick: () => go(8) }, made ? 'Continue' : 'Skip for now')));
     },
-    // 8 Sign-in (required: set before anything else can end the setup)
+    // 8 Sign-in (optional)
     () => {
       const have = !!S.account?.exists, f = (label, type, ac) => { const i = h('input', { type, autocomplete: ac, spellcheck: 'false', autocapitalize: 'none' }); return [h('label', { class: 'f' }, label, i), i]; };
       const [uL, u] = f('Username', 'text', 'username'), [pL, pw] = f('Password', 'password', 'new-password'), [qL, pw2] = f('Type the password again', 'password', 'new-password');
-      const next = h('button', { class: 'btn primary big', disabled: !have, onclick: () => go(9) }, 'Continue');
+      const next = h('button', { class: 'btn primary big', onclick: () => go(9) }, have ? 'Continue' : 'Skip for now');
       const make = guard(async () => {
         if (pw.value !== pw2.value) throw new Error('The two passwords are not the same.');
         const r = await api('/api/account', 'POST', { username: u.value, password: pw.value });
         S.account = r; renderSignOut(); W.step = 8; draw(); toast('Sign-in created.');
       });
-      return h('div', {}, h('h1', {}, 'Create your sign-in'), h('p', { class: 'sub-title' }, 'A username and password so only you can open Apiary, from this computer or any other on your network. This step is required.'),
+      return h('div', {}, h('h1', {}, 'Create your sign-in'), h('p', { class: 'sub-title' }, 'A username and password so only you can open Apiary, from this computer or any other on your network. This step is optional. If you skip it, any existing network access token still applies.'),
         h('div', { class: 'card wiz-card' }, have ? h('p', {}, h('span', { class: 'pill ok' }, 'Created'), ' You will sign in as ', h('b', {}, S.account.username), '. You can change the password later under Security > Sign-in.')
           : h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); make(); } }, uL, pL, qL, h('p', { class: 'hint' }, 'At least 10 characters. Three or four random words works well. Forgot it later? On this machine run: apiary user set <name>'), h('button', { class: 'btn primary', type: 'submit' }, 'Create sign-in'))),
         h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => go(7) }, 'Back'), h('span', { style: 'flex:1' }), next));
@@ -3488,7 +3508,7 @@ async function openSetup(startAt = 0) {
           const sv = W.svc;
           if (sv?.supported) {
             if (W.svcWant && !sv.enabled) {
-              if (W.startNow && S.account?.exists) { await api('/api/settings', 'PUT', { onboardingDone: true, ...(W.defAI ? { defaultProvider: W.defAI } : {}) }); }
+              if (W.startNow) { await api('/api/settings', 'PUT', { onboardingDone: true, ...(W.defAI ? { defaultProvider: W.defAI } : {}) }); }
               await api('/api/service', 'POST', { enabled: true, startNow: W.startNow });
               if (W.startNow) { root.replaceChildren(h('div', { class: 'wiz-body' }, h('h1', {}, 'Restarting as a service…'), h('p', { class: 'sub-title' }, 'This page will reload in a few seconds.'))); await settle(3500); for (let i = 0; i < 20; i++) { try { await api('/api/state'); break; } catch { await settle(1000); } } location.hash = '#/projects'; location.reload(); return; }
               W.svc = await api('/api/service');

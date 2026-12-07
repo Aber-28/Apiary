@@ -18,9 +18,21 @@ await check('after signing in, the install window runs the test and shows the re
 });
 await check('closing the window or re-opening the step shows the real state, not an old "Not connected"', () => {
   assert.match(src, /c\.ready && !W\.tests\[id\]\?\.ok && W\.tests\[id\]\?\.state !== 'checking'/);
-  assert.match(src, /onclick: \(\) => \{ close\(\); if \(after\) after\(\); else route\(\); \} \}, 'Close'\)/);
+  assert.match(src, /const done = \(\) => \{ close\(\); if \(after\) after\(\); else route\(\); \}/);
 });
 await check('the install buttons are not shown twice when none is installed', () => {
-  assert.match(src, /W\.nothingYet = !!getStartedCard/); assert.match(src, /isGh \|\| \(id !== 'gh' && W\.nothingYet\)/);
+  assert.match(src, /const missing = ids\.filter\(\(id\) => !conn\(id\)\.cli\.found\)/); assert.match(src, /missing\.map\(\(id\) => installBtn\(id, afterInstall\)\)/);
+});
+await check('successful installation closes with OK rather than a retry', () => {
+  assert.match(src, /ids\.every\(\(id\) => verified\.has\(id\)\)/);
+  assert.match(src, /'OK \/ Close'/);
+});
+await check('account creation is optional in setup', () => {
+  assert.doesNotMatch(src, /Create your sign-in first/);
+  assert.match(src, /have \? 'Continue' : 'Skip for now'/);
+});
+await check('vault creation and task submission have clear labels', () => {
+  assert.match(src, /W\.vaultMade \? '✔ Vault created successfully/);
+  assert.match(src, /clearForm\(\); load\(\); \}\) \}, 'Submit'/);
 });
 console.log('wizard checks passed'); process.exit(0);

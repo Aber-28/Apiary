@@ -17,6 +17,7 @@ URL = "postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview"
 PASSWORD = "SmokeOnlySecret42!"
 BASE = "http://127.0.0.1:7792"
 SERVICE_TEST = os.environ.get("PREVIEW_SYSTEMD_SMOKE") == "1"
+LOCAL_DB = SERVICE_TEST and os.environ.get("PREVIEW_SERVICE_DATABASE") == "docker"
 home_context = contextlib.nullcontext(os.path.expanduser("~")) if SERVICE_TEST else tempfile.TemporaryDirectory(prefix="apiary-guided-")
 with home_context as home:
     if SERVICE_TEST:
@@ -50,9 +51,10 @@ with home_context as home:
         os.write(fd, (value + "\n").encode())
     try:
         expect("Database: local (automatic Docker) or external [local]: ")
-        enter("external")
-        expect("PostgreSQL connection URL: ")
-        enter(URL, hidden=True)
+        enter("local" if LOCAL_DB else "external")
+        if not LOCAL_DB:
+            expect("PostgreSQL connection URL: ")
+            enter(URL, hidden=True)
         expect("Web login username [apiary]: ")
         enter("preview-user")
         expect("Password: ")
@@ -74,6 +76,9 @@ with home_context as home:
         expect("]: ")
         enter("y" if SERVICE_TEST else "n")
         if SERVICE_TEST:
+            if LOCAL_DB:
+                expect("Enable system Docker at boot and set the Apiary database restart policy? [y]: ")
+                enter("y")
             expect("Apiary service is running. You may close this terminal.")
             subprocess.run(["systemctl", "--user", "is-enabled", "--quiet", "apiary-preview.service"], check=True)
             subprocess.run(["systemctl", "--user", "is-active", "--quiet", "apiary-preview.service"], check=True)
@@ -146,6 +151,25 @@ with home_context as home:
             lockfile = os.path.join(home, ".apiary-preview", "install.lock")
             assert subprocess.run(["flock", "-n", lockfile, "true"]).returncode != 0
             print("Actual systemd user service enabled, restarted, authenticated and exclusively locked")
+            if LOCAL_DB:
+                policy = subprocess.check_output(["sudo", "docker", "--host", "unix:///var/run/docker.sock",
+                    "inspect", "-f", "{{.HostConfig.RestartPolicy.Name}}", "apiary-preview-db"]).strip()
+                assert policy == b"unless-stopped"
+                subprocess.run(["systemctl", "is-enabled", "--quiet", "docker.service"], check=True)
+                print("Local database container and system Docker boot restart policy verified")
+            # Exercise the unchanged reset script against an actually running
+            # service on this isolated runner. Never run full reset on a host.
+            reset = subprocess.run(["script", "-qec", "bash reset-test-vm.sh --apiary-only", "/dev/null"],
+                input="REMOVE APIARY\n", text=True, capture_output=True, timeout=90)
+            assert reset.returncode == 0, reset.stdout[-4000:] + reset.stderr[-1000:]
+            for rel in (".apiary-preview", ".local/share/apiary-preview", ".config/systemd/user/apiary-preview.service"):
+                assert not os.path.lexists(os.path.join(home, rel)), "Reset left " + rel
+            assert subprocess.run(["systemctl", "--user", "is-active", "--quiet", "apiary-preview.service"]).returncode != 0
+            if LOCAL_DB:
+                for resource in ("container", "volume"):
+                    assert subprocess.run(["sudo", "docker", "--host", "unix:///var/run/docker.sock",
+                        resource, "inspect", "apiary-preview-db"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0
+            print("Apiary-only reset stopped the actual service and removed its installation, data and local database when present")
     except Exception:
         # Keep test credentials out of printed output even if a prompt regresses.
         print(transcript.decode(errors="replace").replace(URL, "[test URL]").replace(PASSWORD, "[test password]")[-5000:])

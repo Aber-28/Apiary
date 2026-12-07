@@ -197,8 +197,14 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             return respond(200,{result});
           } catch(e) {
             clearInterval(timer); await renewing;
-            if(!lost) await preview.dispatch('finish',{...ctx,outcome:'failed'}).catch(()=>{});
-            return respond(500,{error:'Agent execution failed; inspect agent logs'});
+            if(!lost){
+              const category=['auth','limit','stuck','transient','other'].includes(e?.managedFailureKind)?e.managedFailureKind:'unknown';
+              // Only an enumerated category is persisted, never provider stderr,
+              // credentials, prompts, or arbitrary exception messages.
+              await preview.dispatch('evidence',{...ctx,kind:'execution-failure',payload:{category}}).catch(()=>{});
+              await preview.dispatch('finish',{...ctx,outcome:'failed'}).catch(()=>{});
+            }
+            return respond(500,{error:'Agent execution failed; inspect the task and agent logs before retrying'});
           } finally {clearInterval(timer);if(linked&&!projected)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
           } finally {activePreviewAgents.delete(agent.id);activePreviewTasks.delete(b.taskId);}
         }

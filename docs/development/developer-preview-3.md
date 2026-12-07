@@ -15,11 +15,11 @@ Candidate application commit: `b5618fe0d57869fc900eeff9866d3c1176463753` on `Gpt
 
 - [PostgreSQL 16/17 integration](https://github.com/Aber-28/Apiary/actions/runs/47884571268): passed on both versions.
 - [Developer preview smoke](https://github.com/Aber-28/Apiary/actions/runs/47884571306): passed Docker, external PostgreSQL and minimal Ubuntu 24.04 jobs. Both browser jobs explicitly log that five concurrent HTTP requests produced exactly one execution. The logs also confirm pinned startup and restart reconciliation. The external job exercises hidden credential prompts and authentication.
-- [Standard application CI](https://github.com/Aber-28/Apiary/actions/runs/47884571304): check exact-candidate status before recommending installation.
+- [Standard application CI](https://github.com/Aber-28/Apiary/actions/runs/47884571304): passed Node.js 20, Node.js 22 and standard browser regression jobs. All release checks are green.
 
 The guided installer is byte-identical to Developer Preview 2's installer; the reset script is byte-identical to the tested full reset release.
 
-## Installation or upgrade after all release checks pass
+## Approved personal-test installation or upgrade
 
 Run as your normal Ubuntu user with sudo access. Stop the currently running preview (Ctrl+C in its installation terminal) before upgrading. No uninstall is required. Existing data, the database volume, and saved web credentials remain in place; an older managed task keeps its existing database record.
 

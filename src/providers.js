@@ -61,7 +61,7 @@ function runProc(cmd, args, { cwd, input, signal, onLine, env, connectionTest = 
     const onAbort = () => {
       stop('SIGTERM');
       if(connectionTest)abortTimer=setTimeout(()=>{
-        stop('SIGKILL');child.stdout.destroy();child.stderr.destroy();child.stdin.destroy();child.unref();
+        stop('SIGKILL');signal?.removeEventListener('abort',onAbort);child.stdout.destroy();child.stderr.destroy();child.stdin.destroy();child.unref();
         reject(abortErr());
       },2000);
     };
@@ -78,7 +78,8 @@ function runProc(cmd, args, { cwd, input, signal, onLine, env, connectionTest = 
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
     child.on('error', (e) => { clearTimeout(abortTimer); signal?.removeEventListener('abort', onAbort); reject(e); });
     child.on('close', (code) => {
-      if(!signal?.aborted)clearTimeout(abortTimer);
+      clearTimeout(abortTimer);
+      if(connectionTest&&signal?.aborted&&group)stop('SIGKILL');
       signal?.removeEventListener('abort', onAbort);
       if (buf.trim()) onLine(buf.trim());
       if (signal?.aborted) return reject(abortErr());

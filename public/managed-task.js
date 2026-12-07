@@ -1,0 +1,89 @@
+// Normal task-detail panel. PostgreSQL remains the authority; all mutations use
+// the same guarded preview endpoints as the standalone diagnostic page.
+export function managedTaskPanel({h,api,onChange}) {
+ let task=null,state=null,workers=[],busy=false,error='',loaded=false,request=0;
+ const panel=h('section',{class:'card','aria-label':'PostgreSQL execution',style:'margin:12px 0'});
+ const status=h('p',{role:'status','aria-live':'polite'});
+ const details=h('div');
+ const worker=h('select',{'aria-label':'Execution worker'});
+ const rationale=h('textarea',{rows:3,'aria-label':'Independent review notes',placeholder:'Describe what you independently checked.'});
+ const buttons=h('div',{class:'formrow',style:'flex-wrap:wrap'});
+ const workerLabel=h('label',{class:'f'},'Execution worker',worker);
+ const reviewLabel=h('label',{class:'f'},'Independent review notes',rationale);
+ const activate=h('button',{class:'btn primary'},'Enable PostgreSQL management');
+ const refresh=h('button',{class:'btn'},'Refresh execution status');
+ const run=h('button',{class:'btn primary'},'Run with selected agent');
+ const accept=h('button',{class:'btn primary'},'Accept verified result');
+ const reject=h('button',{class:'btn'},'Reject result');
+ const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
+ const post=async(op,body)=>(await api('/api/preview/'+op,'POST',body)).result;
+ const context=()=>task.postgresLink;
+ const safeState=()=>state?.task?.status||task?.postgresStatus||'pending';
+ const draw=()=>{
+  panel.hidden=!task;
+  if(!task)return;
+  const linked=!!task.postgresLink,pg=safeState(),latest=state?.attempts?.[0];
+  const reports=(state?.evidence||[]).filter(e=>e.attempt_id===latest?.id&&e.kind==='agent-report');
+  const reviewable=linked&&pg==='blocked'&&latest?.status==='succeeded'&&reports.length>0;
+  status.textContent=error||(!linked?'Enable database management to use verified execution.':states[pg]||'Unknown status');
+  activate.hidden=linked;activate.disabled=busy;
+  refresh.hidden=!linked;refresh.disabled=busy;
+  workerLabel.hidden=!linked||!['todo','running'].includes(pg);
+  worker.disabled=busy;
+  run.hidden=workerLabel.hidden;run.disabled=busy||!loaded||!worker.value;
+  run.textContent=pg==='running'?'Recover expired execution':'Run with selected agent';
+  reviewLabel.hidden=!reviewable; rationale.disabled=busy;
+  accept.hidden=reject.hidden=!reviewable;
+  accept.disabled=reject.disabled=busy||!rationale.value.trim();
+  details.replaceChildren(
+   linked?h('p',{class:'hint'},'Instructions are locked after activation. An execution report is not proof of completion; only an independent review can close the task.'):null,
+   state?h('p',{class:'hint'},'Attempts: '+state.attempts.length+' / '+state.task.max_attempts):null,
+   latest?h('p',{},'Latest attempt: '+latest.status):null,
+   ...reports.map(e=>h('div',{class:'card',style:'margin:8px 0'},h('b',{},'Agent execution report'),h('pre',{style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto'},String(e.payload?.report||'')))),
+   ...(state?.verifications||[]).map(v=>h('p',{},(v.accepted?'Accepted: ':'Rejected: ')+v.rationale)),
+   linked&&pg==='running'?h('p',{class:'hint'},'Recovery is allowed only after the current database lease has expired. Avoid repeating work with external side effects.'):null);
+ };
+ const load=async()=>{
+  if(!task?.postgresLink){state=null;return;}
+  const id=++request;
+  const [next,list]=await Promise.all([post('status',context()),api('/api/preview/agents')]);
+  if(id!==request)return;
+  state=next;workers=list.result||[];
+  const previous=worker.value||task.assignee?.id;
+  worker.replaceChildren(...workers.map(a=>h('option',{value:a.id,selected:a.id===previous},a.label)));
+  if(!workers.some(a=>a.id===previous)&&workers.length)worker.value=workers[0].id;
+  loaded=!!state;
+ };
+ const act=async(fn)=>{
+  if(busy)return;
+  busy=true;error='';draw();
+  try{await fn();await load();await onChange();}
+  catch(e){error=e.message||String(e);try{await load();await onChange();}catch{}}
+  finally{busy=false;draw();}
+ };
+ activate.onclick=()=>{if(confirm('Transfer execution control to PostgreSQL? The task instructions will be locked.'))act(async()=>{
+  const linked=await post('board',{legacyTaskId:task.id});
+  task={...task,postgresLink:linked.link,postgresStatus:linked.state.task.status};state=linked.state;
+ });};
+ refresh.onclick=()=>act(async()=>{if(task.postgresStatus==='pending')await post('board',{legacyTaskId:task.id});});
+ run.onclick=()=>act(async()=>{state=await post('run',{...context(),realAgentId:worker.value});});
+ const review=accepted=>act(async()=>{
+  const id=state?.attempts?.[0]?.id,notes=rationale.value.trim();
+  if(!id||!notes)throw Error('Enter independent review notes.');
+  const result=await post('verify',{...context(),id,accepted,rationale:notes});
+  if(!result)throw Error('The review was not accepted by PostgreSQL. Refresh and check the latest attempt.');
+  rationale.value='';
+ });
+ accept.onclick=()=>review(true);reject.onclick=()=>review(false);
+ rationale.oninput=()=>{accept.disabled=reject.disabled=busy||!rationale.value.trim();};
+ worker.onchange=()=>{run.disabled=busy||!loaded||!worker.value;};
+ buttons.append(activate,refresh,run,accept,reject);
+ panel.append(h('h2',{},'PostgreSQL execution'),status,workerLabel,details,reviewLabel,buttons);
+ panel.hidden=true;
+ return {element:panel,async show(t){
+  const changed=task?.id!==t?.id||task?.postgresLink?.taskId!==t?.postgresLink?.taskId;
+  task=t;
+  if(changed&&!busy){state=null;loaded=false;error='';draw();try{await load();}catch(e){error=e.message;}}
+  draw();
+ }};
+}

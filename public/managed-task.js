@@ -27,7 +27,7 @@ export function managedTaskPanel({h,api,onChange}) {
   const reports=(state?.evidence||[]).filter(e=>e.attempt_id===latest?.id&&e.kind==='agent-report');
   const reviewable=linked&&pg==='blocked'&&latest?.status==='succeeded'&&reports.length>0;
   const waiting=(state?.dependencies||[]).filter(d=>d.status!=='done');
-  status.textContent=error||(!linked?'Enable database management to use verified execution.':waiting.length&&pg==='todo'?'Waiting for verified prerequisites':states[pg]||'Unknown status');
+  status.textContent=error||(!linked?'Enable database management to use verified execution. Activate prerequisites and subtasks first.':waiting.length&&pg==='todo'?'Waiting for verified prerequisites':states[pg]||'Unknown status');
   activate.hidden=linked;activate.disabled=busy;
   refresh.hidden=!linked;refresh.disabled=busy;
   workerLabel.hidden=!linked||pg!=='todo'||waiting.length>0;
@@ -51,7 +51,7 @@ export function managedTaskPanel({h,api,onChange}) {
  const load=async()=>{
   if(!task?.postgresLink){state=null;return;}
   const id=++request;
-  const [next,list]=await Promise.all([post('status',context()),api('/api/preview/agents')]);
+  const [next,list]=await Promise.all([post('status',context()),api('/api/preview/agents?board='+encodeURIComponent(task.id))]);
   if(id!==request)return;
   state=next;workers=list.result||[];
   const previous=worker.value||task.assignee?.id;

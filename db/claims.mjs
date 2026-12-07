@@ -78,3 +78,22 @@ export async function verifyAttempt(client,{organisationId,taskId,id,verifierId,
   await client.query('COMMIT');return true;
  }catch(e){await client.query('ROLLBACK');throw e;}
 }
+
+// Reconcile an expired lease without executing anything. Explicit retry remains
+// a separate user action, because the interrupted worker may have had side effects.
+export async function recoverExpired(client,{organisationId,taskId}) {
+ const args=[organisationId,taskId];
+ await client.query('BEGIN');
+ try{
+  await client.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
+  const task=(await client.query('SELECT status,max_attempts FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',args)).rows[0];
+  if(task?.status!=='running'){await client.query('ROLLBACK');return false;}
+  const old=(await client.query('SELECT attempt_id,generation,expires_at<=clock_timestamp() AS expired FROM task_claims WHERE organisation_id=$1 AND task_id=$2',args)).rows[0];
+  if(!old?.expired){await client.query('ROLLBACK');return false;}
+  const interrupted=await client.query("UPDATE attempts SET status='interrupted' WHERE organisation_id=$1 AND task_id=$2 AND id=$3 AND generation=$4 AND status='running'",[...args,old.attempt_id,old.generation]);
+  if(interrupted.rowCount!==1)throw Error('Claim and attempt disagree');
+  await client.query('DELETE FROM task_claims WHERE organisation_id=$1 AND task_id=$2',args);
+  await client.query("UPDATE tasks SET status=CASE WHEN max_attempts<=$3::bigint THEN 'failed' ELSE 'todo' END WHERE organisation_id=$1 AND id=$2",[...args,old.generation]);
+  await client.query('COMMIT');return true;
+ }catch(e){await client.query('ROLLBACK');throw e;}
+}

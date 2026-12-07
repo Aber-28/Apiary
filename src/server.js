@@ -351,7 +351,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           const claim=await preview.dispatch('claim',b);
           if (!claim) {if(linked)await projectTask(linked);return json(res,409,{error:'Task is not available'});}
           const ctx={...b,...claim};
-          let lost=false, renewing=Promise.resolve();
+          let lost=false, projected=false, renewing=Promise.resolve();
           const timer=setInterval(()=>{renewing=renewing.then(async()=>{if(!await preview.dispatch('renew',ctx))lost=true;}).catch(()=>{lost=true;});},15000);
           timer.unref();
           try {
@@ -368,12 +368,14 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             if(!report){await preview.dispatch('finish',{...ctx,outcome:'failed'});return json(res,409,{error:'No execution report received'});}
             const recorded=await preview.dispatch('evidence',{...ctx,kind:'agent-report',payload:{agent:agent.id,report}});
             if(!recorded||!await preview.dispatch('finish',{...ctx,outcome:'succeeded'})) return json(res,409,{error:'Execution lease lost'});
-            return json(res,200,{result:await preview.dispatch('status',ctx)});
+            const result=linked?await projectTask(linked):await preview.dispatch('status',ctx);
+            projected=!!linked;
+            return json(res,200,{result});
           } catch(e) {
             clearInterval(timer); await renewing;
             if(!lost) await preview.dispatch('finish',{...ctx,outcome:'failed'}).catch(()=>{});
             return json(res,500,{error:'Agent execution failed; inspect agent logs'});
-          } finally {clearInterval(timer);if(linked)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
+          } finally {clearInterval(timer);if(linked&&!projected)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
           } finally {activePreviewAgents.delete(agent.id);activePreviewTasks.delete(b.taskId);}
         }
         if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify','status','recover'].includes(operation)) {

@@ -50,6 +50,23 @@ export async function openPreview(connectionString) {
      return {organisationId,projectId,agentId,verifierId,taskId};
     }catch(e){await c.query('ROLLBACK');throw e;}
    }
+   if(method==='projectStatus'){
+    await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    try{
+     await c.query("SELECT set_config('apiary.organisation_id',$1,true)",[body.organisationId]);
+     const project=(await c.query('SELECT id,name FROM projects WHERE organisation_id=$1 AND id=$2',[body.organisationId,body.projectId])).rows[0];
+     if(!project){await c.query('ROLLBACK');return null;}
+     const tasks=(await c.query(`SELECT t.id,t.status,
+       (t.status='done' AND a.status='succeeded' AND v.accepted IS TRUE
+       AND EXISTS(SELECT 1 FROM evidence e WHERE e.organisation_id=t.organisation_id AND e.attempt_id=a.id AND e.kind='agent-report')
+       AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=t.organisation_id AND d.task_id=t.id AND p.status<>'done')
+       AND NOT EXISTS(SELECT 1 FROM task_claims c WHERE c.organisation_id=t.organisation_id AND c.task_id=t.id)) IS TRUE AS verified
+       FROM tasks t LEFT JOIN LATERAL (SELECT id,status FROM attempts WHERE organisation_id=t.organisation_id AND task_id=t.id ORDER BY generation DESC LIMIT 1) a ON TRUE
+       LEFT JOIN verifications v ON v.organisation_id=t.organisation_id AND v.attempt_id=a.id
+       WHERE t.organisation_id=$1 AND t.project_id=$2 ORDER BY t.id`,[body.organisationId,body.projectId])).rows;
+     await c.query('COMMIT');return {project,tasks};
+    }catch(e){await c.query('ROLLBACK');throw e;}
+   }
    if(method==='status'){
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try{

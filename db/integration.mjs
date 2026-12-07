@@ -201,6 +201,41 @@ try {
   assert.equal(await preview.dispatch('verify',{...source,accepted:true,rationale:'Still unverified'}),false);
   assert.equal(await preview.dispatch('verify',{...delegated,accepted:true,rationale:'Verified delegated work'}),true);
   assert.equal(await preview.dispatch('verify',{...source,accepted:true,rationale:'Delegated task independently verified'}),true);
+  // Generic delegation approval must not authorize replay of previously failed
+  // or interrupted work. The exact prior-attempt review is a distinct action.
+  for(const kind of ['failed-attempt','interrupted-attempt','interrupted-schedule']){
+   const sourceTask=await preview.dispatch('seedBoard',{...dp5,legacyTaskId:'retry-source-'+kind,title:'Retry source '+kind});
+   const target=await preview.dispatch('seedBoard',{...dp5,legacyTaskId:'retry-target-'+kind,title:'Retry target '+kind});
+   if(kind==='interrupted-schedule'){
+    const queued=await preview.dispatch('schedule',{...target,workerId:teammate,dueAt:new Date(Date.now()-1000).toISOString(),retryReview:null});
+    assert.ok(queued);
+    const lease=await preview.dispatch('leaseSchedule',target);
+    assert.equal(lease.id,queued.id);
+    assert.equal(await preview.dispatch('interruptSchedule',{...target,id:lease.id,leaseToken:lease.lease_token}),true);
+   }else{
+    const previous=await preview.dispatch('claim',{...target,agentId:teammate,retryReview:null});
+    assert.ok(previous);
+    if(kind==='failed-attempt')assert.equal(await preview.dispatch('finish',{...target,...previous,outcome:'failed'}),true);
+    else{
+     await client.query("UPDATE task_claims SET expires_at=clock_timestamp()-interval '1 second' WHERE organisation_id=$1 AND task_id=$2",[target.organisationId,target.taskId]);
+     assert.equal(await preview.dispatch('recover',target),true);
+    }
+   }
+   const before=await preview.dispatch('status',target);
+   assert.equal(before.task.status,'todo');
+   const attempt={...sourceTask,...await preview.dispatch('claim',{...sourceTask,agentId:workerId,retryReview:null})};
+   assert.ok(attempt.id);
+   await preview.dispatch('evidence',{...attempt,kind:'agent-report',payload:{report:'Proposed delegation'}});
+   await preview.dispatch('evidence',{...attempt,kind:'managed-delegation',payload:{targetTaskId:target.taskId,targetWorkerId:teammate}});
+   assert.equal(await preview.dispatch('finish',{...attempt,outcome:'succeeded'}),true);
+   const request={...attempt,targetTaskId:target.taskId,targetWorkerId:teammate};
+   assert.equal(await preview.dispatch('approveDelegation',request),null,'Generic approval must reject '+kind);
+   const after=await preview.dispatch('status',target);
+   assert.deepEqual(after.attempts,before.attempts);
+   assert.deepEqual(after.schedules,before.schedules);
+   assert.equal(await preview.dispatch('verify',{...attempt,accepted:true,rationale:'Cannot close unresolved delegation'}),false);
+  }
+  console.log('Delegation requires fresh work or separate explicit retry review; failed and interrupted targets remain untouched');
   const unavailable=await preview.dispatch('seedBoard',{...dp5,legacyTaskId:'unavailable',title:'Unavailable'});
   const later=await preview.dispatch('seedBoard',{...dp5,legacyTaskId:'later',title:'Later'});
   const firstSchedule=await preview.dispatch('schedule',{...unavailable,workerId,dueAt:new Date(Date.now()-2000).toISOString()});

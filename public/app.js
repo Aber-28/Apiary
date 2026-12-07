@@ -2118,20 +2118,45 @@ async function pageTask(id) {
       pick,
       (t.blocks || []).length ? h('p', { class: 'hint', style: 'margin:8px 0 0' }, `Holding up: ${t.blocks.map((x) => x.code).join(', ')}. `, h('a', { href: '#/dependencies' }, 'See the picture')) : (t.dependsOn || []).length ? h('p', { class: 'hint', style: 'margin:8px 0 0' }, h('a', { href: '#/dependencies' }, 'See the picture')) : null);
   };
+  const addPlannedSubtask=guard(async()=>{
+    const parent=t;
+    const {result:workers}=await api('/api/preview/agents?board='+encodeURIComponent(parent.id));
+    if(!workers.length)throw Error('No eligible workers in this project');
+    const title=h('input',{required:true,maxlength:140,'aria-label':'Subtask title'});
+    const notes=h('textarea',{rows:4,maxlength:4000,'aria-label':'Subtask instructions'});
+    const worker=h('select',{'aria-label':'Subtask worker'},workers.map(w=>h('option',{value:w.id,selected:w.id===parent.assignee?.id},w.label)));
+    const message=h('p',{role:'status',class:'hint'});
+    const submit=h('button',{class:'btn primary',type:'submit'},'Create planned subtask');
+    const cancel=h('button',{class:'btn',type:'button'},'Cancel');
+    const form=h('form',{},h('h2',{},'Plan a subtask'),h('p',{class:'hint'},'Activate and independently verify this child before running its parent.'),
+      h('label',{class:'f'},'Title',title),h('label',{class:'f'},'Instructions',notes),h('label',{class:'f'},'Responsible worker',worker),message,h('div',{class:'formrow'},cancel,submit));
+    const dlg=h('dialog',{'aria-label':'Plan a subtask'},form);
+    cancel.onclick=()=>dlg.close();
+    dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+    form.onsubmit=async e=>{
+      e.preventDefault();submit.disabled=true;cancel.disabled=true;message.textContent='';
+      try{
+        const child=await api('/api/tasks','POST',{parent:parent.id,title:title.value.trim(),notes:notes.value,assignee:worker.value});
+        dlg.close();location.hash='#/task/'+child.id;
+      }catch(e){message.textContent=e.message;submit.disabled=false;cancel.disabled=false;}
+    };
+    document.body.append(dlg);dlg.showModal();title.focus();
+  });
   const load = async () => {
     try { t = await api('/api/tasks/' + id); } catch (e) { info.replaceChildren(h('div', { class: 'card empty' }, e.message)); convo.replaceChildren(); return; }
     who = (t.assignee && S.agents.find((a) => a.id === t.assignee.id)) || null;
     const st = stateOf(t), statusLabel = st.label;
     send.textContent = who ? `Send to ${who.name}` : 'Send';
     start.textContent = t.status === 'inprogress' ? 'Ask the agent to carry on' : 'Start work on this task';
-    start.disabled = !!t.postgresLink || t.status === 'done';
-    send.disabled = !!t.postgresLink;
-    text.disabled = !!t.postgresLink;
-    legacyPanel.hidden=!!t.postgresLink;
+    const executionLocked=!!t.postgresLink||!!t.postgresDescendants;
+    start.disabled = executionLocked || t.status === 'done';
+    send.disabled = executionLocked;
+    text.disabled = executionLocked;
+    legacyPanel.hidden=executionLocked;
     const eligible=S.previewEnabled&&t.source==='human'&&!t.ref&&['todo','backburner'].includes(t.status)&&!t.images?.length;
     await managed.show(t.postgresLink||eligible?t:null);
-    const cancelBtn = !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;
-    const statusSel = h('select', { disabled: !!t.postgresLink, 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));
+    const cancelBtn = !executionLocked && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;
+    const statusSel = h('select', { disabled: executionLocked, 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));
     info.replaceChildren(
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
       h('div', { class: 'chips' }, h('span', { class: `chip st-${st.key}` }, statusLabel), h('span', { class: 'nextline' }, st.line), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
@@ -2142,8 +2167,8 @@ async function pageTask(id) {
       t.status === 'blocked' && !t.postgresLink ? stuckBox(t.help) : null,
       h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
         t.closure ? h('p', { style: 'color:var(--ok-text);font-weight:600' }, t.closure) : null,
-        h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel), t.postgresLink ? h('p', {class:'hint'}, 'Managed by PostgreSQL — use the execution and review page.') : waitBox()),
-      t.subtasks?.length ? h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, t.subtasks.map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`)))) : null,
+        h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel), executionLocked ? h('p', {class:'hint'}, t.postgresLink?'Managed by PostgreSQL — use the execution and review panel.':'Activate this parent after its subtasks are managed.') : waitBox()),
+      (t.subtasks?.length||eligible&&!t.postgresLink) ? h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, (t.subtasks||[]).map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`))), eligible&&!t.postgresLink?h('button',{class:'btn',onclick:addPlannedSubtask},'Add planned subtask'):null) : null,
       t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null];
     const wasOpen = side.querySelector('.task-more')?.open;
     side.replaceChildren(h('details', { class: 'task-more', open: wasOpen ?? (!matchMedia('(max-width:760px)').matches || t.status === 'blocked') }, h('summary', {}, 'Details, waiting and history'), ...sideBody));

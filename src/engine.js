@@ -1965,11 +1965,11 @@ export class Engine extends EventEmitter {
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
     const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
     this.turnStatus.delete(agent.id); if (w?.lazy) this.lazyWork.set(agent.id, w);
-    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
+    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
     finally { this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
   }
-  async _converseRun(agent, userText, from, images = [], via = '') {
+  async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false) {
     this.stopped.delete(agent.id);
     this._msg(agent, { role: 'user', text: userText, from: from ? { id: from.id, name: from.name } : null, ...(images?.length ? { images } : {}), ...(via ? { via } : {}) });
     // A message from a teammate (not the parent handing over a task) is labelled so the agent knows who is asking.
@@ -1978,8 +1978,12 @@ export class Engine extends EventEmitter {
       for (let round = 0; round <= this.limits.maxRounds; round++) {
         const raw = await this._exec(agent, prompt, round === 0 ? images : []);
         const mem = parseRemember(raw);
-        if (this.memoryEnabled) for (const n of mem.notes) this.memory.add({ kind: 'note', text: this._redact(n.text), who: agent.name, agent: n.scope === 'agent' ? this._mkey(agent) : null, project: n.scope === 'project' ? this._room(agent) : null });
         const { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status } = parseSpawns(mem.clean);
+        // Managed execution cannot create untracked legacy jobs or alter the
+        // approved task graph. Subtasks are declared and activated separately.
+        if(managedExecution&&(spawns.length||sends.length||assigns.length||hires.length||retires.length||tasks.length||plans.length||progress.length))
+          throw httpErr(409,'Managed execution cannot dispatch legacy work or change the task graph. Declare and activate subtasks separately.');
+        if (this.memoryEnabled) for (const n of mem.notes) this.memory.add({ kind: 'note', text: this._redact(n.text), who: agent.name, agent: n.scope === 'agent' ? this._mkey(agent) : null, project: n.scope === 'project' ? this._room(agent) : null });
         final = clean || final;
         if (status) this.turnStatus.set(agent.id, status);
         if (status?.job || tasks.length || sends.length || assigns.length || spawns.length || hires.length || plans.length) this._materialize(agent);

@@ -24,7 +24,7 @@ export async function openPreview(connectionString) {
    if(method==='boardRef')return boardIds(body.namespace,body.legacyTaskId,body.projectKey);
    if(method==='seed'||method==='seedBoard'){
     const linked=method==='seedBoard';
-    const {organisationId,projectId,agentId,verifierId,taskId}=linked?boardIds(body.namespace,body.legacyTaskId):{organisationId:randomUUID(),projectId:randomUUID(),agentId:randomUUID(),verifierId:randomUUID(),taskId:randomUUID()};
+    const {organisationId,projectId,agentId,verifierId,taskId}=linked?boardIds(body.namespace,body.legacyTaskId,body.projectKey):{organisationId:randomUUID(),projectId:randomUUID(),agentId:randomUUID(),verifierId:randomUUID(),taskId:randomUUID()};
     await c.query('BEGIN');
     try{
      await c.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
@@ -32,6 +32,10 @@ export async function openPreview(connectionString) {
      await c.query('INSERT INTO projects VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',[organisationId,projectId,String(body.projectName||'Preview').slice(0,200)]);
      await c.query('INSERT INTO agents VALUES ($1,$2,$3),($1,$4,$5) ON CONFLICT DO NOTHING',[organisationId,agentId,'Worker',verifierId,'Verifier']);
      const inserted=await c.query('INSERT INTO tasks (organisation_id,id,project_id,title) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',[organisationId,taskId,projectId,String(body.title||'Preview task').slice(0,linked?4300:500)]);
+     if(linked&&!inserted.rowCount){
+      const existing=(await c.query('SELECT project_id FROM tasks WHERE organisation_id=$1 AND id=$2',[organisationId,taskId])).rows[0];
+      if(existing?.project_id!==projectId)throw Error('Managed task project identity mismatch');
+     }
      if(linked&&body.namespace.endsWith(':managed-v2')){
       const ids=[...new Set(body.prerequisiteIds||[])].sort();
       if(ids.includes(taskId))throw Error('Self dependency');

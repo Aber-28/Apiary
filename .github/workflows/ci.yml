@@ -18,6 +18,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: git config --global user.email ci@example.com && git config --global user.name CI
       - run: npm test
+      - run: node --test test/provider-integrity.mjs
   browser:
     runs-on: ubuntu-latest
     steps:

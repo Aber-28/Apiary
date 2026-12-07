@@ -232,7 +232,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         return res.end(body);
       }
       if (req.method === 'GET' && url.pathname === '/api/state') {
-        return json(res, 200, { recur: engine.recur, handover: engine.handoverOn, modelAuto: engine.modelAutoOn, agents: Object.values(engine.agents), providers: engine.available, limits: engine.limits, defs: Object.values(engine.defs), teams: Object.values(engine.teams), memory: { enabled: engine.memoryEnabled, count: engine.memory.items.length }, account: { exists: auth.exists, username: auth.username }, approvals: engine.approvals(), approvalsDefault: engine.approvalsDefault, reviewWork: engine.reviewWork, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, vault: { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto }, update: updater ? updater.status : { state: 'unsupported' }, tasks: engine.tasks.counts(), health: engine.health.summary, runbookDrafts: engine.runbooks.draftCount, usageLimits: engine.usage.limits, version: VERSION });
+        return json(res, 200, { previewEnabled: !!preview, recur: engine.recur, handover: engine.handoverOn, modelAuto: engine.modelAutoOn, agents: Object.values(engine.agents), providers: engine.available, limits: engine.limits, defs: Object.values(engine.defs), teams: Object.values(engine.teams), memory: { enabled: engine.memoryEnabled, count: engine.memory.items.length }, account: { exists: auth.exists, username: auth.username }, approvals: engine.approvals(), approvalsDefault: engine.approvalsDefault, reviewWork: engine.reviewWork, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, vault: { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto }, update: updater ? updater.status : { state: 'unsupported' }, tasks: engine.tasks.counts(), health: engine.health.summary, runbookDrafts: engine.runbooks.draftCount, usageLimits: engine.usage.limits, version: VERSION });
       }
       if (url.pathname === '/api/settings') {
         if (req.method === 'GET') return json(res, 200, { limits: engine.limits, reviewWork: engine.reviewWork, approvalsDefault: engine.approvalsDefault, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, recur: engine.recur });
@@ -270,6 +270,24 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         const operation=url.pathname.slice('/api/preview/'.length);
         if (operation==='health' && req.method==='GET') return json(res,200,await preview.dispatch(operation));
         if (req.method==='GET' && operation==='agents') return json(res,200,{result:engine.assignable()});
+        if (req.method==='POST' && operation==='board') {
+          const b=await readBody(req);
+          if(typeof b.legacyTaskId!=='string') return json(res,400,{error:'Choose an existing board task'});
+          const t=engine.tasks.get(b.legacyTaskId);
+          const settings=engine.store.data.settings;
+          if(!settings.previewNamespace){settings.previewNamespace=randomBytes(16).toString('hex');engine.store.flush();}
+          const input={namespace:settings.previewNamespace,legacyTaskId:t.id};
+          let link=await preview.dispatch('boardRef',input);
+          let state=await preview.dispatch('status',link);
+          if(!state){
+            if(!['todo','backburner'].includes(t.status)) return json(res,409,{error:'Only a not-yet-started board task can be copied into PostgreSQL'});
+            if(t.images?.length) return json(res,409,{error:'Image attachments are not supported in this preview'});
+            if(engine.tasks.waitsFor(t).some(id=>engine.tasks.all[id]?.status!=='done'))return json(res,409,{error:'Finish the source task dependencies before copying'});
+            link=await preview.dispatch('seedBoard',{...input,title:[t.code+' '+t.title,t.notes].filter(Boolean).join('\n\n')});
+            state=await preview.dispatch('status',link);
+          }
+          return json(res,200,{result:{link,state,sourceCode:t.code,preferredAgent:t.assignee?.id||null}});
+        }
         if (req.method==='POST' && operation==='run') {
           const b=await readBody(req);
           const agent=engine.agents[b.realAgentId];

@@ -69,6 +69,12 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   const activePreviewAgents=new Set(), activePreviewTasks=new Set();
   const managed=(b)=>engine.tasks.list.find(t=>t.postgresLink?.taskId===b.taskId);
   const managedOrganisation=b=>engine.tasks.list.some(t=>t.postgresLink?.organisationId===b.organisationId);
+  const previewWorkers=t=>{
+    if(!t?.project)return engine.assignable().filter(a=>!engine.agents[a.id]?.retired);
+    const root=engine.agents[t.project];
+    if(!root||root.parentId||root.kind==='general'||root.retired||engine.stageOf(root)==='closed')return [];
+    return Object.values(engine.agents).filter(a=>!a.retired&&engine.rootOf(a)?.id===root.id).map(a=>({id:a.id,label:engine._agentLabel(a)}));
+  };
   const canonicalUuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
   async function projectTask(t) {
     const previous=projectionQueues.get(t.id)||Promise.resolve();
@@ -296,25 +302,28 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         if (!preview) return json(res,404,{error:'PostgreSQL preview disabled'});
         const operation=url.pathname.slice('/api/preview/'.length);
         if (operation==='health' && req.method==='GET') return json(res,200,await preview.dispatch(operation));
-        if (req.method==='GET' && operation==='agents') return json(res,200,{result:engine.assignable()});
+        if (req.method==='GET' && operation==='agents') {const id=url.searchParams.get('board');return json(res,200,{result:previewWorkers(id?engine.tasks.get(id):null)});}
         if (req.method==='POST' && operation==='board') {
           const b=await readBody(req);
           if(typeof b.legacyTaskId!=='string') return json(res,400,{error:'Choose an existing board task'});
           const t=engine.tasks.get(b.legacyTaskId);
           const settings=engine.store.data.settings;
-          const eligible=()=>engine.tasks.all[t.id]===t&&['todo','backburner'].includes(t.status)&&t.source==='human'&&!t.parent&&!t.project&&!t.ref&&!engine.tasks.children(t).length&&!t.images?.length;
+          const eligible=()=>engine.tasks.all[t.id]===t&&['todo','backburner'].includes(t.status)&&t.source==='human'&&!t.ref&&!t.images?.length&&(!t.project||previewWorkers(t).length>0)&&(!t.parent||engine.tasks.all[t.parent]?.project===t.project);
           if(!t.postgresLink){
-            if(!eligible())return json(res,409,{error:'Managed preview supports standalone, not-started human tasks without images or subtasks'});
+            if(!eligible())return json(res,409,{error:'Managed preview supports not-started human tasks in open projects, without image or ticket attachments'});
             if(!settings.previewNamespace)settings.previewNamespace=randomBytes(16).toString('hex');
             const namespace=settings.previewNamespace+':managed-v2';
-            const link=await preview.dispatch('boardRef',{namespace,legacyTaskId:t.id});
+            const projectKey=t.project||null;
+            const link=await preview.dispatch('boardRef',{namespace,legacyTaskId:t.id,projectKey});
             if(!t.postgresLink){
-              if(!eligible())return json(res,409,{error:'Source task changed; reopen it'});
+              if(!eligible()||(t.project||null)!==projectKey)return json(res,409,{error:'Source task changed; reopen it'});
               const dependencies=engine.tasks.waitsFor(t).map(id=>engine.tasks.all[id]);
               if(dependencies.some(d=>!d?.postgresLink||d.postgresLink.organisationId!==link.organisationId||d.postgresStatus==='pending'))
                 return json(res,409,{error:'Enable PostgreSQL management on all prerequisites first. Older separately managed tasks are not supported as prerequisites.'});
               t.postgresLink=link;t.postgresStatus='pending';
               t.postgresNamespace=namespace;
+              t.postgresProjectKey=projectKey;
+              t.postgresProjectName=projectKey?engine.agents[projectKey].name:'Preview';
               t.postgresPrerequisites=dependencies.map(d=>d.postgresLink.taskId).sort();
               t.postgresSnapshot=[t.code+' '+t.title,t.notes].filter(Boolean).join('\n\n');
             }
@@ -322,7 +331,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           // Guard and immutable prerequisite list must survive before the DB record is executable.
           engine.store.flush();
           if(t.postgresStatus==='pending'){
-            await preview.dispatch('seedBoard',{namespace:t.postgresNamespace||settings.previewNamespace+':managed-v1',legacyTaskId:t.id,title:t.postgresSnapshot,prerequisiteIds:t.postgresPrerequisites||[]});
+            await preview.dispatch('seedBoard',{namespace:t.postgresNamespace||settings.previewNamespace+':managed-v1',legacyTaskId:t.id,title:t.postgresSnapshot,prerequisiteIds:t.postgresPrerequisites||[],projectKey:t.postgresProjectKey||null,projectName:t.postgresProjectName});
           }
           const state=await projectTask(t);
           if(!state)return json(res,503,{error:'Managed task initialization incomplete; reopen to retry'});
@@ -338,7 +347,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             b={...linked.postgresLink,realAgentId:b.realAgentId};
           }
           const agent=engine.agents[b.realAgentId];
-          if (!agent || agent.retired || !engine.assignable().some(a=>a.id===agent.id)) return json(res,400,{error:'Choose an active agent'});
+          if (!agent || agent.retired || !previewWorkers(linked).some(a=>a.id===agent.id)) return json(res,400,{error:'Choose an active agent'});
           if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(b.taskId)||(engine.chains.get(agent.id)&&['working','waiting'].includes(agent.status)))return json(res,409,{error:'Agent or task is already executing'});
           // Reserve synchronously before any database await; two concurrent HTTP
           // requests must not queue multiple managed turns onto the same agent.
@@ -348,6 +357,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if (!state) return json(res,404,{error:'Task not found'});
           if(state.dependencies?.some(d=>d.status!=='done'))return json(res,409,{error:'Waiting for independently verified prerequisites'});
           if(linked&&state.task.status==='running')return json(res,409,{error:'Reconcile the expired execution before retrying'});
+          if(linked)b={...b,agentId:await preview.dispatch('workerRef',{organisationId:b.organisationId,realAgentId:agent.id,name:agent.name})};
           const claim=await preview.dispatch('claim',b);
           if (!claim) {if(linked)await projectTask(linked);return json(res,409,{error:'Task is not available'});}
           const ctx={...b,...claim};

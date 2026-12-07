@@ -427,6 +427,63 @@ try {
  assert.ok(observedOverlap,'two distinct scheduled workers must overlap');
  assert.ok(parallelStates.every(s=>s.task.status==='blocked'&&s.attempts.length===1&&s.schedules[0].state==='dispatched'));
  console.log('DP6 parallel scheduled execution and same-worker exclusion passed');
+ // Recurrence uses real database scheduling. Move only the cursor in this
+ // disposable CI database so the test need not wait for tomorrow.
+ if(process.env.PREVIEW_RECURRENCE_DB_FILE){
+  const {readFileSync}=await import('node:fs');
+  const {default:pg}=await import('pg');
+  const db=new pg.Client({connectionString:readFileSync(process.env.PREVIEW_RECURRENCE_DB_FILE,'utf8').trim()});
+  await db.connect();
+  try{
+   const template=await call('/api/tasks',{title:'DP9 recurring monitoring fixture'},201);
+   const link=(await call('/api/preview/board',{legacyTaskId:template.id})).link;
+   const first=await call('/api/preview/run',{...link,realAgentId:agent.id});
+   assert.equal(await call('/api/preview/verify',{...link,id:first.attempts[0].id,accepted:true,rationale:'Review recurring template'}),true);
+   const now=(await db.query("SELECT date_trunc('minute',clock_timestamp())-interval '1 minute' AS due")).rows[0].due;
+   await page.goto(base+'/#/task/'+template.id);
+   const recurrence=page.getByRole('region',{name:'Recurring execution'});
+   await recurrence.getByRole('button',{name:'Create paused recurrence'}).waitFor({state:'visible'});
+   await recurrence.getByLabel('Recurring worker').selectOption(agent.id);
+   await recurrence.getByLabel('Recurrence timezone').fill('UTC');
+   await recurrence.getByLabel('Recurring local time').fill(now.toISOString().slice(11,16));
+   await recurrence.getByRole('button',{name:'Create paused recurrence'}).click();
+   await recurrence.getByText('Recurrence paused',{exact:true}).waitFor();
+   const paused=await call('/api/preview/recurrenceStatus',link);
+   assert.equal(paused.rule.enabled,false);
+   await call('/api/preview/createRecurrence',{...link,realAgentId:agent.id,rule:{frequency:'daily',timezone:'UTC',time:'08:00'}},409);
+   page.once('dialog',d=>d.accept());
+   await recurrence.getByRole('button',{name:'Enable recurrence'}).click();
+   await recurrence.getByText('Recurrence enabled',{exact:true}).waitFor();
+   await db.query('UPDATE recurrence_rules SET next_due_at=$3 WHERE organisation_id=$1 AND id=$2',[link.organisationId,link.taskId,now]);
+   let current;
+   for(let i=0;i<60;i++){
+    current=await call('/api/preview/recurrenceStatus',link);
+    if(current.occurrences[0]?.task_status==='blocked')break;
+    await new Promise(r=>setTimeout(r,500));
+   }
+   assert.equal(current.occurrences.length,1);
+   const occurrence=current.occurrences[0];
+   assert.equal(occurrence.task_status,'blocked');
+   assert.equal(occurrence.schedule_state,'dispatched');
+   assert.ok(occurrence.boardId);
+   const runLink=(await call('/api/tasks/'+occurrence.boardId)).postgresLink;
+   assert.notEqual(runLink.taskId,link.taskId);
+   const actual=await call('/api/preview/status',runLink);
+   assert.equal(actual.attempts.length,1);
+   assert.equal((await call('/api/preview/status',link)).task.status,'done');
+   await page.reload();
+   await recurrence.getByRole('link',{name:'Open occurrence'}).waitFor();
+   page.once('dialog',d=>d.accept());
+   await recurrence.getByRole('button',{name:'Pause recurrence'}).click();
+   await recurrence.getByText('Recurrence paused',{exact:true}).waitFor();
+   assert.equal((await call('/api/preview/recurrenceStatus',link)).rule.enabled,false);
+   assert.equal(await call('/api/preview/verify',{...runLink,id:actual.attempts[0].id,accepted:true,rationale:'Review occurrence independently'}),true);
+   page.once('dialog',d=>d.accept());
+   await recurrence.getByRole('button',{name:'Enable recurrence'}).click();
+   await recurrence.getByText('Recurrence enabled',{exact:true}).waitFor();
+   console.log('DP9 recurring UI, scheduler dispatch, independent occurrence review and pause/resume passed');
+  }finally{await db.end();}
+ }
  // A future intent remains queued through the process stop/restart.
  const scheduled=await call('/api/tasks',{title:'DP5 restart schedule fixture'},201);
  const scheduledLink=(await call('/api/preview/board',{legacyTaskId:scheduled.id})).link;

@@ -162,7 +162,7 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
         return res.end('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>Apiary</title><body style="font:16px system-ui;max-width:34em;margin:15vh auto;padding:0 1em"><h1>Apiary needs its access link</h1><p>This Apiary is protected. Open the full link printed in the terminal where it was started (it ends with <code>/?token=…</code>), or run <code>apiary token</code> on that machine.</p>');
       }
       if (bad) return json(res, bad[0], { error: bad[1] });
-      if (url.searchParams.get('token') && TOKEN && req.method === 'GET' && url.pathname === '/') {
+      if (TOKEN && sameToken(url.searchParams.get('token')) && req.method === 'GET' && url.pathname === '/') {
         // Remember the token in a cookie, then drop it from the address bar (history, screenshots, shoulder-surfing).
         res.writeHead(302, { location: '/', 'cache-control': 'no-store', 'set-cookie': `apiary_token=${encodeURIComponent(TOKEN)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${req.socket.encrypted ? '; Secure' : ''}` });
         return res.end();
@@ -182,8 +182,11 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
         return res.end(JSON.stringify({ ok: true }));
       }
       if (req.method === 'POST' && url.pathname === '/api/logout') {
+        const raw = /(?:^|;\s*)apiary_session=([^;]+)/.exec(req.headers.cookie || '')?.[1];
+        let session; try { session = decodeURIComponent(raw || ''); } catch { session = ''; }
+        auth.revokeSessions(session);
         engine.audit.add('signin', { actor: auth.username || 'You', action: 'signed out', detail: ipOf(req) });
-        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure(req) ? '; Secure' : ''}` });
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': [`${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure(req) ? '; Secure' : ''}`, `apiary_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure(req) ? '; Secure' : ''}`] });
         return res.end(JSON.stringify({ ok: true }));
       }
       if (url.pathname === '/api/account') {

@@ -13,6 +13,7 @@ export function managedTaskPanel({h,api,onChange}) {
  const activate=h('button',{class:'btn primary'},'Enable PostgreSQL management');
  const refresh=h('button',{class:'btn'},'Refresh execution status');
  const run=h('button',{class:'btn primary'},'Run with selected agent');
+ const recover=h('button',{class:'btn'},'Reconcile expired execution');
  const accept=h('button',{class:'btn primary'},'Accept verified result');
  const reject=h('button',{class:'btn'},'Reject result');
  const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
@@ -25,13 +26,15 @@ export function managedTaskPanel({h,api,onChange}) {
   const linked=!!task.postgresLink,pg=safeState(),latest=state?.attempts?.[0];
   const reports=(state?.evidence||[]).filter(e=>e.attempt_id===latest?.id&&e.kind==='agent-report');
   const reviewable=linked&&pg==='blocked'&&latest?.status==='succeeded'&&reports.length>0;
-  status.textContent=error||(!linked?'Enable database management to use verified execution.':states[pg]||'Unknown status');
+  const waiting=(state?.dependencies||[]).filter(d=>d.status!=='done');
+  status.textContent=error||(!linked?'Enable database management to use verified execution.':waiting.length&&pg==='todo'?'Waiting for verified prerequisites':states[pg]||'Unknown status');
   activate.hidden=linked;activate.disabled=busy;
   refresh.hidden=!linked;refresh.disabled=busy;
-  workerLabel.hidden=!linked||!['todo','running'].includes(pg);
+  workerLabel.hidden=!linked||pg!=='todo'||waiting.length>0;
+  recover.hidden=!linked||pg!=='running'||!state?.lease?.expired;recover.disabled=busy;
   worker.disabled=busy;
   run.hidden=workerLabel.hidden;run.disabled=busy||!loaded||!worker.value;
-  run.textContent=pg==='running'?'Recover expired execution':'Run with selected agent';
+  run.textContent='Run with selected agent';
   reviewLabel.hidden=!reviewable; rationale.disabled=busy;
   accept.hidden=reject.hidden=!reviewable;
   accept.disabled=reject.disabled=busy||!rationale.value.trim();
@@ -39,6 +42,8 @@ export function managedTaskPanel({h,api,onChange}) {
    linked?h('p',{class:'hint'},'Instructions are locked after activation. An execution report is not proof of completion; only an independent review can close the task.'):null,
    state?h('p',{class:'hint'},'Attempts: '+state.attempts.length+' / '+state.task.max_attempts):null,
    latest?h('p',{},'Latest attempt: '+latest.status):null,
+   ...(state?.dependencies||[]).map(d=>h('p',{class:'hint'},(d.status==='done'?'Verified prerequisite: ':'Waiting for: ')+d.title)),
+   state?.lease?h('p',{class:'hint'},'Lease '+(state.lease.expired?'expired':'expires at '+new Date(state.lease.expires_at).toLocaleString())):null,
    ...reports.map(e=>h('div',{class:'card',style:'margin:8px 0'},h('b',{},'Agent execution report'),h('pre',{style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto'},String(e.payload?.report||'')))),
    ...(state?.verifications||[]).map(v=>h('p',{},(v.accepted?'Accepted: ':'Rejected: ')+v.rationale)),
    linked&&pg==='running'?h('p',{class:'hint'},'Recovery is allowed only after the current database lease has expired. Avoid repeating work with external side effects.'):null);
@@ -67,6 +72,7 @@ export function managedTaskPanel({h,api,onChange}) {
  });};
  refresh.onclick=()=>act(async()=>{if(task.postgresStatus==='pending')await post('board',{legacyTaskId:task.id});});
  run.onclick=()=>act(async()=>{state=await post('run',{...context(),realAgentId:worker.value});});
+ recover.onclick=()=>act(async()=>{if(!await post('recover',context()))throw Error('The lease has not expired or execution is no longer running. Refresh and check.');});
  const review=accepted=>act(async()=>{
   const id=state?.attempts?.[0]?.id,notes=rationale.value.trim();
   if(!id||!notes)throw Error('Enter independent review notes.');
@@ -77,13 +83,14 @@ export function managedTaskPanel({h,api,onChange}) {
  accept.onclick=()=>review(true);reject.onclick=()=>review(false);
  rationale.oninput=()=>{accept.disabled=reject.disabled=busy||!rationale.value.trim();};
  worker.onchange=()=>{run.disabled=busy||!loaded||!worker.value;};
- buttons.append(activate,refresh,run,accept,reject);
+ buttons.append(activate,refresh,run,recover,accept,reject);
  panel.append(h('h2',{},'PostgreSQL execution'),status,workerLabel,details,reviewLabel,buttons);
  panel.hidden=true;
  return {element:panel,async show(t){
-  const changed=task?.id!==t?.id||task?.postgresLink?.taskId!==t?.postgresLink?.taskId;
+  const changed=task?.id!==t?.id||task?.postgresLink?.taskId!==t?.postgresLink?.taskId||task?.postgresStatus!==t?.postgresStatus;
   task=t;
   if(changed&&!busy){state=null;loaded=false;error='';draw();try{await load();}catch(e){error=e.message;}}
+  else if(task?.postgresLink&&!busy&&state?.dependencies?.some(d=>d.status!=='done')){try{await load();}catch(e){error=e.message;}}
   draw();
  }};
 }

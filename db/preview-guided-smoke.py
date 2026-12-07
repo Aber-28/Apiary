@@ -52,6 +52,17 @@ with tempfile.TemporaryDirectory(prefix="apiary-guided-") as home:
         enter(PASSWORD, hidden=True)
         expect("Type it again: ")
         enter(PASSWORD, hidden=True)
+        expect("Will you access Apiary from another device? [n]: ")
+        enter("y")
+        expect("Do you have an FQDN (fully qualified domain name) for Apiary? [n]: ")
+        enter("y")
+        expect("Apiary FQDN (hostname only, e.g. apiary.example.com) []: ")
+        enter("https://invalid.example.com")
+        expect("Enter a valid hostname, without https://, a path or a port.")
+        expect("Apiary FQDN (hostname only, e.g. apiary.example.com) []: ")
+        enter("apiary.test.example")
+        expect("Trusted reverse proxy IPv4 address (127.0.0.1 if on this VM) [127.0.0.1]: ")
+        enter("127.0.0.1")
         expect("running at http://127.0.0.1:7792")
         assert PASSWORD.encode() not in transcript, "Web password echoed"
         assert URL.encode() not in transcript, "Database URL echoed"
@@ -73,7 +84,33 @@ with tempfile.TemporaryDirectory(prefix="apiary-guided-") as home:
             assert json.load(response)["enabled"]
         with opener.open(BASE + "/api/service", timeout=10) as response:
             assert not json.load(response)["supported"]
-        print("Guided database and hidden login prompts, authentication and service isolation passed")
+        for name, value in (("access-mode", "fqdn"), ("access-fqdn", "apiary.test.example"), ("access-proxy", "127.0.0.1")):
+            with open(os.path.join(home, ".apiary-preview", name)) as config:
+                assert config.read().strip() == value
+        def remote(path, headers, body=None, method=None, expected=200):
+            req = urllib.request.Request(BASE + path, headers=headers,
+                data=None if body is None else json.dumps(body).encode(), method=method)
+            try:
+                response = urllib.request.urlopen(req, timeout=10)
+            except urllib.error.HTTPError as error:
+                assert error.code == expected, error.read()
+                return error
+            assert response.status == expected
+            return response
+        hostname = {"Host": "apiary.test.example", "X-Forwarded-Proto": "https"}
+        remote("/api/preview/health", {"Host": "apiary.test.example"}, expected=403)
+        remote("/api/preview/health", {**hostname, "Host": "wrong.test.example"}, expected=403)
+        remote("/api/preview/health", hostname, expected=401)
+        with remote("/api/login", {**hostname, "Content-Type": "application/json"},
+            {"username": "preview-user", "password": PASSWORD}, "POST") as response:
+            cookie = response.headers["Set-Cookie"]
+            assert "; Secure" in cookie and "HttpOnly" in cookie
+        authenticated = {**hostname, "Cookie": cookie.split(";", 1)[0]}
+        with remote("/api/preview/health", authenticated) as response:
+            assert json.load(response)["enabled"]
+        remote("/api/account", {**authenticated, "Content-Type": "application/json"},
+            {"current": PASSWORD}, "DELETE", expected=409)
+        print("Guided hidden credentials, FQDN validation, trusted HTTPS proxy, authentication and service isolation passed")
     except Exception:
         # Keep test credentials out of printed output even if a prompt regresses.
         print(transcript.decode(errors="replace").replace(URL, "[test URL]").replace(PASSWORD, "[test password]")[-5000:])

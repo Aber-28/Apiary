@@ -1,6 +1,6 @@
-# Developer Preview 8 — in development
+# Developer Preview 8 — approved for controlled personal testing
 
-DP7 remains the approved personal-test release at `81b90d541c4ef020b09b2c1d33697b953460356b`. DP8 is not approved. Stay on Gpt-branch.
+DP8 is approved for controlled personal testing at exact commit `b166426a3190a5d4177333cecbf51a8e314d3062` on Gpt-branch. Live provider and actual VM acceptance remain outstanding. Historical pending statuses below are superseded by the final release validation.
 
 ## First provider integrity candidate
 
@@ -37,3 +37,17 @@ The complete exact-commit retry-fence candidate `43b555f073c35a03dd51b1389c8b05d
 Candidate `cf6a0c70f7ccc389f9d7fe1f17a2357812cb8219` separates installed/configured status from an explicit successful connection test. It retains a timestamp and bounded result category in local state, discards checks after connection settings change, prevents concurrent explicit tests for the same provider, and refuses a test result if the settings changed during the request. The status becomes outdated after 24 hours. Test responses do not reproduce arbitrary provider reply/error text. Both Node jobs in [application CI](https://github.com/Aber-28/Apiary/actions/runs/47924214246) passed, including adapter and readiness regression tests; its browser job was still in progress at the last check.
 
 Candidate `9d543a9a1752b1dc28aaee5c50549f582c113018` also surfaces recent failed explicit tests on Health, avoids duplicate newer task-authentication warnings, and makes sidebar indicators consistent with the Connections page. The health evaluation itself does not send AI prompts. It does not assert current availability, prevent all attempts when a test is stale, or prove that every agent-specific model works. Explicit tests can consume quota; they are operator-initiated outside the existing onboarding flow. The new health tests are committed but not yet verified by CI. DP7 remains the approved release until the next exact runtime candidate is checked. Real-provider credentials and the actual Ubuntu VM remain outside the session's access.
+
+## Final release approval
+
+Exact installation pin: `b166426a3190a5d4177333cecbf51a8e314d3062`.
+
+All three workflows passed at this exact commit: [application CI](https://github.com/Aber-28/Apiary/actions/runs/47925758954), [PostgreSQL 16/17](https://github.com/Aber-28/Apiary/actions/runs/47925759214) and [all six installed-preview jobs](https://github.com/Aber-28/Apiary/actions/runs/47925758959).
+
+Before upgrading, take a coordinated stopped VM/database backup. For existing external PostgreSQL, back up that database separately. Stop foreground Apiary first; the guided installer requests permission to stop an existing managed service. Use your normal Ubuntu account, not root. The full uninstaller is not required for an upgrade.
+
+```bash
+bash -o pipefail -c 'set -e; if ! command -v curl >/dev/null; then sudo apt-get update </dev/null && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates </dev/null; fi; curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/b166426a3190a5d4177333cecbf51a8e314d3062/install-preview.sh | APIARY_PREVIEW_COMMIT=b166426a3190a5d4177333cecbf51a8e314d3062 bash'
+```
+
+This supersedes DP7 as the approved personal-test pin. No live provider account or actual VM reboot is claimed verified. DP9 remains development-only until its own tests pass. No merge into main before the agreed acceptance criteria.

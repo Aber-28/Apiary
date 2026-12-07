@@ -46,14 +46,14 @@ if [ "${#missing[@]}" -gt 0 ] || ! nodeok || ! command -v npm >/dev/null; then
  say "Required software: Git, curl, Node.js 20+ (22 recommended), npm."
  confirm "Install missing prerequisites using apt and, if needed, the official NodeSource Node.js 22 repository?" y || die "Prerequisites were not installed"
  apt_ready
- sudo apt-get update
- sudo apt-get install -y git curl ca-certificates util-linux
+ sudo apt-get update </dev/null
+ sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y git curl ca-certificates util-linux </dev/null
  if ! nodeok; then
   setup=$(mktemp)
-  if ! curl -fsSL https://deb.nodesource.com/setup_22.x -o "$setup" || ! sudo bash "$setup"; then rm -f "$setup"; die "NodeSource setup failed"; fi
+  if ! curl -fsSL https://deb.nodesource.com/setup_22.x -o "$setup" || ! sudo env DEBIAN_FRONTEND=noninteractive bash "$setup" </dev/null; then rm -f "$setup"; die "NodeSource setup failed"; fi
   rm -f "$setup"
-  sudo apt-get install -y nodejs
- elif ! command -v npm >/dev/null; then sudo apt-get install -y npm; fi
+  sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs </dev/null
+ elif ! command -v npm >/dev/null; then sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y npm </dev/null; fi
 fi
 nodeok && command -v npm >/dev/null || die "Node.js 20+ and npm are required"
 if [ "$TTY" = 1 ]; then command -v stty >/dev/null || die "stty is required for secure credential entry"; fi
@@ -94,7 +94,7 @@ if [ "$mode" = local ]; then
  if [ -n "${APIARY_PREVIEW_DATABASE_URL:-}" ] && [ ! -f "$DATA/db-password" ]; then die "Local database configuration is incomplete; recover the original preview password file"; fi
  if ! command -v docker >/dev/null; then
   confirm "Install Docker for the local PostgreSQL database?" y || die "Docker is required for local database mode"
-  apt_ready; sudo apt-get update; sudo apt-get install -y docker.io
+  apt_ready; sudo apt-get update </dev/null; sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io </dev/null
  fi
  DOCKER=(docker)
  if ! docker info >/dev/null 2>&1; then
@@ -141,7 +141,7 @@ else
  [ "$(git branch --show-current)" = Gpt-branch ] || die "Pinned checkout: specify the preview commit again"
  git pull --ff-only
 fi
-npm install --no-save --package-lock=false pg@8.16.3
+npm install --no-save --package-lock=false pg@8.16.3 </dev/null
 export APIARY_HOME="$DATA" APIARY_KEYFILE="$DATA/vault.key" APIARY_PORT="$PORT" APIARY_HOST=127.0.0.1 APIARY_NO_UPDATE_CHECK=1
 unset APIARY_TOKEN
 ready=0

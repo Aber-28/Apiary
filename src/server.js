@@ -2,6 +2,7 @@
 // HTTP + SSE server. Binds to localhost by default because agents can run commands on this machine.
 import { typeOf } from './vault.js';
 import { verifyArtifact } from './artifact-verification.js';
+import { previewAccess, previewSecure, checkPreviewRequest } from './preview-access.js';
 import { realpath } from 'node:fs/promises';
 import * as gmail from './gmail.js';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
@@ -62,6 +63,7 @@ const HOST = process.env.APIARY_HOST || '127.0.0.1';
 const PORT = Number(process.env.APIARY_PORT || 7777);
 const TOKEN = process.env.APIARY_TOKEN || '';
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+const PREVIEW_ACCESS=previewAccess(process.env);
 const EXTRA_HOSTS = new Set((process.env.APIARY_ALLOWED_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean));
 
 export function createServer(engine, { updater = null, restart = () => {}, preview = null, auth = new Auth(path.join(HOME, 'auth.json')) } = {}) {
@@ -281,15 +283,17 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
 
   // what can be reached before signing in
   const OPEN = new Set(['/login', '/login.js', '/login.css', '/theme.js', '/style.css', '/themes.css', '/api/login']);
-  const secure = (req) => req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+  const secure = (req) => PREVIEW_ACCESS ? previewSecure(PREVIEW_ACCESS,req) : req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
   const ipOf = (req) => req.socket.remoteAddress || '?';
 
   function guard(req, url) {
     // Stops other websites (CSRF) and DNS-rebinding from driving a local agent runner.
+    const remoteCheck=checkPreviewRequest(PREVIEW_ACCESS,req,auth.exists);
+    if(remoteCheck)return remoteCheck;
     const hostName = (req.headers.host || '').replace(/:\d+$/, '');
     // A bare IP address cannot be used for DNS rebinding, so with a token set it is safe to accept (LAN use).
     const ipHost = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostName) || /^\[[0-9a-fA-F:]+\]$/.test(hostName);
-    if (!LOOPBACK.has(hostName) && !EXTRA_HOSTS.has(hostName) && !((TOKEN || auth.exists) && ipHost)) return [403, (TOKEN || auth.exists) ? 'Host not allowed. Use the server\'s IP address, or set APIARY_ALLOWED_HOSTS=<name>' : 'Host not allowed. To open Apiary from another device, start it with: apiary start --lan'];
+    if (!LOOPBACK.has(hostName) && !EXTRA_HOSTS.has(hostName) && !(PREVIEW_ACCESS?.mode==='fqdn'&&PREVIEW_ACCESS.fqdn===hostName.toLowerCase()) && !((TOKEN || auth.exists) && ipHost)) return [403, (TOKEN || auth.exists) ? 'Host not allowed. Use the server\'s IP address, or set APIARY_ALLOWED_HOSTS=<name>' : 'Host not allowed. To open Apiary from another device, start it with: apiary start --lan'];
     if (req.headers.origin) {
       let o; try { o = new URL(req.headers.origin).host; } catch { return [403, 'Bad origin']; }
       if (o !== req.headers.host) return [403, 'Cross-origin request blocked'];
@@ -386,7 +390,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'set-cookie': `${COOKIE}=${encodeURIComponent(value)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure(req) ? '; Secure' : ''}` });
           return res.end(JSON.stringify(info()));
         }
-        if (req.method === 'DELETE') { await auth.remove(); return json(res, 200, info()); }
+        if (req.method === 'DELETE') { if(PREVIEW_ACCESS&&PREVIEW_ACCESS.mode!=='local')return json(res,409,{error:'Disable remote access before removing the web login'}); await auth.remove(); return json(res, 200, info()); }
       }
 
       if (req.method === 'GET' && !url.pathname.startsWith('/api/')) {
@@ -1012,7 +1016,7 @@ export async function main(links = []) {
   }
   // the AI tools are installed for this user in ~/.local/bin; make sure a service finds them too
   { const bin = path.join(os.homedir(), '.local', 'bin'), parts = (process.env.PATH || '').split(path.delimiter); if (!parts.includes(bin)) process.env.PATH = [...parts, bin].filter(Boolean).join(path.delimiter); }
-  if (process.env.APIARY_PREVIEW_DATABASE_URL && !LOOPBACK.has(HOST)) throw new Error('Developer preview requires loopback access');
+  if(PREVIEW_ACCESS&&PREVIEW_ACCESS.mode!=='local'&&!new Auth(path.join(HOME,'auth.json')).exists)throw Error('Remote preview requires an active sign-in account');
   const preview = process.env.APIARY_PREVIEW_DATABASE_URL ? await (await import('../db/preview.mjs')).openPreview(process.env.APIARY_PREVIEW_DATABASE_URL) : null;
   const store = new Store();
   if(!preview&&Object.values(store.data.tasks||{}).some(t=>t.postgresLink))

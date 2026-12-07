@@ -282,6 +282,10 @@ try {
  const queueLink=(await call('/api/preview/board',{legacyTaskId:queueTask.id})).link;
  await page.goto(base+'/#/task/'+queueTask.id);
  const queuePanel=page.getByRole('region',{name:'PostgreSQL execution'});
+ const peer=await browser.newPage();
+ await peer.goto(base+'/#/task/'+queueTask.id);
+ const peerPanel=peer.getByRole('region',{name:'PostgreSQL execution'});
+ await peerPanel.getByRole('button',{name:'Run with selected agent'}).waitFor({state:'visible'});
  await queuePanel.getByLabel('Execution worker').selectOption(agent.id);
  const localDate=new Date(Date.now()+3600000);
  const localInput=new Date(localDate.getTime()-localDate.getTimezoneOffset()*60000).toISOString().slice(0,16);
@@ -289,6 +293,8 @@ try {
  await queuePanel.getByRole('button',{name:'Schedule execution',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('[aria-label="PostgreSQL execution"] [role="status"]')?.textContent==='Execution scheduled');
  assert.equal(await queuePanel.getByRole('button',{name:'Run with selected agent',includeHidden:true}).isVisible(),false);
+ await peer.waitForFunction(()=>document.querySelector('[aria-label="PostgreSQL execution"] [role="status"]')?.textContent==='Execution scheduled');
+ assert.equal(await peerPanel.getByRole('button',{name:'Run with selected agent',includeHidden:true}).isVisible(),false);
  const queueState=await call('/api/preview/status',queueLink);
  assert.equal(queueState.schedules[0].state,'queued');
  await call('/api/preview/run',{...queueLink,realAgentId:agent.id},409);
@@ -297,6 +303,9 @@ try {
  page.once('dialog',d=>d.accept());
  await queuePanel.getByRole('button',{name:'Cancel queued execution'}).click();
  await page.waitForFunction(()=>document.querySelector('[aria-label="PostgreSQL execution"] [role="status"]')?.textContent==='Ready to execute');
+ await peer.waitForFunction(()=>document.querySelector('[aria-label="PostgreSQL execution"] [role="status"]')?.textContent==='Ready to execute');
+ await peerPanel.getByRole('button',{name:'Run with selected agent'}).waitFor({state:'visible'});
+ await peer.close();
  const cancelled=await call('/api/preview/status',queueLink);
  assert.equal(cancelled.schedules[0].state,'cancelled');
  assert.equal(cancelled.attempts.length,0);

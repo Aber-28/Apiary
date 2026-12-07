@@ -292,6 +292,15 @@ const mock = {
       else out = JSON.stringify({ done: true, overview: 'They run a home network and a website.', team: /network|server/i.test(prompt)
         ? [{ title: 'Network Engineer', department: 'networking', role: 'Looks after the network', reason: 'They run a home network' }, { title: 'Security Engineer', department: 'security', role: 'Reviews risk', reason: 'Network changes need review' }]
         : [{ title: 'Web Developer', department: 'engineering', role: 'Builds the site', reason: 'They run a website' }, { title: 'Researcher', department: 'research', role: 'Finds facts', reason: 'Decisions need facts' }] });
+    } else if (prompt.includes('dp5-artifact-fixture')&&agent.cwd) {
+      writeFileSync(path.join(agent.cwd,'dp5-artifact.txt'),'Apiary verified artifact\n');
+      out='Created the deterministic test artifact.';
+    } else if (prompt.includes('Controlled delegation: you may propose assigning ONE')) {
+      if(prompt.includes('dp5-delegation-fixture')){
+        const tasks=JSON.parse(prompt.split('\nTasks: ').at(-1).split('\nTeammates: ')[0]);
+        const teammates=JSON.parse(prompt.split('\nTeammates: ').at(-1));
+        out='Requesting preplanned work.\nAPIARY_DELEGATE '+JSON.stringify({taskId:tasks[0].taskId,agentId:teammates[0].id});
+      }else out='Completed my own assigned work without requesting delegation.';
     } else if (!agent.parentId && agent.kind !== 'general' && /plan-it/i.test(prompt) && !/Notes from Apiary:|^Nothing was run/m.test(prompt) && !(system || '').includes('PROJECT PLAN (')) {
       out = 'Here is the plan.\n\n```apiary-plan\n{"goal":"Launch the site","phases":[{"title":"Plan and design","goal":"Know what to build","steps":["Gather requirements","Draft the design"]},{"title":"Build","goal":"Make it work","steps":["Build the pages","Test everything"]}]}\n```';
     } else if (/progress:\d+:\d+/i.test(prompt) && !/Notes from Apiary:|^Nothing was run/m.test(prompt)) {

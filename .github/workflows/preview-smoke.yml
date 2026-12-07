@@ -37,6 +37,7 @@ jobs:
         env:
           MODE: ${{ matrix.database }}
           APIARY_MOCK: '1'
+          APIARY_PREVIEW_YES: '1'
           APIARY_PREVIEW_PORT: '7790'
         shell: bash
         run: |
@@ -62,4 +63,24 @@ jobs:
           done
           test "$ready" = 1
           test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$APIARY_PREVIEW_COMMIT"
+          export PREVIEW_RESTART_RECORD="$TEST_HOME/restart-record.json"
           node db/preview-smoke.mjs
+          kill "$PID"
+          wait "$PID"
+          # Simulate a stale legacy cache after a process interruption.
+          node --input-type=module -e 'import fs from "node:fs";const root=process.argv[1];const r=JSON.parse(fs.readFileSync(process.env.PREVIEW_RESTART_RECORD));const f=root+"/.apiary-preview/state.json";const s=JSON.parse(fs.readFileSync(f));const t=s.tasks[r.id];t.status="inprogress";t.postgresStatus="running";delete t.doneAt;delete t.closedBy;delete t.closure;fs.writeFileSync(f,JSON.stringify(s));' "$TEST_HOME"
+          # Startup without the database must not silently revert to legacy mode.
+          if env -u APIARY_PREVIEW_DATABASE_URL HOME="$TEST_HOME" APIARY_HOME="$TEST_HOME/.apiary-preview" APIARY_PORT=7791 timeout 15s node "$TEST_HOME/.local/share/apiary-preview/src/server.js" >"$TEST_HOME/no-db.log" 2>&1; then
+            echo "Unexpected startup without managed database"; exit 1
+          fi
+          grep -q 'configure the original preview database' "$TEST_HOME/no-db.log"
+          HOME="$TEST_HOME" bash install-preview.sh >>"$LOG" 2>&1 &
+          PID=$!
+          ready=0
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:7790/api/preview/health >/dev/null 2>&1; then ready=1; break; fi
+            kill -0 "$PID" || exit 1
+            sleep 1
+          done
+          test "$ready" = 1
+          node db/preview-restart-smoke.mjs

@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { migrate } from './migrate.mjs';
 import { claimTask, renewClaim, recordEvidence, finishAttempt, verifyAttempt, recoverExpired, setArtifactContract } from './claims.mjs';
-import { scheduleExecution,leaseDueExecution,cancelScheduledExecution,reapSchedules,releaseSchedule,listSchedules,approveDelegation,interruptSchedule } from './schedules.mjs';
+import { scheduleExecution,rescheduleExecution,leaseDueExecution,cancelScheduledExecution,reapSchedules,releaseSchedule,listSchedules,approveDelegation,interruptSchedule } from './schedules.mjs';
 export function workerIdentity(organisationId,realAgentId){
  const h=createHash('sha256').update(JSON.stringify([organisationId,'real-worker',realAgentId])).digest('hex');
  return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
@@ -118,6 +118,7 @@ export async function openPreview(connectionString) {
    if(method==='approveDelegation')return await approveDelegation(c,body);
    if(method==='artifactContract')return await setArtifactContract(c,body);
    if(method==='schedule')return await scheduleExecution(c,body);
+   if(method==='reschedule')return await rescheduleExecution(c,body);
    if(method==='leaseSchedule')return await leaseDueExecution(c,body);
    if(method==='cancelSchedule')return await cancelScheduledExecution(c,body);
    if(method==='interruptSchedule')return await interruptSchedule(c,body);

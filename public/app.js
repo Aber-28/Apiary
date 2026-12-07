@@ -1093,14 +1093,13 @@ function installOverlay(ids, after) {
         const done = () => { close(); if (after) after(); else route(); };
         const checkConnection = async (i, res, login) => {
           res.className = 'hint'; res.textContent = 'Testing the connection with a tiny request…';
-          let r; try { r = await api(`/api/connections/${i}/test`, 'POST', {}); } catch (e) { r = { ok: false, error: e.message }; }
-          await refreshConns().catch(() => {});
+          let r; try { r = await api(`/api/connections/${i}/test`, 'POST', {}, {signal:AbortSignal.timeout(40000)}); } catch (e) { r = { ok: false, error: e.name==='TimeoutError'||e.name==='AbortError'?'Connection test timed out. Try again.':e.message }; }
           res.className = r.ok ? 'pill ok' : 'pill err'; res.style.whiteSpace = 'normal';
           res.textContent = r.ok ? `✔ ${TOOLNAME[i]} works. You can close this window.` : `The test did not pass: ${r.error || 'unknown reason'}`;
           if (r.ok) { verified.add(i); login.replaceChildren(); }
           else { verified.delete(i); login.replaceChildren(h('button', { class: 'btn', onclick: guard(() => checkConnection(i, res, login)) }, 'Check again')); }
           if (ids.every((id) => verified.has(id))) { title.textContent = 'Successfully connected'; sub.textContent = 'All selected AI providers are ready.'; actions.replaceChildren(h('button', { class: 'btn primary', onclick: done }, 'OK / Close')); }
-          try { if (after) after(); } catch { /* ignore */ }
+          void refreshConns().then(()=>{try { if (after) after(); } catch { /* ignore */ }});
         };
         next.replaceChildren(...ids.map((i) => {
           const res = h('p', { class: 'hint', role: 'status', 'aria-live': 'polite' }), login = h('div');
@@ -1449,7 +1448,7 @@ function aiSignIn(c, onDone = () => route()) {
     const sig = `${st.state}|${st.url || ''}|${st.code || ''}|${st.message || ''}`;
     if (sig !== lastSig) draw(st);   // only redraw on a real change, so what you are typing is not wiped
     if (['starting', 'waiting', 'checking'].includes(st.state)) timer = setTimeout(poll, 1500);
-    else if (st.state === 'done' && !shownDone) { shownDone = true; toast(`Signed in to ${CINFO[c.id].title}`); refreshConns().then(() => onDone()); }
+    else if (st.state === 'done' && !shownDone) { shownDone = true; toast(`Signed in to ${CINFO[c.id].title}`); onDone(); void refreshConns(); }
   };
   const start = guard(async () => { draw({ state: 'starting' }); draw(await api(base, 'POST')); clearTimeout(timer); timer = setTimeout(poll, 1000); });
   const draw = (st) => {

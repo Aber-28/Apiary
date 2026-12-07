@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { claimTask, renewClaim, finishAttempt } from './claims.mjs';
+import { claimTask, renewClaim, finishAttempt, recordEvidence, verifyAttempt } from './claims.mjs';
 import { migrate } from './migrate.mjs';
 const client = new pg.Client({connectionString:process.env.DATABASE_URL});
 await client.connect();
@@ -17,17 +17,17 @@ try {
  const dir = await mkdtemp(join(tmpdir(),'apiary-migration-'));
  try {
   await cp(new URL('./migrations/',import.meta.url),dir,{recursive:true});
-  await writeFile(join(dir,'003_failure.sql'),'CREATE TABLE rollback_probe (id int); SELECT nonexistent_function();');
+  await writeFile(join(dir,'004_failure.sql'),'CREATE TABLE rollback_probe (id int); SELECT nonexistent_function();');
   await assert.rejects(migrate(client,pathToFileURL(dir+'/')));
   assert.equal((await client.query("SELECT to_regclass('public.rollback_probe') AS relation")).rows[0].relation,null);
-  assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,2);
+  assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,3);
   await writeFile(join(dir,'001_core.sql'),'SELECT 1;');
   await assert.rejects(migrate(client,pathToFileURL(dir+'/')), /checksum mismatch/);
  } finally { await rm(dir,{recursive:true,force:true}); }
- assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,2);
+ assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,3);
  await client.query('CREATE ROLE apiary_spike_app NOLOGIN NOSUPERUSER NOBYPASSRLS');
  await client.query('GRANT USAGE ON SCHEMA public TO apiary_spike_app');
- await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON organisations, projects, agents, tasks, attempts, evidence, task_claims TO apiary_spike_app');
+ await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON organisations, projects, agents, tasks, attempts, evidence, task_claims, task_dependencies, verifications TO apiary_spike_app');
  const a=randomUUID(), b=randomUUID(), project=randomUUID();
  await client.query('BEGIN');
  await client.query('SET LOCAL ROLE apiary_spike_app');
@@ -63,10 +63,27 @@ try {
   const second={...input,...await claimTask(worker,input)};
   assert.equal(BigInt(second.generation),BigInt(first.generation)+1n);
   assert.equal(await finishAttempt(client,first,'succeeded'),false);
+  assert.equal(await recordEvidence(client,first,'test',{passed:true}),false);
+  assert.equal(await recordEvidence(worker,second,'test',{passed:true}),true);
   assert.equal(await finishAttempt(worker,second,'succeeded'),true);
   await client.query('RESET ROLE');
   assert.equal((await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2',[a,taskId])).rows[0].status,'blocked');
   assert.equal((await client.query('SELECT status FROM attempts WHERE organisation_id=$1 AND id=$2',[a,first.id])).rows[0].status,'interrupted');
+  const verifierId=randomUUID(), dependent=randomUUID();
+  await client.query('INSERT INTO agents VALUES ($1,$2,$3)',[a,verifierId,'Verifier']);
+  await client.query('INSERT INTO tasks (organisation_id,id,project_id,title,max_attempts) VALUES ($1,$2,$3,$4,1)',[a,dependent,project,'Dependent']);
+  await client.query('INSERT INTO task_dependencies VALUES ($1,$2,$3)',[a,dependent,taskId]);
+  await client.query('SET ROLE apiary_spike_app');
+  const dep={organisationId:a,taskId:dependent,agentId};
+  assert.equal(await claimTask(client,dep),null);
+  const decision={organisationId:a,taskId,id:second.id,accepted:true,rationale:'Test evidence reviewed'};
+  assert.equal(await verifyAttempt(client,{...decision,verifierId:agentId}),false);
+  assert.equal(await verifyAttempt(client,{...decision,verifierId}),true);
+  const third={...dep,...await claimTask(client,dep)};
+  assert.equal(await finishAttempt(client,third,'succeeded'),true);
+  assert.equal(await verifyAttempt(client,{...decision,taskId:dependent,id:third.id,verifierId}),false);
+  assert.equal(await verifyAttempt(client,{...decision,taskId:dependent,id:third.id,verifierId,accepted:false}),true);
+  assert.equal(await claimTask(client,dep),null);
  } finally {await worker.end();}
  console.log('Migration, tenant isolation, concurrent claims, recovery and fencing passed');
 } finally { await client.end(); }

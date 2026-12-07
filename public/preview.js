@@ -18,6 +18,16 @@ function action(id,fn){$(id).onclick=async()=>{if($(id).disabled)return;$(id).di
 async function agents(){const list=await api('agents'+(boardId?'?board='+encodeURIComponent(boardId):''));$('agents').replaceChildren(...list.map(a=>new Option(a.label,a.id)));return list;}
 function taskContext(){if(!task)throw Error('Create a task first');return task}
 async function status(){const state=await api('status',taskContext());claim=state?.attempts?.[0]||null;return state}
+async function reviewRetry(){
+ if(!boardId)return null;
+ const current=await status();
+ const attempt=current.attempts?.[0],job=current.schedules?.[0];
+ const attemptId=['failed','interrupted'].includes(attempt?.status)?attempt.id:null;
+ const scheduleId=job?.state==='interrupted'?job.id:null;
+ if(!attemptId&&!scheduleId)return null;
+ if(!confirm('Review the previous failed or interrupted execution and confirm that it is safe to retry after checking external effects.'))throw Error('Retry cancelled');
+ return {attemptId,scheduleId};
+}
 function context(){if(!task||!claim?.id)throw Error('Acquire a claim first');return {...task,...claim}}
 api('health').then(x=>$('health').textContent='PostgreSQL connected: '+x.database).catch(e=>$('health').textContent=e.message);
 agents().catch(e=>$('result').textContent=e.message);
@@ -30,7 +40,7 @@ action('seed',async()=>{
  if(linked.preferredAgent){await agents();if([...$('agents').options].some(o=>o.value===linked.preferredAgent))$('agents').value=linked.preferredAgent;}
  return linked;
 });
-action('run',async()=>{if(!$('agents').value)throw Error('Configure an agent in Apiary first');const state=await api('run',{...taskContext(),realAgentId:$('agents').value});claim=state.attempts[0];return state});
+action('run',async()=>{if(!$('agents').value)throw Error('Configure an agent in Apiary first');const state=await api('run',{...taskContext(),realAgentId:$('agents').value,retryReview:await reviewRetry()});claim=state.attempts[0];return state});
 action('status',status);
 action('claim',async()=>{claim=await api('claim',taskContext());return claim});
 action('evidence',()=>api('evidence',{...context(),kind:'manual-demo',payload:{sample:true}}));
@@ -52,7 +62,7 @@ action('artifact-set',async()=>{
 action('schedule-set',async()=>{
  const date=new Date($('schedule-time').value);
  if(!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw Error('Choose a future execution time');
- const job=await api('schedule',{...taskContext(),realAgentId:$('agents').value,dueAt:date.toISOString()});
+ const job=await api('schedule',{...taskContext(),realAgentId:$('agents').value,dueAt:date.toISOString(),retryReview:await reviewRetry()});
  if(!job)throw Error('Schedule not created; task may already have an active schedule or incompatible worker');
  return scheduleHistory();
 });

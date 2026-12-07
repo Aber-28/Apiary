@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {Connections} from '../src/connections.js';
+import {Health} from '../src/health.js';
 
 test('explicit connection checks are separate from configuration readiness',async()=>{
  const store={data:{settings:{}},save(){}};
@@ -33,4 +34,26 @@ test('explicit connection checks are separate from configuration readiness',asyn
  assert.equal((await con.view('codex')).readiness.status,'untested');
  con.update('codex',{apiKey:''});
  assert.equal((await con.view('codex')).readiness.status,'missing');
+});
+
+test('passive health reports recent explicit provider failures without a provider request',()=>{
+ const now=Date.now();
+ const store={data:{settings:{}},file:'/nonexistent/apiary-state.json',save(){}};
+ const connections=new Connections(store);
+ const health=new Health({store,connections,infra:{items:[]},vault:{exists:false},backups:{config:{enabled:true},status:{}}});
+ connections.checks.codex={ok:false,at:now-1000,category:'limit'};
+ let warnings=health.evaluate(now);
+ assert.ok(warnings.some(x=>x.id==='provider-check-codex'&&x.level==='warn'));
+ connections.checks.claude={ok:false,at:now-500,category:'auth'};
+ warnings=health.evaluate(now);
+ assert.ok(warnings.some(x=>x.id==='provider-check-claude'&&x.level==='err'));
+ health.authFail.claude={at:now-250,msg:'internal diagnostic'};
+ warnings=health.evaluate(now);
+ assert.ok(warnings.some(x=>x.id==='login-claude'));
+ assert.ok(!warnings.some(x=>x.id==='provider-check-claude'));
+ connections.checks.claude={ok:true,at:now};
+ assert.ok(!health.evaluate(now).some(x=>x.id==='login-claude'));
+ assert.ok(!health.evaluate(now+25*3600000).some(x=>x.id.startsWith('provider-check-')));
+ connections.update('codex',{method:'api',apiKey:'fixture'});
+ assert.ok(!health.evaluate(now).some(x=>x.id==='provider-check-codex'));
 });

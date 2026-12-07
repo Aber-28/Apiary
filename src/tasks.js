@@ -17,6 +17,7 @@ export class Tasks {
   assertLegacy(id) {
     const t=this.get(id);
     if(t.postgresLink) throw err(409,'This task is managed by PostgreSQL. Open its PostgreSQL execution and review page.');
+    if(this.children(t).some(child=>child.postgresLink))throw err(409,'This parent has managed subtasks. Activate the parent in PostgreSQL before executing or editing it.');
     return t;
   }
   // Internal projection only. Never invoke legacy completion or unblock callbacks.

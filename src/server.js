@@ -8,7 +8,7 @@ import * as gmail from './gmail.js';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync, existsSync } from 'node:fs';
 import { CONNECTION_IDS } from './connections.js';
 import { github } from './github.js';
 import { localRepos, inspect as inspectRepo } from './repomap.js';
@@ -1043,6 +1043,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
 }
 
 export async function main(links = []) {
+  if(existsSync(path.join(HOME,'recovery-hold')))throw Error('Recovery hold is active; review the restored installation before enabling Apiary');
   if (!LOOPBACK.has(HOST) && !TOKEN && !new Auth(path.join(HOME, 'auth.json')).exists) {
     console.error('Refusing to listen on a non-local address without APIARY_TOKEN set or a sign-in account (apiary user set <name>).');
     process.exit(1);

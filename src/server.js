@@ -84,9 +84,22 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
     res.end(JSON.stringify(body));
   };
   const readBody = (req, max = 1e6) => new Promise((resolve, reject) => {
-    let s = '';
-    req.on('data', (d) => { s += d; if (s.length > max) reject(Object.assign(new Error('Body too large'), { status: 413 })); });
-    req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch { reject(Object.assign(new Error('Bad JSON'), { status: 400 })); } });
+    let chunks = [], bytes = 0, failed = false;
+    const fail = (message, status) => { if (failed) return; failed = true; chunks = []; reject(Object.assign(new Error(message), { status })); };
+    if (Number(req.headers['content-length']) > max) fail('Body too large', 413);
+    req.on('data', (d) => {
+      if (failed) return;
+      bytes += d.length;
+      if (bytes > max) return fail('Body too large', 413);
+      chunks.push(d);
+    });
+    req.on('error', () => fail('Request interrupted', 400));
+    req.on('aborted', () => fail('Request interrupted', 400));
+    req.on('end', () => {
+      if (failed) return;
+      try { resolve(bytes ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
+      catch { fail('Bad JSON', 400); }
+    });
   });
 
   // Compare in constant time so the token cannot be guessed from response timing.

@@ -20,6 +20,12 @@ QUARANTINE = """
 BEGIN;
 UPDATE execution_schedule SET state='interrupted', finished_at=clock_timestamp(),
  lease_token=NULL, lease_until=NULL WHERE state IN ('queued','leased');
+DO $ BEGIN
+ IF to_regclass('public.recurrence_rules') IS NOT NULL THEN
+  UPDATE recurrence_rules SET enabled=false WHERE enabled;
+  UPDATE recurrence_occurrences SET state='cancelled' WHERE state='reserved';
+ END IF;
+END $;
 COMMIT;
 """
 
@@ -105,7 +111,7 @@ def main():
             running = sum(row["status"] == "running" for row in restored["tasks"])
             print(json.dumps({"backup_commit": info["commit"], "counts": counts,
                 "schedule_states": schedules, "running_tasks": running}, indent=2))
-            print("Queued and leased schedules will be marked interrupted, never automatically replayed.")
+            print("Queued and leased schedules will be marked interrupted, never automatically replayed. Recurring definitions will be paused and unpublished reservations cancelled if present.")
             print("Running attempts remain unchanged and require explicit expired-lease reconciliation.")
             print("Review all restored credentials, integrations, meetings, reports, project paths and external effects.")
             print("Ensure the original VM is offline or isolated. Activation does not disable other integration timers on later normal startup.")

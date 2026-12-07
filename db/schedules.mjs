@@ -18,18 +18,19 @@ export async function scheduleExecution(client,{organisationId,taskId,workerId,d
   return r.rows[0]||null;
  });
 }
-export async function leaseDueExecution(client,{organisationId,leaseMs=60000}){
+export async function leaseDueExecution(client,{organisationId,leaseMs=60000,excludeIds=[]}){
+ if(!Array.isArray(excludeIds)||excludeIds.length>20)throw Error('Invalid schedule exclusions');
  if(!Number.isSafeInteger(leaseMs)||leaseMs<1000||leaseMs>3600000)throw Error('Invalid schedule lease duration');
  return scoped(client,organisationId,async()=>{
   const r=await client.query(`WITH candidate AS (
     SELECT s.id FROM execution_schedule s JOIN tasks t ON t.organisation_id=s.organisation_id AND t.id=s.task_id
-    WHERE s.organisation_id=$1 AND s.state='queued' AND s.due_at<=clock_timestamp() AND t.status='todo'
+    WHERE s.organisation_id=$1 AND s.state='queued' AND s.due_at<=clock_timestamp() AND t.status='todo' AND NOT (s.id=ANY($4::uuid[]))
     AND NOT EXISTS (SELECT 1 FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id
       WHERE d.organisation_id=s.organisation_id AND d.task_id=s.task_id AND p.status<>'done')
     ORDER BY s.due_at,s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED
    )
    UPDATE execution_schedule s SET state='leased',lease_token=$2,lease_until=clock_timestamp()+$3::bigint*interval '1 millisecond'
-   FROM candidate WHERE s.organisation_id=$1 AND s.id=candidate.id RETURNING s.*`,[organisationId,randomUUID(),leaseMs]);
+   FROM candidate WHERE s.organisation_id=$1 AND s.id=candidate.id RETURNING s.*`,[organisationId,randomUUID(),leaseMs,excludeIds]);
   return r.rows[0]||null;
  });
 }
@@ -92,4 +93,11 @@ export async function approveDelegation(client,{organisationId,taskId,id,targetT
   const result=await client.query("INSERT INTO execution_schedule (organisation_id,id,task_id,worker_id,due_at) VALUES ($1,$2,$3,$4,clock_timestamp()) ON CONFLICT DO NOTHING RETURNING *",[organisationId,id,targetTaskId,targetWorkerId]);
   return result.rows[0]||null;
  });
+}
+
+ // Stop permanently unauthorised work without invoking its former worker.
+export async function interruptSchedule(client,{organisationId,id,leaseToken}){
+ return scoped(client,organisationId,async()=>!!(await client.query(
+  "UPDATE execution_schedule SET state='interrupted',finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE organisation_id=$1 AND id=$2 AND state='leased' AND lease_token=$3 AND lease_until>clock_timestamp()",
+  [organisationId,id,leaseToken])).rowCount);
 }

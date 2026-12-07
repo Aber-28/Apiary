@@ -146,7 +146,8 @@ const claudeCli = {
     } finally { cfg?.cleanup(); }
     const { code, stderr } = runResult;
     if (isError) throw new Error(final || 'Claude reported an error');
-    if (final == null && code !== 0) throw new Error(stderr.trim() || `claude exited with code ${code}`);
+    if (code !== 0) throw new Error(stderr.trim() || `claude exited with code ${code}`);
+    if (typeof final !== 'string') throw new Error('Claude stream ended without a final result');
     return { text: (final ?? streamed).trim(), sessionId, usage };
   },
 };
@@ -168,7 +169,7 @@ const codexCli = {
     if (agent.model) flags.push('-m', agent.model);
     for (const f of images) flags.push('-i', f.path);
     const args = [...(agent.sessionId ? ['-c', `sandbox_mode="${mode}"`] : []), ...codexSecretFlags(env), ...(agent.sessionId ? ['exec', 'resume', agent.sessionId, ...flags, '-'] : ['exec', ...flags, '-'])];
-    let sessionId = agent.sessionId, last = '', err = null, usage = null;
+    let sessionId = agent.sessionId, last = '', err = null, usage = null, completed = false, failed = false;
     const { code, stderr } = await runProc('codex', args, {
       cwd: agent.cwd, input, signal, env,
       onLine: (line) => {
@@ -181,14 +182,13 @@ const codexCli = {
           onActivity(`Running: ${String(it.command).slice(0, 80)}`); onLog(`$ ${clip(String(it.command), 300)}`);
         } else if (ev.type === 'item.completed' && it?.type === 'command_execution') {
           logOutput(onLog, it.aggregated_output);
-        } else if (ev.type === 'turn.completed' && ev.usage) usage = { input: Math.max(0, (ev.usage.input_tokens || 0) - (ev.usage.cached_input_tokens || 0)), output: ev.usage.output_tokens || 0 };
-        else if (ev.type === 'turn.completed' && ev.usage) usage = { input: Math.max(0, (ev.usage.input_tokens || 0) - (ev.usage.cached_input_tokens || 0)), output: ev.usage.output_tokens || 0 };
-        else if (ev.type === 'turn.failed') err = ev.error?.message || 'Codex turn failed';
+        } else if (ev.type === 'turn.completed') { completed = true; if(ev.usage) usage = { input: Math.max(0, (ev.usage.input_tokens || 0) - (ev.usage.cached_input_tokens || 0)), output: ev.usage.output_tokens || 0 }; }
+        else if (ev.type === 'turn.failed') { failed = true; err = ev.error?.message || 'Codex turn failed'; }
         else if (ev.type === 'error') err = ev.message || err;
       },
     });
-    if (err && !last) throw new Error(err);
-    if (!last && code !== 0) throw new Error(stderr.trim() || `codex exited with code ${code}`);
+    if (failed || code !== 0) throw new Error(err || stderr.trim() || `codex exited with code ${code}`);
+    if (!completed) throw new Error(err || 'Codex stream ended without turn completion');
     return { text: last.trim(), sessionId, usage };
   },
 };
@@ -219,15 +219,17 @@ const claudeApi = {
     });
     if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const log = lineLogger(onLog);
-    let text = '', uin = 0, uout = 0;
+    let text = '', uin = 0, uout = 0, stopped = false, stopReason = null;
     for await (const data of sseData(res)) {
       let ev; try { ev = JSON.parse(data); } catch { continue; }
       if (ev.type === 'message_start') uin = (ev.message?.usage?.input_tokens || 0) + (ev.message?.usage?.cache_creation_input_tokens || 0);
-      else if (ev.type === 'message_delta' && ev.usage?.output_tokens) uout = ev.usage.output_tokens;
+      else if (ev.type === 'message_delta') { if (ev.usage?.output_tokens) uout = ev.usage.output_tokens; if(ev.delta?.stop_reason) stopReason=ev.delta.stop_reason; }
+      else if(ev.type==='message_stop') stopped=true;
       if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') { text += ev.delta.text; onText(ev.delta.text); log.push(ev.delta.text); }
       else if (ev.type === 'error') throw new Error(ev.error?.message || 'Anthropic API error');
     }
     log.flush();
+    if(!stopped || !['end_turn','stop_sequence'].includes(stopReason)) throw new Error('Anthropic stream did not complete normally' + (stopReason ? ': '+stopReason : ''));
     return { text: text.trim(), sessionId: null, usage: uin || uout ? { input: uin, output: uout } : null };
   },
 };
@@ -245,15 +247,18 @@ const codexApi = {
     });
     if (!res.ok) throw new Error(`OpenAI API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const log = lineLogger(onLog);
-    let text = '', usage = null;
+    let text = '', usage = null, done = false, finishReason = null;
     for await (const data of sseData(res)) {
-      if (data === '[DONE]') break;
+      if (data === '[DONE]') { done=true; break; }
       let ev; try { ev = JSON.parse(data); } catch { continue; }
+      if(ev.error) throw new Error(ev.error.message || 'OpenAI stream error');
       if (ev.usage) usage = { input: ev.usage.prompt_tokens || 0, output: ev.usage.completion_tokens || 0 };
+      if(ev.choices?.[0]?.finish_reason) finishReason=ev.choices[0].finish_reason;
       const d = ev.choices?.[0]?.delta?.content;
       if (d) { text += d; onText(d); log.push(d); }
     }
     log.flush();
+    if(!done || finishReason!=='stop') throw new Error('OpenAI stream did not complete normally' + (finishReason ? ': '+finishReason : ''));
     return { text: text.trim(), sessionId: null, usage };
   },
 };
@@ -420,6 +425,8 @@ export const providers = {
       signal: AbortSignal.timeout(90000),
       onText: (t) => { text += t; }, onActivity: () => {}, onLog: () => {},
     });
-    return (res.text || text || '(empty reply)').trim();
+    const reply=String(res.text || text || '').trim();
+    if(!reply) throw new Error('Provider returned an empty connection-test reply');
+    return reply;
   },
 };

@@ -51,7 +51,7 @@ try {
  assert.equal(failedState.attempts[0].status,'failed');
  assert.notEqual(failedState.task.status,'done');
  assert.ok(!failedState.evidence.some(e=>e.kind==='agent-report'));
- assert.equal(await call('/api/preview/verify',{...failedLink,id:failedState.attempts[0].id,accepted:true,rationale:'Cannot accept a failed turn'}),false);
+ await call('/api/preview/verify',{...failedLink,id:failedState.attempts[0].id,accepted:true,rationale:'Cannot accept a failed turn'},409);
  const retriedState=await call('/api/preview/run',{...failedLink,realAgentId:agent.id});
  assert.equal(retriedState.task.status,'blocked');
  assert.equal(retriedState.attempts.length,2);

@@ -212,13 +212,14 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   const scheduledJobs=new Set();
   const maxScheduledWorkers=3;
   async function schedulerTick(){
-    if(!preview||schedulerBusy||scheduledJobs.size>=maxScheduledWorkers)return;
+    if(!preview||schedulerBusy)return;
     schedulerBusy=true;
     try{
       const organisations=[...new Set(engine.tasks.list.filter(t=>t.postgresLink&&t.postgresStatus!=='pending').map(t=>t.postgresLink.organisationId))];
       const {workerIdentity}=await import('../db/preview.mjs');
       for(const organisationId of organisations){
-        await preview.dispatch('reapSchedules',{organisationId});
+        const interrupted=await preview.dispatch('reapSchedules',{organisationId});
+        for(const taskId of interrupted){const t=managed({taskId});if(t&&t.postgresLink.organisationId===organisationId)engine.emit('event',{type:'task',taskId:t.id});}
         const excludeIds=[];
         for(let i=0;i<16&&scheduledJobs.size<maxScheduledWorkers;i++){
           const job=await preview.dispatch('leaseSchedule',{organisationId,excludeIds});

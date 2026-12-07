@@ -14,6 +14,7 @@ for cmd in flock git tar sha256sum realpath docker; do command -v "$cmd" >/dev/n
 for f in db-mode db-url db-password state.json install.lock; do
  [ -f "$DATA/$f" ] && [ ! -L "$DATA/$f" ] && [ -O "$DATA/$f" ] || die "Missing or unsafe configuration: $f"
 done
+[ ! -e "$DATA/recovery-hold" ] && [ ! -L "$DATA/recovery-hold" ] || die "Recovery hold is active; finish and review restoration first"
 exec 9<>"$DATA/install.lock"
 flock -n 9 || die "Stop Apiary and any installer first; backup requires exclusive access"
 [ "$(cat "$DATA/db-mode")" = local ] || die "External PostgreSQL is not supported by this backup command; use a coordinated offline VM and external database backup"

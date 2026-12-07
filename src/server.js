@@ -66,7 +66,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   engine.backups.version = VERSION;
   const clients = new Set();
   const projectionQueues=new Map();
-  const managed=(b)=>engine.tasks.list.find(t=>t.postgresLink&&(t.postgresLink.organisationId===b.organisationId||t.postgresLink.taskId===b.taskId));
+  const managed=(b)=>engine.tasks.list.find(t=>t.postgresLink?.taskId===b.taskId);
+  const managedOrganisation=b=>engine.tasks.list.some(t=>t.postgresLink?.organisationId===b.organisationId);
   const canonicalUuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
   async function projectTask(t) {
     const previous=projectionQueues.get(t.id)||Promise.resolve();
@@ -297,25 +298,27 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if(typeof b.legacyTaskId!=='string') return json(res,400,{error:'Choose an existing board task'});
           const t=engine.tasks.get(b.legacyTaskId);
           const settings=engine.store.data.settings;
+          const eligible=()=>engine.tasks.all[t.id]===t&&['todo','backburner'].includes(t.status)&&t.source==='human'&&!t.parent&&!t.project&&!t.ref&&!engine.tasks.children(t).length&&!t.images?.length;
           if(!t.postgresLink){
-            if(!['todo','backburner'].includes(t.status)||t.source!=='human'||t.parent||t.project||t.ref||engine.tasks.waitsFor(t).length||t.images?.length)
-              return json(res,409,{error:'Managed preview supports standalone, not-started human tasks without images or prerequisites'});
+            if(!eligible())return json(res,409,{error:'Managed preview supports standalone, not-started human tasks without images or subtasks'});
             if(!settings.previewNamespace)settings.previewNamespace=randomBytes(16).toString('hex');
-            // New managed namespace: old independent simulation copies must not confer verified completion.
-            const input={namespace:settings.previewNamespace+':managed-v1',legacyTaskId:t.id};
-            // Recheck synchronously after the await: another request may have started or linked this task.
-            const link=await preview.dispatch('boardRef',input);
+            const namespace=settings.previewNamespace+':managed-v2';
+            const link=await preview.dispatch('boardRef',{namespace,legacyTaskId:t.id});
             if(!t.postgresLink){
-              if(engine.tasks.all[t.id]!==t||!['todo','backburner'].includes(t.status)||t.parent||t.project||t.ref||engine.tasks.waitsFor(t).length||t.images?.length)
-                return json(res,409,{error:'Source task changed; reopen it'});
+              if(!eligible())return json(res,409,{error:'Source task changed; reopen it'});
+              const dependencies=engine.tasks.waitsFor(t).map(id=>engine.tasks.all[id]);
+              if(dependencies.some(d=>!d?.postgresLink||d.postgresLink.organisationId!==link.organisationId||d.postgresStatus==='pending'))
+                return json(res,409,{error:'Enable PostgreSQL management on all prerequisites first. Older separately managed tasks are not supported as prerequisites.'});
               t.postgresLink=link;t.postgresStatus='pending';
+              t.postgresNamespace=namespace;
+              t.postgresPrerequisites=dependencies.map(d=>d.postgresLink.taskId).sort();
               t.postgresSnapshot=[t.code+' '+t.title,t.notes].filter(Boolean).join('\n\n');
             }
           }
-          // Persist the guard before creating any executable database record.
+          // Guard and immutable prerequisite list must survive before the DB record is executable.
           engine.store.flush();
           if(t.postgresStatus==='pending'){
-            await preview.dispatch('seedBoard',{namespace:settings.previewNamespace+':managed-v1',legacyTaskId:t.id,title:t.postgresSnapshot});
+            await preview.dispatch('seedBoard',{namespace:t.postgresNamespace||settings.previewNamespace+':managed-v1',legacyTaskId:t.id,title:t.postgresSnapshot,prerequisiteIds:t.postgresPrerequisites||[]});
           }
           const state=await projectTask(t);
           if(!state)return json(res,503,{error:'Managed task initialization incomplete; reopen to retry'});
@@ -325,6 +328,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           let b=await readBody(req);
           if(!canonicalUuid(b.organisationId)||!canonicalUuid(b.taskId))return json(res,400,{error:'Invalid task identity'});
           const linked=managed(b);
+          if(!linked&&managedOrganisation(b))return json(res,409,{error:'Task identity mismatch'});
           if(linked){
             if(b.organisationId!==linked.postgresLink.organisationId||b.taskId!==linked.postgresLink.taskId)return json(res,409,{error:'Task identity mismatch'});
             b={...linked.postgresLink,realAgentId:b.realAgentId};
@@ -334,8 +338,10 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if (engine.chains.get(agent.id) && agent.status==='working') return json(res,409,{error:'Agent is busy'});
           const state=await preview.dispatch('status',b);
           if (!state) return json(res,404,{error:'Task not found'});
+          if(state.dependencies?.some(d=>d.status!=='done'))return json(res,409,{error:'Waiting for independently verified prerequisites'});
+          if(linked&&state.task.status==='running')return json(res,409,{error:'Reconcile the expired execution before retrying'});
           const claim=await preview.dispatch('claim',b);
-          if (!claim) return json(res,409,{error:'Task is not available'});
+          if (!claim) {if(linked)await projectTask(linked);return json(res,409,{error:'Task is not available'});}
           const ctx={...b,...claim};
           let lost=false, renewing=Promise.resolve();
           const timer=setInterval(()=>{renewing=renewing.then(async()=>{if(!await preview.dispatch('renew',ctx))lost=true;}).catch(()=>{lost=true;});},15000);
@@ -361,15 +367,21 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             return json(res,500,{error:'Agent execution failed; inspect agent logs'});
           } finally {clearInterval(timer);if(linked)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
         }
-        if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify','status'].includes(operation)) {
+        if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify','status','recover'].includes(operation)) {
           try {
             let b=await readBody(req);
             if(operation!=='seed'&&(!canonicalUuid(b.organisationId)||!canonicalUuid(b.taskId)))return json(res,400,{error:'Invalid task identity'});
             const linked=managed(b);
+            if(!linked&&managedOrganisation(b))return json(res,409,{error:'Task identity mismatch'});
             if(linked){
               if(b.organisationId!==linked.postgresLink.organisationId||b.taskId!==linked.postgresLink.taskId)return json(res,409,{error:'Task identity mismatch'});
-              if(!['status','verify'].includes(operation))return json(res,409,{error:'Manual execution is disabled for managed tasks'});
+              if(!['status','verify','recover'].includes(operation))return json(res,409,{error:'Manual execution is disabled for managed tasks'});
               if(operation==='status')return json(res,200,{result:await projectTask(linked)});
+              if(operation==='recover'){
+                const result=await preview.dispatch('recover',linked.postgresLink);
+                await projectTask(linked);
+                return json(res,200,{result});
+              }
               const state=await projectTask(linked);
               if(!state||!state.evidence.some(e=>e.attempt_id===b.id&&e.kind==='agent-report'))return json(res,409,{error:'A real execution report is required for review'});
               b={...linked.postgresLink,id:b.id,accepted:b.accepted,rationale:b.rationale};

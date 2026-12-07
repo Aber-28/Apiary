@@ -45,6 +45,7 @@ jobs:
           git switch --detach HEAD
           git branch -f Gpt-branch HEAD
           export APIARY_PREVIEW_REPO="$PWD"
+          export APIARY_PREVIEW_COMMIT="$(git rev-parse HEAD)"
           if [ "$MODE" = external ]; then
             export APIARY_PREVIEW_DATABASE_URL=postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview
           fi
@@ -60,4 +61,5 @@ jobs:
             sleep 1
           done
           test "$ready" = 1
+          test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$APIARY_PREVIEW_COMMIT"
           node db/preview-smoke.mjs

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 const base=process.env.PREVIEW_BASE||'http://127.0.0.1:7790';
 async function call(path,body,expected=200,method=body===undefined?'GET':'POST'){
  const res=await fetch(base+path,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -211,7 +212,73 @@ try {
  await call('/api/preview/run',{...delegateLink,realAgentId:project.id},400);
  console.log('Retry-safe scoped planned delegation and project completion passed');
  console.log('Project-scoped managed subtasks and actual worker identity passed');
- if(process.env.PREVIEW_RESTART_RECORD)writeFileSync(process.env.PREVIEW_RESTART_RECORD,JSON.stringify({id:board.id,link:left.link,agentId:agent.id}));
+ // Deterministic artifact check with actual workspace bytes, not report text.
+ const artifactProject=await call('/api/agents',{name:'DP5 artifact project',provider:'mock'},201);
+ const artifactTask=await call('/api/tasks',{title:'dp5-artifact-fixture',project:artifactProject.id,assignee:artifactProject.id},201);
+ const artifactLink=(await call('/api/preview/board',{legacyTaskId:artifactTask.id})).link;
+ await page.goto(base+'/preview.html?board='+artifactTask.id);
+ await click('seed',()=>document.querySelector('#result').textContent.includes('"sourceCode"'));
+ await page.waitForFunction(()=>document.querySelector('#agents').options.length>0);
+ await page.selectOption('#agents',artifactProject.id);
+ await page.fill('#artifact-path','dp5-artifact.txt');
+ const digest=createHash('sha256').update('Apiary verified artifact\n').digest('hex');
+ await page.fill('#artifact-hash',digest);
+ page.once('dialog',d=>d.accept());
+ await click('artifact-set',()=>document.querySelector('#result').textContent.includes('"expectedSha256"'));
+ await click('run',()=>document.querySelector('#result').textContent.includes('"independent-artifact"'));
+ const artifactState=await call('/api/preview/status',artifactLink);
+ assert.equal(artifactState.task.status,'done');
+ assert.ok(artifactState.evidence.some(e=>e.kind==='independent-artifact'&&e.payload.accepted));
+ assert.equal((await call('/api/tasks/'+artifactTask.id)).postgresStatus,'done');
+ const mismatch=await call('/api/tasks',{title:'dp5-artifact-fixture mismatch',project:artifactProject.id},201);
+ const mismatchLink=(await call('/api/preview/board',{legacyTaskId:mismatch.id})).link;
+ assert.equal(await call('/api/preview/artifactContract',{...mismatchLink,realAgentId:artifactProject.id,relativePath:'dp5-artifact.txt',expectedSha256:'0'.repeat(64)}),true);
+ const mismatchState=await call('/api/preview/run',{...mismatchLink,realAgentId:artifactProject.id});
+ assert.notEqual(mismatchState.task.status,'done');
+ assert.ok(mismatchState.evidence.some(e=>e.kind==='independent-artifact'&&!e.payload.accepted));
+ assert.equal(await call('/api/preview/verify',{...mismatchLink,id:mismatchState.attempts[0].id,accepted:true,rationale:'Cannot bypass mismatch'}),false);
+ console.log('DP5 actual artifact hash match and mismatch passed');
+ // Agent requests a bounded, preplanned delegation and waits for human approval.
+ const team=await call('/api/teams',{name:'DP5 test team',lead:{name:'Lead',role:'Lead',provider:'mock'},members:[{name:'Specialist',role:'Specialist',provider:'mock',consult:false}]},201);
+ const delegationProject=await call('/api/agents',{name:'DP5 delegation project',provider:'mock',team:team.id},201);
+ const sourceTask=await call('/api/tasks',{title:'dp5-delegation-fixture',project:delegationProject.id},201);
+ const targetTask=await call('/api/tasks',{title:'DP5 delegated work',project:delegationProject.id},201);
+ const sourceLink=(await call('/api/preview/board',{legacyTaskId:sourceTask.id})).link;
+ const targetLink=(await call('/api/preview/board',{legacyTaskId:targetTask.id})).link;
+ const origin=await call('/api/preview/run',{...sourceLink,realAgentId:delegationProject.id});
+ assert.equal(origin.task.status,'blocked');
+ const proposal=origin.evidence.find(e=>e.kind==='managed-delegation')?.payload;
+ assert.equal(proposal?.targetTaskId,targetLink.taskId);
+ assert.equal((await call('/api/preview/status',targetLink)).attempts.length,0);
+ assert.equal(await call('/api/preview/verify',{...sourceLink,id:origin.attempts[0].id,accepted:true,rationale:'Too early'}),false);
+ await page.goto(base+'/preview.html?board='+sourceTask.id);
+ await click('seed',()=>document.querySelector('#result').textContent.includes('"sourceCode"'));
+ page.once('dialog',d=>d.accept());
+ await click('delegate-approve',()=>document.querySelector('#result').textContent.includes('"due_at"'));
+ const approval=await call('/api/preview/approveDelegation',{...sourceLink,id:origin.attempts[0].id});
+ assert.equal(approval.id,origin.attempts[0].id);
+ let targetState;
+ for(let i=0;i<60;i++){
+  targetState=await call('/api/preview/status',targetLink);
+  if(targetState.task.status==='blocked')break;
+  await new Promise(r=>setTimeout(r,500));
+ }
+ assert.equal(targetState.task.status,'blocked');
+ assert.equal(targetState.attempts.length,1);
+ assert.equal(targetState.attempts[0].agent_id,proposal.targetWorkerId);
+ assert.equal(await call('/api/preview/verify',{...sourceLink,id:origin.attempts[0].id,accepted:true,rationale:'Target still needs review'}),false);
+ assert.equal(await call('/api/preview/verify',{...targetLink,id:targetState.attempts[0].id,accepted:true,rationale:'Independently reviewed delegated output'}),true);
+ assert.equal(await call('/api/preview/verify',{...sourceLink,id:origin.attempts[0].id,accepted:true,rationale:'Verified delegated work and source'}),true);
+ console.log('DP5 controlled agent-to-agent delegation and one-time scheduled execution passed');
+ // A future intent remains queued through the process stop/restart.
+ const scheduled=await call('/api/tasks',{title:'DP5 restart schedule fixture'},201);
+ const scheduledLink=(await call('/api/preview/board',{legacyTaskId:scheduled.id})).link;
+ const dueAt=new Date(Date.now()+25000).toISOString();
+ const schedule=await call('/api/preview/schedule',{...scheduledLink,realAgentId:agent.id,dueAt});
+ assert.ok(schedule);assert.equal(schedule.state,'queued');
+ await call('/api/preview/run',{...scheduledLink,realAgentId:agent.id},409);
+ assert.equal((await call('/api/preview/status',scheduledLink)).attempts.length,0);
+ if(process.env.PREVIEW_RESTART_RECORD)writeFileSync(process.env.PREVIEW_RESTART_RECORD,JSON.stringify({id:board.id,link:left.link,agentId:agent.id,scheduledLink,scheduleId:schedule.id}));
  assert.deepEqual(errors,[]);
  console.log('Installed preview HTTP, browser and mock agent execution passed');
 }finally{await browser.close();}

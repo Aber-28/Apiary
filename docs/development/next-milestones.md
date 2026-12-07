@@ -20,7 +20,7 @@ Release gate for a single exact commit:
 - Record exact commit and job links; do not approve based on mock reports or a partial pass.
 - Document external PostgreSQL recovery, encryption and external workspace limitations. Do not claim production readiness.
 
-## DP8: real-world agent operation — next priority
+## DP8: approved; real-world acceptance in progress
 
 Use the approved pin on a disposable Ubuntu VM or a backed-up test VM. Do not use the unapproved recovery candidate for real accounts. Keep the existing DNS and HTTPS proxy configuration separate. Check actual provider availability in Connections; CI uses mocks and does not prove a live provider works.
 
@@ -42,11 +42,15 @@ git -C "$HOME/.local/share/apiary-preview" rev-parse HEAD
 
 Use the configured port if different. These checks do not restart services, modify data or verify end-to-end execution. Service commands only apply if service mode was selected. Do not share logs containing secrets.
 
-## DP9: recurring autonomous tasks
+## DP9: recurring autonomous tasks — final release validation
 
-Design proposal, not implemented. Start with daily and weekly recurrence in an explicit timezone; each occurrence creates a new managed task and a unique durable execution intent. Never reopen or overwrite a verified historical task. A stable recurrence identity and occurrence timestamp provide an idempotency key. Persist the cursor and intent atomically; use existing task claims, worker authorization and independent verification. Define DST behavior, pause/resume, cancellation, missed-run handling and an explicit no-backlog default. Do not allow recurrence to create overlapping work for the same template by default. Quarantine recurring definitions on restored environments until explicitly reviewed. An operator must be able to see the next due time and the independent history of each run.
+Implemented, including recurring UI, scheduler integration, persistent history and recovery quarantine. The following original design remains the acceptance baseline. Start with daily and weekly recurrence in an explicit timezone; each occurrence creates a new managed task and a unique durable execution intent. Never reopen or overwrite a verified historical task. A stable recurrence identity and occurrence timestamp provide an idempotency key. Persist the cursor and intent atomically; use existing task claims, worker authorization and independent verification. Define DST behavior, pause/resume, cancellation, missed-run handling and an explicit no-backlog default. Do not allow recurrence to create overlapping work for the same template by default. Quarantine recurring definitions on restored environments until explicitly reviewed. An operator must be able to see the next due time and the independent history of each run.
 
 Acceptance: crash/restart between creation and dispatch, competing scheduler ticks, missed executions, daylight-saving transitions, worker retirement, pause/resume, quota limits, verification failures and recovery quarantine. Test with deterministic fixtures before real integrations.
+
+## Current release gate (DP9)
+
+Exact frozen candidate: `05876ee6ce2194383fb732f91547e331bb4c0cde`. [Application CI](https://github.com/Aber-28/Apiary/actions/runs/47937173535), [PostgreSQL CI](https://github.com/Aber-28/Apiary/actions/runs/47937173534), [installed preview](https://github.com/Aber-28/Apiary/actions/runs/47937173560). PostgreSQL and browser tests have passed; remaining jobs must complete before approval. Earlier candidates passed the complete installed recurrence/restart/recovery workflow and the onboarding redraw regression. DP8 remains approved pending the exact candidate results. The operator's real Codex quickCheck succeeded; real managed deliverables, Claude, actual VM reboot and operator acceptance remain outstanding. Do not equate fixture tests with live execution. Pause feature development until the release gate is resolved.
 
 ## Beta milestone
 

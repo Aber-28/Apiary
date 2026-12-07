@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { retryReviewMatches } from './retry-review.mjs';
 
 // Dedicated connected client; trusted service supplies organisation context.
 async function scoped(client,organisationId,fn){
@@ -9,11 +10,12 @@ async function scoped(client,organisationId,fn){
   await client.query('COMMIT');return result;
  }catch(e){await client.query('ROLLBACK');throw e;}
 }
-export async function scheduleExecution(client,{organisationId,taskId,workerId,dueAt,id=randomUUID()}){
+export async function scheduleExecution(client,{organisationId,taskId,workerId,dueAt,id=randomUUID(),retryReview}){
  if(typeof dueAt!=='string'||!Number.isFinite(Date.parse(dueAt))||!/(Z|[+-]\d\d:\d\d)$/i.test(dueAt))throw Error('An offset-aware due date is required');
  return scoped(client,organisationId,async()=>{
   const task=(await client.query('SELECT status,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,taskId])).rows[0];
   if(task?.status!=='todo'||(task.artifact_contract&&task.artifact_contract.workerId!==workerId))return null;
+  if(!(await retryReviewMatches(client,[organisationId,taskId],retryReview)))return null;
   const r=await client.query("INSERT INTO execution_schedule (organisation_id,id,task_id,worker_id,due_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING *",[organisationId,id,taskId,workerId,dueAt]);
   return r.rows[0]||null;
  });

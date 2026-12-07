@@ -62,7 +62,7 @@ const TOKEN = process.env.APIARY_TOKEN || '';
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const EXTRA_HOSTS = new Set((process.env.APIARY_ALLOWED_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean));
 
-export function createServer(engine, { updater = null, restart = () => {}, auth = new Auth(path.join(HOME, 'auth.json')) } = {}) {
+export function createServer(engine, { updater = null, restart = () => {}, preview = null, auth = new Auth(path.join(HOME, 'auth.json')) } = {}) {
   engine.backups.version = VERSION;
   const clients = new Set();
   const resetGate = new ResetGate();
@@ -265,6 +265,16 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
         return res.end(im.buf);
       }
       if (url.pathname === '/api/refs' && req.method === 'GET') return json(res, 200, { refs: engine.refs(), ips: engine.infraIps() });
+      if (url.pathname.startsWith('/api/preview/')) {
+        if (!preview) return json(res,404,{error:'PostgreSQL preview disabled'});
+        const operation=url.pathname.slice('/api/preview/'.length);
+        if (operation==='health' && req.method==='GET') return json(res,200,await preview.dispatch(operation));
+        if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify'].includes(operation)) {
+          try { return json(res,200,{result:await preview.dispatch(operation,await readBody(req))}); }
+          catch(e){ return json(res,e.status||400,{error:'Preview operation failed'}); }
+        }
+        return json(res,404,{error:'Unknown preview operation'});
+      }
       if (url.pathname === '/api/tasks' && req.method === 'GET') return json(res, 200, { tasks: engine.tasksView(), counts: engine.tasks.counts() });
       if ((r = m(/^\/api\/tasks\/([\w-]+)\/cancel$/)) && req.method === 'POST') return json(res, 200, engine.cancelTask(r[1]));
       if (url.pathname === '/api/tasks' && req.method === 'POST') return json(res, 201, engine.createTask(await readBody(req)));
@@ -703,13 +713,14 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
   });
 }
 
-export function main(links = []) {
+export async function main(links = []) {
   if (!LOOPBACK.has(HOST) && !TOKEN && !new Auth(path.join(HOME, 'auth.json')).exists) {
     console.error('Refusing to listen on a non-local address without APIARY_TOKEN set or a sign-in account (apiary user set <name>).');
     process.exit(1);
   }
   // the AI tools are installed for this user in ~/.local/bin; make sure a service finds them too
   { const bin = path.join(os.homedir(), '.local', 'bin'), parts = (process.env.PATH || '').split(path.delimiter); if (!parts.includes(bin)) process.env.PATH = [...parts, bin].filter(Boolean).join(path.delimiter); }
+  const preview = process.env.APIARY_PREVIEW_DATABASE_URL ? await (await import('../db/preview.mjs')).openPreview(process.env.APIARY_PREVIEW_DATABASE_URL) : null;
   const store = new Store();
   const engine = new Engine(store);
   if (!engine.available.length) console.warn('No AI connected yet. Open the web UI > Connections, or install the `claude` / `codex` CLI.');
@@ -729,7 +740,7 @@ export function main(links = []) {
     spawn('sh', ['-c', 'sleep 1; exec "$@"', 'sh', process.execPath, ...process.argv.slice(1)], { detached: true, stdio: 'ignore', env: process.env, cwd: process.cwd() }).unref();
     setTimeout(() => process.exit(0), 200);
   };
-  const server = createServer(engine, { updater, restart });
+  const server = createServer(engine, { updater, restart, preview });
   setInterval(() => engine.tickMeetings().catch(() => {}), 60000).unref();
   setInterval(() => briefTick(engine).catch(() => {}), 60000).unref();   // the morning brief, once a day at the chosen time
   setTimeout(() => engine.telegram.poll(), 3000).unref();

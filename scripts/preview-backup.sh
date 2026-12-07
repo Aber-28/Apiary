@@ -20,7 +20,6 @@ flock -n 9 || die "Stop Apiary and any installer first; backup requires exclusiv
 PW=$(cat "$DATA/db-password")
 [[ "$PW" =~ ^[a-f0-9]{48}$ ]] || die "Unexpected local database password format"
 [ "$(cat "$DATA/db-url")" = "postgresql://postgres:$PW@127.0.0.1:55432/apiary_preview" ] || die "Saved database does not match the installer-managed local database"
-unset PW
 DEST=$(realpath -e -- "$1") || die "Backup destination must already exist"
 [ -d "$DEST" ] && [ -w "$DEST" ] && [ -O "$DEST" ] || die "Choose a writable directory owned by the installing user"
 DATA_REAL=$(realpath -e "$DATA")
@@ -36,6 +35,8 @@ mount=$("${DOCKER[@]}" inspect -f '{{range .Mounts}}{{if eq .Destination "/var/l
 [ "$mount" = apiary-preview-db ] || die "Database volume mismatch"
 [ "$("${DOCKER[@]}" port apiary-preview-db 5432/tcp)" = '127.0.0.1:55432' ] || die "Database port mapping mismatch"
 [ "$("${DOCKER[@]}" inspect -f '{{.State.Running}}' apiary-preview-db)" = true ] || die "Start the dedicated database container, but leave Apiary stopped"
+"${DOCKER[@]}" exec -i -u postgres apiary-preview-db sh -c 'IFS= read -r expected; [ "$expected" = "$POSTGRES_PASSWORD" ]' <<<"$PW" || die "Container credentials do not match the saved preview database"
+unset PW
 PIN=$(git -C "$DIR" rev-parse HEAD)
 [[ "$PIN" =~ ^[a-f0-9]{40}$ ]] || die "Invalid installed commit"
 [ -z "$(git -C "$DIR" status --porcelain --untracked-files=no)" ] || die "Modified preview checkout; record and back up your changes separately"

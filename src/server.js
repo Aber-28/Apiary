@@ -483,6 +483,8 @@ export function createServer(engine, { updater = null, restart = () => {}, auth 
         if (req.method === 'DELETE') { engine.deleteFile(r[1], rel); return json(res, 200, { ok: true }); }
       }
       if (req.method === 'GET' && url.pathname === '/api/name-themes') return json(res, 200, engine.nameThemes());
+      if (req.method === 'POST' && url.pathname === '/api/name-themes') return json(res, 200, await engine.namingRound(await readBody(req)));
+      if (req.method === 'POST' && url.pathname === '/api/starter-profiles') return json(res, 200, await engine.starterProfiles(await readBody(req)));
       if (req.method === 'POST' && url.pathname === '/api/names/suggest') return json(res, 200, await engine.suggestNames(await readBody(req)));
       if (req.method === 'POST' && url.pathname === '/api/interview') return json(res, 200, await engine.interview(await readBody(req)));
       if (req.method === 'POST' && url.pathname === '/api/org') return json(res, 201, await engine.createOrg(await readBody(req)));

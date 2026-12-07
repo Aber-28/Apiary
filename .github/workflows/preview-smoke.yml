@@ -85,3 +85,46 @@ jobs:
           test "$ready" = 1
           node db/preview-restart-smoke.mjs
           if [ "$MODE" = external ]; then python3 db/preview-guided-smoke.py; fi
+  clean-ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: preview-test-only
+          POSTGRES_DB: apiary_preview
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bootstrap minimal Ubuntu 24.04
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach HEAD
+          git branch -f Gpt-branch HEAD
+          export APIARY_PREVIEW_COMMIT="$(git rev-parse HEAD)"
+          docker run --rm --network host -v "$PWD:/source:ro" \
+            -e APIARY_PREVIEW_COMMIT -e APIARY_PREVIEW_REPO=/source \
+            -e APIARY_PREVIEW_DATABASE_URL=postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview \
+            ubuntu:24.04 bash -c '
+              set -euo pipefail
+              apt-get update -qq
+              apt-get install -y --no-install-recommends sudo ca-certificates
+              uid=$(stat -c %u /source)
+              test "$uid" -ne 0
+              name=$(getent passwd "$uid" | cut -d: -f1 || true)
+              if [ -z "$name" ]; then name=previewtest; useradd -m -s /bin/bash -u "$uid" "$name"; fi
+              printf "%s ALL=(ALL) NOPASSWD:ALL\n" "$name" >/etc/sudoers.d/preview-test
+              chmod 440 /etc/sudoers.d/preview-test
+              home=$(getent passwd "$name" | cut -d: -f6)
+              mkdir -p "$home"; chown "$name" "$home"
+              runuser -u "$name" -- env HOME="$home" bash /source/db/preview-clean-ubuntu.sh
+            '

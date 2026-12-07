@@ -27,6 +27,7 @@ export function managedTaskPanel({h,api,onChange}) {
  const interrupted=()=>!activeSchedule()&&state?.schedules?.[0]?.state==='interrupted';
  const failedAttempt=()=>['failed','interrupted'].includes(state?.attempts?.[0]?.status);
  const retryNeedsReview=()=>interrupted()||failedAttempt();
+ const retryReview=()=>retryNeedsReview()?{attemptId:failedAttempt()?state.attempts[0].id:null,scheduleId:interrupted()?state.schedules[0].id:null}:null;
  const failureLabels={auth:'The provider could not authenticate. Check Connections and sign in again.',limit:'The provider reported a usage or quota limit. Check available quota before retrying.',stuck:'The provider stopped responding. Inspect the worker before retrying.',transient:'The provider connection failed. Check connectivity before retrying.',other:'The provider stopped with an error. Inspect the agent log.',unknown:'Execution stopped with an unclassified error. Inspect the agent log.'};
  const canAccept=()=>loaded&&!busy&&!!rationale.value.trim()&&(!state?.delegation||state.delegation.verified)&&(!state?.task?.artifact_contract||state.evidence.some(e=>e.attempt_id===state.attempts[0]?.id&&e.kind==='independent-artifact'&&e.payload.accepted));
  const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
@@ -105,7 +106,7 @@ export function managedTaskPanel({h,api,onChange}) {
   task={...task,postgresLink:linked.link,postgresStatus:linked.state.task.status};state=linked.state;
  });};
  refresh.onclick=()=>act(async()=>{if(task.postgresStatus==='pending')await post('board',{legacyTaskId:task.id});});
- run.onclick=()=>{if(retryNeedsReview()&&!confirm('The previous execution or schedule failed or was interrupted. Have you checked for external side effects and confirmed it is safe to start new work?'))return;act(async()=>{state=await post('run',{...context(),realAgentId:worker.value});});};
+ run.onclick=()=>{if(retryNeedsReview()&&!confirm('The previous execution or schedule failed or was interrupted. Have you checked for external side effects and confirmed it is safe to start new work?'))return;act(async()=>{state=await post('run',{...context(),realAgentId:worker.value,retryReview:retryReview()});});};
  recover.onclick=()=>act(async()=>{if(!await post('recover',context()))throw Error('The lease has not expired or execution is no longer running. Refresh and check.');});
  const review=accepted=>act(async()=>{
   const id=state?.attempts?.[0]?.id,notes=rationale.value.trim();
@@ -121,7 +122,7 @@ export function managedTaskPanel({h,api,onChange}) {
  schedule.onclick=()=>{if(retryNeedsReview()&&!confirm('The previous execution or schedule failed or was interrupted. Have you checked external effects and confirmed it is safe to schedule new work?'))return;act(async()=>{
   const date=new Date(due.value);
   if(!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw Error('Choose a future execution time.');
-  if(!await post('schedule',{...context(),realAgentId:worker.value,dueAt:date.toISOString()}))throw Error('Could not schedule this task. Refresh and check its execution state.');
+  if(!await post('schedule',{...context(),realAgentId:worker.value,dueAt:date.toISOString(),retryReview:retryReview()}))throw Error('Could not schedule this task. Refresh and check its execution state.');
   due.value='';editBase=null;
  });};
  reschedule.onclick=()=>act(async()=>{

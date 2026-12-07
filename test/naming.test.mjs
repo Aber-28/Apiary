@@ -32,4 +32,21 @@ await check('the wizard asks about names before the CEO, then offers suggestions
   assert.ok(ask > 0 && ceo > ask, 'the naming question comes before the CEO name');
   assert.match(src, /Suggest names/); assert.match(src, /Suggest the names again/); assert.match(src, /separated by commas/);
 });
+await check('naming rounds return 20 choices and allow completion', async () => {
+  const r = (await call('/api/name-themes','POST',{answers:[]})).body;
+  assert.equal(r.choices.length,20); assert.equal(new Set(r.choices).size,20);
+});
+await check('starter profiles preserve CEO-only and selected workforce', async () => {
+  const only = (await call('/api/starter-profiles','POST',{roles:[],titles:['Greek mythology']})).body;
+  assert.equal(only.ceo.title,'CEO'); assert.equal(only.team.length,0);
+  const starter = (await call('/api/starter-profiles','POST',{roles:['research','networking','marketing'],titles:['Films']})).body;
+  assert.equal(starter.team.length,3);
+  assert.deepEqual(starter.team.map(p=>p.department),['research','networking','marketing']);
+  assert.ok(starter.team.every(p=>p.name && p.role && p.instructions.includes('Guardrails:')));
+  assert.equal(new Set([starter.ceo,...starter.team].map(p=>p.name.toLowerCase())).size,4);
+});
+await check('interview can finish explicitly and preserves CEO-only choice', async () => {
+  const r = (await call('/api/interview','POST',{answers:[],ceoName:'Atlas',workforce:[],finish:true})).body;
+  assert.equal(r.done,true); assert.equal(r.team.length,0); assert.equal(r.suggestedCeoName,'Atlas');
+});
 console.log('naming checks passed'); done();

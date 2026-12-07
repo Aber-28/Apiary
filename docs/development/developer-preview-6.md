@@ -40,3 +40,20 @@ The [DP5 installation guide](developer-preview-5.md) describes the retained FQDN
 - The recovery candidate's [application](https://github.com/Aber-28/Apiary/actions/runs/47899964418) and [installed-preview](https://github.com/Aber-28/Apiary/actions/runs/47899960492) workflows report startup_failure with no jobs. This is not a test result; the cause is unconfirmed.
 - Data protection candidate `5819e3dc27d35f5feb22e07fe46cc506890686a5` additionally blocks legacy file-only export, import, backup generation/download and in-app factory reset in preview mode. The normal application is unaffected. Browser pages explain the restriction; automatic legacy backup ticks are skipped. Existing backup files are not deleted. Tests cover both API and UI guards. CI runs had not appeared when checked.
 - The pinned DP6 installation remains the approved personal-test release. **Do not use the legacy in-app backup, export/import or factory reset on the approved DP6 pin:** they omit PostgreSQL-managed records. Stop Apiary, take a coordinated VM backup (including local Docker storage), and separately back up any external PostgreSQL database before upgrading. An integrated PostgreSQL-aware backup/restore facility is still outstanding. The confirmed disposable-VM reset script, installer, FQDN and systemd service are unchanged. Recurring schedules, actual host reboot and live provider validation remain outstanding.
+
+## Offline PostgreSQL-aware backup candidate
+
+Candidate `19fc006a92984895cbe786802fc06be95e127aab` adds [scripts/preview-backup.sh](../../scripts/preview-backup.sh). This is **not yet an approved release**. It supports the installer-managed system Docker database only, not rootless Docker or external PostgreSQL. It verifies the local volume, port, stored database URL and container credentials. The normal application/installer must be stopped; the script takes the same exclusive installation lock and leaves Apiary stopped. It does not modify the source database.
+
+Once the candidate has passed CI and been installed, run as the installing Ubuntu user:
+
+```bash
+systemctl --user stop apiary-preview.service
+mkdir -p "$HOME/apiary-backups"
+bash "$HOME/.local/share/apiary-preview/scripts/preview-backup.sh" "$HOME/apiary-backups"
+systemctl --user start apiary-preview.service
+```
+
+For foreground mode, stop with Ctrl+C instead, then restart using the pinned installer. Keep the dedicated database container running during backup. The output is a new private directory containing a custom-format PostgreSQL dump, an archive of the preview state directory, archive inventories, a commit/time manifest and SHA-256 checksums. The backup includes confidential files and credentials, potentially including vault keys; it is **not encrypted**. Store it on protected/encrypted storage and copy it off the VM. Files outside the preview state directory (external project workspaces, host configuration, proxy, provider CLI sign-ins and unrelated databases) are not included. The installed commit must remain available for recovery.
+
+The script checks archive readability, expected tables and checksums; these checks are not a complete restoration test. The installed Docker CI now tests the active-server lock, rejects recursive destinations, checks private permissions and byte-identical local state, then restores the database dump into a **fresh separate test database** and checks completed tasks, attempts and dispatched schedules. A guided restore to an actual VM is not implemented. Do not overwrite or reset the original database based solely on a successful archive check. Use a stopped VM backup and separate external database backup until this feature is approved.

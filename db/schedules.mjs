@@ -74,8 +74,8 @@ export async function cancelScheduledExecution(client,{organisationId,id}){
  // Service-only recovery: never retry a dispatch with an unknown outcome.
 export async function reapSchedules(client,{organisationId}){
  return scoped(client,organisationId,async()=>{
-  const result=await client.query("UPDATE execution_schedule SET state='interrupted',finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE organisation_id=$1 AND state='leased' AND lease_until<=clock_timestamp()",[organisationId]);
-  return result.rowCount;
+  const result=await client.query("UPDATE execution_schedule SET state='interrupted',finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE organisation_id=$1 AND state='leased' AND lease_until<=clock_timestamp() RETURNING task_id",[organisationId]);
+  return result.rows.map(row=>row.task_id);
  });
 }
 // A lease can be released only before a claim is acquired. The atomic claim

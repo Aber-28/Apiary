@@ -65,8 +65,11 @@ def validate_bundle(source, stage):
         dest = stage / name
         shutil.copyfile(source / name, dest)
         os.chmod(dest, 0o600)
+        digestor = hashlib.sha256()
         with dest.open("rb") as stream:
-            actual = hashlib.file_digest(stream, "sha256").hexdigest()
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digestor.update(block)
+        actual = digestor.hexdigest()
         require(actual == digest, "Checksum mismatch: " + name)
     require((stage / "manifest.txt").stat().st_size <= 4096, "Unexpected manifest size")
     manifest = {}
@@ -176,7 +179,8 @@ def main():
             with (stage / "database.dump").open("rb") as dump:
                 command(docker + ["exec", "-i", "-u", "postgres", name,
                     "pg_restore", "--exit-on-error", "--no-owner", "--no-acl",
-                    "-h", "127.0.0.1", "-d", "apiary_recovery"], stdin=dump)
+                    "-h", "127.0.0.1", "-d", "apiary_recovery"], stdin=dump,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             result = command(docker + ["exec", "-u", "postgres", name,
                 "psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
                 "-d", "apiary_recovery", "-c", SQL], capture_output=True, text=True)

@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { claimTask, renewClaim, finishAttempt, recordEvidence, verifyAttempt, recoverExpired } from './claims.mjs';
 import { migrate } from './migrate.mjs';
+import { openPreview } from './preview.mjs';
 const client = new pg.Client({connectionString:process.env.DATABASE_URL});
 await client.connect();
 try {
@@ -105,5 +106,31 @@ try {
   assert.equal((await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2',[a,recoverId])).rows[0].status,'failed');
   assert.equal((await client.query("SELECT count(*)::int AS n FROM attempts WHERE organisation_id=$1 AND task_id=$2 AND status='interrupted'",[a,recoverId])).rows[0].n,2);
  } finally {await worker.end();}
+ // Exercise the real pooled dispatcher, including concurrent transactions and reads.
+ const preview=await openPreview(process.env.DATABASE_URL);
+ try{
+  const namespace=randomUUID()+':managed-v2';
+  const base={namespace,legacyTaskId:'prerequisite',title:'Prerequisite'};
+  const prerequisite=await preview.dispatch('seedBoard',base);
+  const dependent=await preview.dispatch('seedBoard',{namespace,legacyTaskId:'dependent',title:'Dependent',prerequisiteIds:[prerequisite.taskId]});
+  assert.equal(prerequisite.organisationId,dependent.organisationId);
+  assert.notEqual(prerequisite.taskId,dependent.taskId);
+  await assert.rejects(preview.dispatch('seedBoard',{...base,prerequisiteIds:[dependent.taskId]}),/cannot be changed/);
+  await assert.rejects(preview.dispatch('seedBoard',{namespace,legacyTaskId:'missing-prerequisite',prerequisiteIds:[randomUUID()]}),{code:'23503'});
+  assert.equal(await preview.dispatch('claim',dependent),null);
+  const settled=await Promise.all([preview.dispatch('claim',prerequisite),preview.dispatch('claim',prerequisite),...Array.from({length:8},()=>preview.dispatch('status',dependent))]);
+  const claims=settled.slice(0,2).filter(Boolean);
+  assert.equal(claims.length,1);
+  for(const view of settled.slice(2))assert.equal(view.dependencies[0].status!=='done',true);
+  const live={...prerequisite,...claims[0]};
+  assert.equal(await preview.dispatch('recover',live),false);
+  assert.equal(await preview.dispatch('evidence',{...live,kind:'test',payload:{passed:true}}),true);
+  assert.equal(await preview.dispatch('finish',{...live,outcome:'succeeded'}),true);
+  assert.equal(await preview.dispatch('claim',dependent),null);
+  assert.equal(await preview.dispatch('verify',{...live,accepted:true,rationale:'Independent check'}),true);
+  assert.equal((await preview.dispatch('status',dependent)).dependencies[0].status,'done');
+  assert.ok(await preview.dispatch('claim',dependent));
+  console.log('Pooled dispatcher concurrency and immutable managed dependencies passed');
+ }finally{await preview.close();}
  console.log('Migration, tenant isolation, concurrent claims, recovery and fencing passed');
 } finally { await client.end(); }

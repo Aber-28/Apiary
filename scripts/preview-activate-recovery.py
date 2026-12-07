@@ -89,6 +89,10 @@ def main():
                 "psql", "-w", "-XAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
                 "-d", "apiary_preview", "-c", sql])
         schedule_sql = "SELECT coalesce(json_object_agg(state,n),'{}'::json) FROM (SELECT state,count(*) n FROM execution_schedule GROUP BY state) s"
+        def recurrence_counts():
+            if query("SELECT to_regclass('public.recurrence_rules') IS NOT NULL") != "t":
+                return {"enabled": 0, "reserved": 0}
+            return json.loads(query("SELECT json_build_object('enabled',(SELECT count(*) FROM recurrence_rules WHERE enabled),'reserved',(SELECT count(*) FROM recurrence_occurrences WHERE state='reserved'))"))
         command(docker + ["start", "apiary-preview-db"], stdout=subprocess.DEVNULL)
         confirmed = False
         try:
@@ -108,9 +112,10 @@ def main():
             restored = json.loads(query(check.SQL))
             counts = check.verify_records(state, restored)
             schedules = json.loads(query(schedule_sql))
+            recurrence_before = recurrence_counts()
             running = sum(row["status"] == "running" for row in restored["tasks"])
             print(json.dumps({"backup_commit": info["commit"], "counts": counts,
-                "schedule_states": schedules, "running_tasks": running}, indent=2))
+                "schedule_states": schedules, "recurrences": recurrence_before, "running_tasks": running}, indent=2))
             print("Queued and leased schedules will be marked interrupted, never automatically replayed. Recurring definitions will be paused and unpublished reservations cancelled if present.")
             print("Running attempts remain unchanged and require explicit expired-lease reconciliation.")
             print("Review all restored credentials, integrations, meetings, reports, project paths and external effects.")
@@ -122,11 +127,15 @@ def main():
             after = json.loads(query(schedule_sql))
             require(not after.get("queued") and not after.get("leased"),
                     "Active schedules remain; recovery hold retained")
+            recurrence_after = recurrence_counts()
+            require(not recurrence_after['enabled'] and not recurrence_after['reserved'],
+                    'Active recurring definitions or reservations remain; recovery hold retained')
             # Verify task identities and history again after quarantine.
             check.verify_records(state, json.loads(query(check.SQL)))
             receipt = {"status": "reviewed-recovery", "backup_commit": info["commit"],
                 "restore_id": info["restore_id"], "schedule_states_before": schedules,
-                "schedule_states_after": after, "running_tasks": running}
+                "schedule_states_after": after, "recurrences_before": recurrence_before,
+                "recurrences_after": recurrence_after, "running_tasks": running}
             confirmed = True
         finally:
             command(docker + ["stop", "apiary-preview-db"], stdout=subprocess.DEVNULL)

@@ -696,3 +696,6 @@ label.f{gap:3px;margin-bottom:9px}
 .chat-head h1{font-size:14px}
 .who{padding:5px 10px;margin:5px 0}
 .wiz-card{margin-bottom:10px}
+
+/* Managed task controls must not override the HTML hidden attribute with flex display. */
+[aria-label="PostgreSQL execution"][hidden], [aria-label="PostgreSQL execution"] [hidden], .task-main > [hidden] { display: none !important; }

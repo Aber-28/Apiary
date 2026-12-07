@@ -62,3 +62,13 @@ action('schedule-cancel',async()=>{
  if(!await api('cancelSchedule',{...taskContext(),id}))throw Error('Schedule is no longer queued');
  return scheduleHistory();
 });
+
+action('delegate-approve',async()=>{
+ const state=await status();
+ const proposal=state.evidence.find(e=>e.attempt_id===claim?.id&&e.kind==='managed-delegation')?.payload;
+ if(!proposal)throw Error('No current delegation proposal');
+ if(!confirm('Approve delegation of '+proposal.targetTitle+' to the proposed project worker?'))return;
+ const result=await api('approveDelegation',{...taskContext(),id:claim.id});
+ if(!result)throw Error('Delegation could not be approved');
+ return result;
+});

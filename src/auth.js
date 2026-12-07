@@ -89,6 +89,13 @@ export class Auth {
   }
   async verify(password) { this._load(); if (!this.exists) return false; return this._ok(this.data.username, password); }
 
+  // Single-owner containment: logout invalidates all signed browser sessions.
+  revokeSessions(value) {
+    if (!this.validCookie(value)) return false;
+    this.data.secret = randomBytes(32).toString('base64');
+    this._save();
+    return true;
+  }
   cookie() {
     this._load();
     const exp = Date.now() + DAYS * 864e5, mac = createHmac('sha256', Buffer.from(this.data.secret, 'base64')).update(`${this.data.username}.${exp}`).digest('base64url');
@@ -97,7 +104,8 @@ export class Auth {
   validCookie(value) {
     this._load();
     if (!this.data?.secret || typeof value !== 'string') return false;
-    const [exp, mac] = value.split('.');
+    const [exp, mac, ...rest] = value.split('.');
+    if (rest.length || !/^[A-Za-z0-9_-]{43}$/.test(mac || '')) return false;
     if (!/^\d{10,16}$/.test(exp || '') || Number(exp) < Date.now() || !mac) return false;
     const want = createHmac('sha256', Buffer.from(this.data.secret, 'base64')).update(`${this.data.username}.${exp}`).digest('base64url');
     return mac.length === want.length && timingSafeEqual(Buffer.from(mac), Buffer.from(want));

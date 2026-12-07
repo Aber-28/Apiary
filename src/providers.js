@@ -292,6 +292,10 @@ const mock = {
       else out = JSON.stringify({ done: true, overview: 'They run a home network and a website.', team: /network|server/i.test(prompt)
         ? [{ title: 'Network Engineer', department: 'networking', role: 'Looks after the network', reason: 'They run a home network' }, { title: 'Security Engineer', department: 'security', role: 'Reviews risk', reason: 'Network changes need review' }]
         : [{ title: 'Web Developer', department: 'engineering', role: 'Builds the site', reason: 'They run a website' }, { title: 'Researcher', department: 'research', role: 'Finds facts', reason: 'Decisions need facts' }] });
+    } else if (prompt.includes('dp6-parallel-fixture')) {
+      onActivity('Running controlled concurrency fixture');
+      await sleep(4500);
+      out='Finished the scheduled concurrency test fixture.';
     } else if (prompt.includes('dp5-artifact-fixture')&&agent.cwd) {
       writeFileSync(path.join(agent.cwd,'dp5-artifact.txt'),'Apiary verified artifact\n');
       out='Created the deterministic test artifact.';

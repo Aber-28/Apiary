@@ -505,7 +505,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           return json(res,200,{result:{link:t.postgresLink,state,sourceCode:t.code,preferredAgent:t.assignee?.id||null}});
         }
         if(req.method==='POST'&&operation==='run')return await runPreview(await readBody(req),(status,data)=>json(res,status,data));
-        if(req.method==='POST'&&['artifactContract','schedule','listSchedules','cancelSchedule','approveDelegation'].includes(operation)){
+        if(req.method==='POST'&&['artifactContract','schedule','reschedule','listSchedules','cancelSchedule','approveDelegation'].includes(operation)){
           const b=await readBody(req);
           const t=managed(b);
           if(!t||b.organisationId!==t.postgresLink.organisationId)return json(res,404,{error:'Managed task not found'});
@@ -523,6 +523,13 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             return json(res,200,{result});
           }
           if(operation==='listSchedules')return json(res,200,{result:await preview.dispatch(operation,link)});
+          if(operation==='reschedule'){
+            if(!canonicalUuid(b.id)||typeof b.expectedDueAt!=='string'||typeof b.dueAt!=='string'||!Number.isFinite(Date.parse(b.expectedDueAt))||!Number.isFinite(Date.parse(b.dueAt))||!/(Z|[+-]\d\d:\d\d)$/i.test(b.expectedDueAt)||!/(Z|[+-]\d\d:\d\d)$/i.test(b.dueAt)||Date.parse(b.dueAt)<=Date.now())return json(res,400,{error:'Choose a valid future execution time and current schedule'});
+            const result=await preview.dispatch('reschedule',{...link,id:b.id,expectedDueAt:b.expectedDueAt,dueAt:b.dueAt});
+            if(!result)return json(res,409,{error:'Schedule changed or is no longer queued; refresh before retrying'});
+            engine.emit('event',{type:'task',taskId:t.id});
+            return json(res,200,{result});
+          }
           if(operation==='cancelSchedule'){
             const history=await preview.dispatch('listSchedules',link);
             if(!history.some(s=>s.id===b.id))return json(res,404,{error:'Schedule not found'});

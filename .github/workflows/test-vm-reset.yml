@@ -1,0 +1,17 @@
+name: Test VM reset
+on:
+  push:
+    branches: [Gpt-branch]
+    paths: ['reset-test-vm.sh','db/reset-test-vm-smoke.py','.github/workflows/test-vm-reset.yml']
+permissions:
+  contents: read
+jobs:
+  scoped-reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash -n reset-test-vm.sh
+      - run: python3 db/reset-test-vm-smoke.py

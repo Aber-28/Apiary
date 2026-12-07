@@ -6,12 +6,19 @@ export async function claimTask(client,{organisationId,taskId,agentId,leaseMs=60
  try {
   await client.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
   const args=[organisationId,taskId];
-  const task=(await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',args)).rows[0];
+  const task=(await client.query('SELECT status,max_attempts FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',args)).rows[0];
   if(!task||!['todo','running'].includes(task.status)) {await client.query('ROLLBACK');return null;}
+  const unmet=await client.query("SELECT 1 FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=$1 AND d.task_id=$2 AND p.status<>'done' LIMIT 1",args);
+  if(unmet.rowCount){await client.query('ROLLBACK');return null;}
   const old=(await client.query('SELECT *, expires_at > clock_timestamp() AS live FROM task_claims WHERE organisation_id=$1 AND task_id=$2',args)).rows[0];
   if(old?.live){await client.query('ROLLBACK');return null;}
   if(old) await client.query("UPDATE attempts SET status='interrupted' WHERE organisation_id=$1 AND id=$2 AND status='running'",[organisationId,old.attempt_id]);
   const generation=(await client.query('SELECT coalesce(max(generation),0)+1 AS generation FROM attempts WHERE organisation_id=$1 AND task_id=$2',args)).rows[0].generation;
+  if(BigInt(generation)>BigInt(task.max_attempts)){
+   await client.query('DELETE FROM task_claims WHERE organisation_id=$1 AND task_id=$2',args);
+   await client.query("UPDATE tasks SET status='failed' WHERE organisation_id=$1 AND id=$2",args);
+   await client.query('COMMIT');return null;
+  }
   const id=randomUUID();
   await client.query("INSERT INTO attempts (organisation_id,id,task_id,agent_id,generation,status) VALUES ($1,$2,$3,$4,$5,'running')",[organisationId,id,taskId,agentId,generation]);
   await client.query("INSERT INTO task_claims VALUES ($1,$2,$3,$4,clock_timestamp()+$5::bigint*interval '1 millisecond') ON CONFLICT (organisation_id,task_id) DO UPDATE SET attempt_id=excluded.attempt_id,generation=excluded.generation,expires_at=excluded.expires_at",[organisationId,taskId,id,generation,leaseMs]);
@@ -45,6 +52,29 @@ export async function finishAttempt(client,claim,outcome) {
  return withClaim(client,claim,async args=>{
   await client.query('UPDATE attempts SET status=$5 WHERE organisation_id=$1 AND task_id=$2 AND id=$3 AND generation=$4',[...args,outcome]);
   await client.query('DELETE FROM task_claims WHERE organisation_id=$1 AND task_id=$2 AND attempt_id=$3 AND generation=$4',args);
-  await client.query('UPDATE tasks SET status=$3 WHERE organisation_id=$1 AND id=$2',[args[0],args[1],outcome==='succeeded'?'blocked':'failed']);
+  await client.query("UPDATE tasks SET status=CASE WHEN $3='succeeded' THEN 'blocked' WHEN max_attempts <= $4::bigint THEN 'failed' ELSE 'todo' END WHERE organisation_id=$1 AND id=$2",[args[0],args[1],outcome,args[3]]);
  });
+}
+
+export async function recordEvidence(client,claim,kind,payload) {
+ if(typeof kind!=='string'||!kind.trim()||payload==null)throw Error('Evidence required');
+ return withClaim(client,claim,args=>client.query('INSERT INTO evidence VALUES ($1,$2,$3,$4,$5::jsonb)',[args[0],randomUUID(),args[2],kind,JSON.stringify(payload)]));
+}
+// Trusted service must authenticate verifier and authorize its role before calling.
+export async function verifyAttempt(client,{organisationId,taskId,id,verifierId,accepted,rationale}) {
+ if(typeof accepted!=='boolean'||typeof rationale!=='string'||!rationale.trim())throw Error('Verification decision and rationale required');
+ await client.query('BEGIN');
+ try {
+  await client.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
+  const task=(await client.query('SELECT status,max_attempts FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,taskId])).rows[0];
+  const attempt=(await client.query('SELECT * FROM attempts WHERE organisation_id=$1 AND task_id=$2 ORDER BY generation DESC LIMIT 1',[organisationId,taskId])).rows[0];
+  if(task?.status!=='blocked'||attempt?.id!==id||attempt.status!=='succeeded'||attempt.agent_id===verifierId){await client.query('ROLLBACK');return false;}
+  const evidence=await client.query('SELECT 1 FROM evidence WHERE organisation_id=$1 AND attempt_id=$2 LIMIT 1',[organisationId,id]);
+  if(accepted&&!evidence.rowCount){await client.query('ROLLBACK');return false;}
+  const unmet=await client.query("SELECT 1 FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=$1 AND d.task_id=$2 AND p.status<>'done' LIMIT 1",[organisationId,taskId]);
+  if(accepted&&unmet.rowCount){await client.query('ROLLBACK');return false;}
+  await client.query('INSERT INTO verifications (organisation_id,attempt_id,verifier_id,accepted,rationale) VALUES ($1,$2,$3,$4,$5)',[organisationId,id,verifierId,accepted,rationale]);
+  await client.query('UPDATE tasks SET status=$3 WHERE organisation_id=$1 AND id=$2',[organisationId,taskId,accepted?'done':BigInt(attempt.generation)>=BigInt(task.max_attempts)?'failed':'todo']);
+  await client.query('COMMIT');return true;
+ }catch(e){await client.query('ROLLBACK');throw e;}
 }

@@ -1,6 +1,11 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { migrate } from './migrate.mjs';
-import { claimTask, renewClaim, recordEvidence, finishAttempt, verifyAttempt, recoverExpired } from './claims.mjs';
+import { claimTask, renewClaim, recordEvidence, finishAttempt, verifyAttempt, recoverExpired, setArtifactContract } from './claims.mjs';
+import { scheduleExecution,leaseDueExecution,cancelScheduledExecution,reapSchedules,releaseSchedule,listSchedules } from './schedules.mjs';
+export function workerIdentity(organisationId,realAgentId){
+ const h=createHash('sha256').update(JSON.stringify([organisationId,'real-worker',realAgentId])).digest('hex');
+ return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
+}
 // Internal single-owner bridge: IDs are stable across retries and server restarts.
 function boardIds(namespace,legacyTaskId,projectKey=null) {
  const uuid=kind=>{
@@ -71,7 +76,7 @@ export async function openPreview(connectionString) {
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try{
      await c.query("SELECT set_config('apiary.organisation_id',$1,true)",[body.organisationId]);
-     const task=(await c.query('SELECT id,title,status,max_attempts,project_id FROM tasks WHERE organisation_id=$1 AND id=$2',[body.organisationId,body.taskId])).rows[0];
+     const task=(await c.query('SELECT id,title,status,max_attempts,project_id,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2',[body.organisationId,body.taskId])).rows[0];
      if(!task){await c.query('ROLLBACK');return null;}
      const attempts=(await c.query('SELECT id,generation,status,agent_id FROM attempts WHERE organisation_id=$1 AND task_id=$2 ORDER BY generation DESC',[body.organisationId,body.taskId])).rows;
      const evidence=(await c.query('SELECT e.attempt_id,e.kind,e.payload FROM evidence e JOIN attempts a ON a.organisation_id=e.organisation_id AND a.id=e.attempt_id WHERE a.organisation_id=$1 AND a.task_id=$2',[body.organisationId,body.taskId])).rows;
@@ -85,8 +90,7 @@ export async function openPreview(connectionString) {
    // the synthetic demonstration worker used by older preview records.
    if(method==='workerRef'){
     const {organisationId,realAgentId,name}=body;
-    const h=createHash('sha256').update(JSON.stringify([organisationId,'real-worker',realAgentId])).digest('hex');
-    const id=h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
+    const id=workerIdentity(organisationId,realAgentId);
     await c.query('BEGIN');
     try{
      await c.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
@@ -94,6 +98,13 @@ export async function openPreview(connectionString) {
      await c.query('COMMIT');return id;
     }catch(e){await c.query('ROLLBACK');throw e;}
    }
+   if(method==='artifactContract')return await setArtifactContract(c,body);
+   if(method==='schedule')return await scheduleExecution(c,body);
+   if(method==='leaseSchedule')return await leaseDueExecution(c,body);
+   if(method==='cancelSchedule')return await cancelScheduledExecution(c,body);
+   if(method==='reapSchedules')return await reapSchedules(c,body);
+   if(method==='releaseSchedule')return await releaseSchedule(c,body);
+   if(method==='listSchedules')return await listSchedules(c,body);
    if(method==='recover')return await recoverExpired(c,body);
    if(method==='claim')return await claimTask(c,body);
    if(method==='renew')return await renewClaim(c,body);

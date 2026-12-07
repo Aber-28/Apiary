@@ -18,6 +18,14 @@ It uses the **Claude Code** and **Codex** logins you already have. There is noth
 
 ## Install
 
+### Managed execution developer preview (DP9)
+
+For PostgreSQL-backed tasks, independent verification, controlled delegation, durable scheduling and recurring work, use the [approved DP9 guided installer](docs/development/developer-preview-9.md#upgrade-from-dp8). The pinned installer uses a separate preview data directory and defaults to port 7790. It can configure LAN access or an existing HTTPS reverse proxy and a systemd user service. It requires local Docker PostgreSQL or an external PostgreSQL instance; the guide handles prerequisites. DP9 is approved for controlled personal testing, not production deployment.
+
+Do not use the legacy installer below to upgrade a managed preview. Back up the VM and PostgreSQL before upgrading. The preview's forward-only migrations require data restoration to downgrade. Managed execution deliberately stops on provider failure and requires explicit review before retrying; the legacy chat handover described elsewhere on this page is not an automatic retry guarantee for managed tasks. The preview's local-database offline recovery and its limitations are documented in the [DP7 recovery guide](docs/development/developer-preview-7.md).
+
+### Legacy standalone installation
+
 Linux with Node.js 20+ and git (the installer can fetch them on Debian/Ubuntu):
 
 ```bash

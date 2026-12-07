@@ -47,7 +47,7 @@ On an isolated test VM only, when no work is active, reboot through your normal 
 
 ## Merge gates
 
-- All exact DP9 runtime jobs passed; additional direct DP8-to-DP9 populated-upgrade coverage is running separately without runtime changes.
+- All 12 exact DP9 runtime jobs passed. The expanded test-only candidate `00afb42fc977c5f52ec1bded7633e6f9f2eaf45f` also passed all 13 jobs, including the direct DP8-to-DP9 upgrade, without changing application runtime. [Expanded CI](https://github.com/Aber-28/Apiary/actions/runs/47937984497). The dedicated scoped and full uninstaller workflow has been added to the release-gate trigger; its new run must pass separately. Do not execute destructive reset on the operator's test VM.
 - Record operator outcomes A–E; unresolved severe issues or untested critical paths block promotion.
 - Review Gpt-branch against main, including dependency/migration, security, release docs and installer entry point. The legacy installer and managed preview installer are intentionally separate today. Decide whether Beta 1 is published as the pinned managed preview or whether to promote the managed installer as the main entry point; the latter needs its own tested change. Do not assume a merge switches installer mode.
 - Require explicit operator approval of the merge. Verify current main and branch SHAs again before opening/merging a release PR; do not overwrite main or force push. Keep the approved pin and pre-upgrade backup available.

@@ -34,6 +34,7 @@ secret() (
 [ "$(id -u)" != 0 ] || die "Run as your normal Ubuntu user, not sudo/root. The installer will request sudo when needed."
 [ "$TTY" = 1 ] || [ "$YES" = 1 ] || die "Use an interactive terminal or explicitly set APIARY_PREVIEW_YES=1 for unattended setup."
 if [ -n "$PIN" ] && ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then die "APIARY_PREVIEW_COMMIT must be a full Git commit SHA"; fi
+[ ! -e "$DATA/recovery-hold" ] && [ ! -L "$DATA/recovery-hold" ] || die "Recovery hold is active; review the restored installation before enabling Apiary"
 say "Apiary Next — guided personal developer preview"
 say "Existing normal Apiary installations and AI credentials will not be removed."
 if [ -e "$DIR" ] || [ -e "$DATA" ]; then

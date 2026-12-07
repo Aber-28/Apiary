@@ -83,7 +83,24 @@ export async function openPreview(connectionString) {
      const verifications=(await c.query('SELECT v.attempt_id,v.accepted,v.rationale,v.verified_at FROM verifications v JOIN attempts a ON a.organisation_id=v.organisation_id AND a.id=v.attempt_id WHERE a.organisation_id=$1 AND a.task_id=$2',[body.organisationId,body.taskId])).rows;
      const dependencies=(await c.query('SELECT p.id,p.title,p.status FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=$1 AND d.task_id=$2 ORDER BY p.id',[body.organisationId,body.taskId])).rows;
      const lease=(await c.query('SELECT expires_at,expires_at<=clock_timestamp() AS expired FROM task_claims WHERE organisation_id=$1 AND task_id=$2',[body.organisationId,body.taskId])).rows[0]||null;
-     await c.query('COMMIT');return {task,attempts,evidence,verifications,dependencies,lease};
+     // A coherent snapshot of the execution, queue and current delegation.
+     const schedules=(await c.query(`SELECT s.id,s.task_id,s.worker_id,a.name AS worker_name,s.due_at,s.state,s.created_at,s.finished_at
+       FROM execution_schedule s JOIN agents a ON a.organisation_id=s.organisation_id AND a.id=s.worker_id
+       WHERE s.organisation_id=$1 AND s.task_id=$2 ORDER BY s.created_at DESC,s.id LIMIT 50`,[body.organisationId,body.taskId])).rows;
+     let delegation=null;
+     const latest=attempts[0];
+     const proposal=evidence.find(e=>e.attempt_id===latest?.id&&e.kind==='managed-delegation')?.payload;
+     if(proposal){
+      const target=(await c.query(`SELECT t.id,t.title,t.status,s.state AS schedule_state,s.worker_id,
+       a.agent_id AS latest_worker,a.status AS latest_attempt_status
+       FROM tasks t LEFT JOIN execution_schedule s ON s.organisation_id=t.organisation_id AND s.task_id=t.id AND s.id=$3
+       LEFT JOIN LATERAL (SELECT agent_id,status FROM attempts WHERE organisation_id=t.organisation_id AND task_id=t.id ORDER BY generation DESC LIMIT 1) a ON TRUE
+       WHERE t.organisation_id=$1 AND t.id=$2 AND t.project_id=$4`,[body.organisationId,proposal.targetTaskId,latest.id,task.project_id])).rows[0];
+      const verified=!!target&&target.status==='done'&&target.schedule_state==='dispatched'&&target.worker_id===proposal.targetWorkerId&&target.latest_worker===proposal.targetWorkerId&&target.latest_attempt_status==='succeeded';
+      delegation={targetTaskId:proposal.targetTaskId,targetRealAgentId:proposal.targetRealAgentId,targetTitle:proposal.targetTitle,targetStatus:target?.status||null,scheduleState:target?.schedule_state||null,verified,
+       canApprove:task.status==='blocked'&&latest.status==='succeeded'&&target?.status==='todo'&&!target.schedule_state};
+     }
+     await c.query('COMMIT');return {task,attempts,evidence,verifications,dependencies,lease,schedules,delegation};
     }catch(e){await c.query('ROLLBACK');throw e;}
    }
    // Internal trusted bridge: persist the actual selected worker identity, not

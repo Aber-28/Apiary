@@ -13,6 +13,9 @@ SPEC.loader.exec_module(verify)
 RESTORE_SPEC = importlib.util.spec_from_file_location('restore_backup', Path(__file__).resolve().parents[1] / 'scripts/preview-restore.py')
 restore = importlib.util.module_from_spec(RESTORE_SPEC)
 RESTORE_SPEC.loader.exec_module(restore)
+ACTIVATE_SPEC = importlib.util.spec_from_file_location('activate_recovery', Path(__file__).resolve().parents[1] / 'scripts/preview-activate-recovery.py')
+activate = importlib.util.module_from_spec(ACTIVATE_SPEC)
+ACTIVATE_SPEC.loader.exec_module(activate)
 ORG = "00000000-0000-4000-8000-000000000001"
 TASK = "00000000-0000-4000-8000-000000000002"
 PROJECT = "00000000-0000-4000-8000-000000000003"
@@ -112,6 +115,22 @@ class RecoveryTests(unittest.TestCase):
         target.mkdir()
         with self.assertRaisesRegex(RuntimeError, "reserved recovery file"):
             restore.extract_state(self.source / "local-state.tar.gz", target)
+
+    def test_activation_rejects_incomplete_hold(self):
+        hold = self.root / "recovery-hold"
+        hold.write_text("INCOMPLETE")
+        with self.assertRaisesRegex(RuntimeError, "Incomplete recovery hold"):
+            activate.read_hold(hold)
+
+    def test_activation_requires_bound_resource_identity(self):
+        hold = self.root / "recovery-hold"
+        info = {"status": "verified-restoration-staged", "commit": "a"*40}
+        hold.write_text(json.dumps(info))
+        with self.assertRaisesRegex(RuntimeError, "not a verified"):
+            activate.read_hold(hold)
+        info["restore_id"] = "b"*32
+        hold.write_text(json.dumps(info))
+        self.assertEqual(activate.read_hold(hold), info)
 
     def test_stale_projection(self):
         self.state["tasks"]["a"]["postgresStatus"] = "running"

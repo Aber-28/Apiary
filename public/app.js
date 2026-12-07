@@ -3300,6 +3300,8 @@ async function openSetup(startAt = 0) {
   const NAMES = ['Welcome', 'Connect your AI', 'Default models', 'Your team', 'Your CEO', 'Meetings', 'GitHub', 'Secrets', 'Sign-in', 'Startup', 'All set'];
   const conn = (id) => S.conns.find((c) => c.id === id);
   const okAI = () => ['claude', 'codex'].filter((id) => W.tests[id]?.ok);
+  const liveConnectionPanels=new Map();
+  const notifyConnection=id=>{const panel=liveConnectionPanels.get(id);if(root.isConnected&&panel)panel();};
   const finish = guard(async () => {
     await api('/api/settings', 'PUT', { onboardingDone: true, ...(W.defAI ? { defaultProvider: W.defAI } : {}) });
     S.onboardingDone = true; if (W.defAI) S.defaultProvider = W.defAI;
@@ -3311,18 +3313,18 @@ async function openSetup(startAt = 0) {
     const isGh = id === 'github', webM = isGh ? 'token' : 'api', info = CINFO[id];
     const test = async () => {
       if(W.tests[id]?.state==='checking')return;
-      W.tests[id] = { state: 'checking' }; draw();
+      W.tests[id] = { state: 'checking' }; notifyConnection(id);
       try { const r = await api(`/api/connections/${id}/test`, 'POST', {}, {signal:AbortSignal.timeout(40000)}); W.tests[id] = r.ok ? { ok: true, detail: r.detail } : { ok: false, error: r.error }; }
       catch (e) { W.tests[id] = { ok: false, error: e.name==='TimeoutError'||e.name==='AbortError'?'Connection test timed out. Check provider sign-in and network, then try again.':e.message }; }
-      finally { draw(); onChange?.(); void refreshConns(); }
+      finally { notifyConnection(id); void refreshConns(); }
     };
-    const setMethod = async (m) => { await api('/api/connections/' + id, 'PUT', { method: m }); await refreshConns(); W.tests[id] = { ok: false, error: '' }; draw(); };
+    const setMethod = async (m) => { await api('/api/connections/' + id, 'PUT', { method: m }); await refreshConns(); W.tests[id] = { ok: false, error: '' }; notifyConnection(id); };
     function draw() {
       const c = conn(id), t = W.tests[id] || { ok: false, error: '' };
       const head = h('div', { class: 'kv', style: 'justify-content:space-between;margin-bottom:10px' }, h('h2', { style: 'margin:0' }, info.title),
         t.state === 'checking' ? h('span', { class: 'pill info' }, 'Checking…') : h('span', { class: 'pill ' + (t.ok ? 'ok' : 'err') }, t.ok ? 'Connected' : 'Not connected'));
       if (t.state === 'checking') { box.replaceChildren(head, h('p', { class: 'hint' }, 'Making a small test request to verify sign-in. This check can take up to 40 seconds.')); return; }
-      if (t.ok) { box.replaceChildren(head, h('p', {}, `✔ ${t.detail || 'Works'}`, h('span', { class: 'hint' }, ` · via ${c.method === 'cli' ? 'terminal' : 'web'}`)), h('button', { class: 'btn', onclick: () => { W.tests[id] = { ok: false, error: '' }; draw(); } }, 'Change how it connects')); return; }
+      if (t.ok) { box.replaceChildren(head, h('p', {}, `✔ ${t.detail || 'Works'}`, h('span', { class: 'hint' }, ` · via ${c.method === 'cli' ? 'terminal' : 'web'}`)), h('button', { class: 'btn', onclick: () => { W.tests[id] = { ok: false, error: '' }; notifyConnection(id); } }, 'Change how it connects')); return; }
       const key = h('input', { type: 'password', autocomplete: 'off', placeholder: isGh ? 'ghp_… or github_pat_…' : 'Paste your key', 'aria-label': info.key });
       const ghTerminal = () => h('div', {},
         !c.cli.found
@@ -3343,6 +3345,7 @@ async function openSetup(startAt = 0) {
           h('button', { 'aria-pressed': String(c.method === webM), onclick: guard(() => setMethod(webM)) }, isGh ? 'Web · token' : 'Web · API key')),
         c.method === 'cli' ? (isGh ? terminal : h('div', {}, c.cli.found ? h('div', { style: 'margin-bottom:10px' }, aiSignIn(c, test)) : null, c.cli.found ? h('button', { class: 'btn', onclick: guard(test) }, 'Check connection') : null, c.cli.found ? h('details',{},h('summary',{class:'hint'},'Already signed in?'),cmdBox(info.login),h('p',{class:'hint'},'Run the command as the same Linux user as Apiary, then check again.')):null)) : web);
     }
+    liveConnectionPanels.set(id,()=>{draw();if(box.isConnected)onChange?.();});
     draw();
     box.recheck = test;
     return box;
@@ -3358,11 +3361,14 @@ async function openSetup(startAt = 0) {
       const missing = ids.filter((id) => !conn(id).cli.found);
       const visible = ids.filter((id) => conn(id).cli.found || conn(id).method === 'api');
       const afterInstall = () => refreshConns().then(() => go(1));
+      // A fresh persisted test is sufficient; do not make a second AI request
+      // just because the browser was refreshed. Failed checks are manual retries.
+      for(const id of visible){const c=conn(id);if(!W.tests[id]&&c.readiness?.status==='verified')W.tests[id]={ok:true,detail:'Last connection test passed'};}
       const panels = visible.map((id) => connPanel(id, () => { cont.disabled = !okAI().length; }));
       const install = missing.length ? h('div', { class: 'card start-card' }, h('h2', {}, 'Install AI providers'), h('div', { class: 'kv' }, ...missing.map((id) => installBtn(id, afterInstall)), missing.length === 2 ? h('button', { class: 'btn', onclick: () => installOverlay(missing, afterInstall) }, 'Install both') : null)) : null;
       const cont = h('button', { class: 'btn primary big', disabled: !okAI().length, onclick: () => go(2) }, 'Continue');
       // Detect what is already set up: anything that looks configured gets a real test right away.
-      for (const [i, id] of visible.entries()) { const c = conn(id); if (c.ready && !W.tests[id]?.ok && W.tests[id]?.state !== 'checking') panels[i].recheck(); else if (!W.tests[id]) W.tests[id] = { ok: false, error: '' }; }
+      for (const [i, id] of visible.entries()) { const c = conn(id); if (c.ready && !W.tests[id]) panels[i].recheck(); else if (!W.tests[id]) W.tests[id] = { ok: false, error: '' }; }
       return h('div', {}, h('h1', {}, 'Connect your AI'), h('p', { class: 'sub-title' }, 'Connect at least one AI provider.'), install, ...panels, h('p', { class: 'hint' }, 'Already have an API key? ', ...ids.filter((id) => !visible.includes(id)).map((id) => h('button', { class: 'btn', onclick: guard(async () => { await api('/api/connections/' + id, 'PUT', { method: 'api' }); await refreshConns(); go(1); }) }, CINFO[id].title + ' API key'))),
         h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: () => go(0) }, 'Back'), h('span', { style: 'flex:1' }), h('button', { class: 'btn', onclick: () => go(3) }, 'Skip'), cont));
     },
@@ -3550,6 +3556,7 @@ async function openSetup(startAt = 0) {
   ];
   function go(n) { W.step = n; draw(); }
   function draw() {
+    liveConnectionPanels.clear();
     root.replaceChildren(h('div', { class: 'wiz-body' },
       W.step > 0 && W.step < 10 ? h('ol', { class: 'stepper', 'aria-label': 'Progress' }, NAMES.slice(1, 10).map((n, i) => h('li', { 'aria-current': W.step === i + 1 ? 'step' : null, class: W.step > i + 1 ? 'done' : '' }, n))) : null,
       steps[W.step]()));

@@ -30,7 +30,7 @@ await check('the wizard asks about names before the CEO, then offers suggestions
   const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const ask = src.indexOf('What should your agents be called?'), ceo = src.indexOf("'Name your CEO'");
   assert.ok(ask > 0 && ceo > ask, 'the naming question comes before the CEO name');
-  assert.match(src, /Suggest names/); assert.match(src, /Suggest the names again/); assert.match(src, /separated by commas/);
+  assert.match(src, /Generate names and profiles/); assert.match(src, /Suggest the names again/); assert.match(src, /separated by commas/);
 });
 await check('naming rounds return 20 choices and allow completion', async () => {
   const r = (await call('/api/name-themes','POST',{answers:[]})).body;
@@ -48,5 +48,12 @@ await check('starter profiles preserve CEO-only and selected workforce', async (
 await check('interview can finish explicitly and preserves CEO-only choice', async () => {
   const r = (await call('/api/interview','POST',{answers:[],ceoName:'Atlas',workforce:[],finish:true})).body;
   assert.equal(r.done,true); assert.equal(r.team.length,0); assert.equal(r.suggestedCeoName,'Atlas');
+});
+await check('selected films determine the first CEO name even offline', async () => {
+  const { NamingMethods } = await import('../src/engine/naming.js');
+  const offline = { _oneShot: async () => { throw new Error('offline'); }, suggestNames: NamingMethods.prototype.suggestNames };
+  const result = await NamingMethods.prototype.starterProfiles.call(offline,{roles:[],titles:['The Matrix; The Lord of the Rings']});
+  assert.ok(['Morpheus','Neo','Trinity','Gandalf','Aragorn','Elrond'].includes(result.ceo.name));
+  assert.notEqual(result.ceo.name,'Captain Atlas');
 });
 console.log('naming checks passed'); done();

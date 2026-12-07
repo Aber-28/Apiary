@@ -61,6 +61,7 @@ for p in "${paths[@]}"; do safe_home "$p" || die "Parent of $p points outside yo
 packages=()
 if [ "$MODE" = full ]; then
  command -v dpkg-query >/dev/null && command -v apt-get >/dev/null || die "Full package removal supports Ubuntu/Debian only"
+ for cmd in pgrep findmnt mountpoint; do command -v "$cmd" >/dev/null || die "$cmd is required to safely stop and inspect local services"; done
  while IFS=$'\t' read -r status pkg; do
   case "$status" in ii*|rc*) ;; *) continue;; esac
   case "${pkg%%:*}" in
@@ -231,6 +232,12 @@ if [ "$MODE" = full ]; then
    case "$status" in online*) sudo pg_ctlcluster "$ver" "$name" stop || die "Could not stop PostgreSQL cluster $ver/$name";; esac
   done < <(pg_lsclusters --no-header)
  fi
+ # Refuse a custom data-root configuration even if the Docker daemon was unreachable.
+ for config in /etc/docker/daemon.json "$H/.config/docker/daemon.json"; do
+  if [ -f "$config" ] && grep -q '"data-root"' "$config"; then
+   die "Explicit Docker data-root configuration in $config; review/remove it manually before full reset"
+  fi
+ done
  # If installed as a snap, explicitly remove the local snap and its data.
  if command -v snap >/dev/null && snap list docker >/dev/null 2>&1; then sudo snap remove docker --purge || die "Could not remove Docker snap"; fi
  # Do not delete files underneath an active daemon or running native database.
@@ -278,6 +285,15 @@ for p in "${paths[@]}"; do
 done
 mapfile -t pids < <(apiary_pids)
 [ "${#pids[@]}" -eq 0 ] || die "Apiary is still running"
+if [ "$MODE" = full ]; then
+ for pkg in "${packages[@]}"; do
+  status=$(dpkg-query -W -f='${db:Status-Abbrev}' "$pkg" 2>/dev/null || true)
+  case "$status" in ii*|rc*) die "Package still present: $pkg";; esac
+ done
+ for p in "${systempaths[@]}"; do
+  if [ -e "$p" ] || [ -L "$p" ]; then die "Remaining system path: $p"; fi
+ done
+fi
 say ""
 say "Selected reset scope completed. Known Apiary installations, data and local credentials were removed."
 if [ "$MODE" = full ]; then say "Selected Docker/PostgreSQL packages and default storage were purged. Custom storage, other users and manual tool installations may remain."; fi

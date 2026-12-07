@@ -1302,7 +1302,7 @@ export class Engine extends EventEmitter {
       this._log(agent, `! could not save that rule: ${e.message}`);   // e.g. a duplicate: the answer still applies to this request
     }
   }
-  async _exec(agent, prompt, images = []) {
+  async _exec(agent, prompt, images = [], managedExecution = false) {
     const ctl = new AbortController();
     this.ctls.set(agent.id, ctl);
     this._setStatus(agent, 'working');
@@ -1311,7 +1311,7 @@ export class Engine extends EventEmitter {
     try {
       const runner = providers.pick(agent);
       const system = this._system(agent) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '');
-      const res = await this._runRecovering(agent, ctl, { prompt, system, approval, runner, images: this.images.files(images) });
+      const res = await this._runRecovering(agent, ctl, { prompt, system, approval, runner, images: this.images.files(images), managedExecution });
       this._usage(agent, res, system, prompt);
       if (res.sessionId && !res.switchedProvider) agent.sessionId = res.sessionId;
       if (agent.method === 'api') {
@@ -1344,7 +1344,7 @@ export class Engine extends EventEmitter {
   _failWords(kind, who) {
     return { limit: `${who} has reached its usage limit`, auth: `${who} is not signed in any more`, stuck: `${who} stopped responding`, transient: `${who} could not be reached`, other: `${who} stopped with an error` }[kind] || `${who} failed`;
   }
-  async _runRecovering(agent, ctl, { prompt, system, approval, runner, images = [] }) {
+  async _runRecovering(agent, ctl, { prompt, system, approval, runner, images = [], managedExecution = false }) {
     const retryMs = Number(process.env.APIARY_RETRY_MS || 3000), stuckMs = Number(process.env.APIARY_STUCK_MS || 20 * 60 * 1000);
     const maxRetries = this.limits.maxRetries ?? 2, maxUnblock = this.limits.unblockTries ?? 1;
     let unblocks = 0;
@@ -1375,6 +1375,13 @@ export class Engine extends EventEmitter {
         if (!stuck) { this.health.noteLoginFailure(cur.provider, e.message); if (looksLikeLimit(e.message)) { this.usage.markLimit(cur.provider); this._log(agent, `! ${cur.provider} looks like it has reached its usage limit. See Usage.`); } }
         this._log(agent, `! ${why}`); tried.push(`${label(cur.provider)}: ${this._failWords(kind, label(cur.provider))}`);
         attempt++;
+        // Managed attempts are durable execution records. A failed provider turn may
+        // already have external effects; never replay it or switch provider invisibly.
+        if(managedExecution){
+          this._msg(agent,{role:'system',text:'Managed execution stopped. Review any external effects before explicitly retrying this task.'});
+          if(kind==='other')this.noteRun(agent,false);
+          throw Object.assign(new Error(this._failWords(kind,label(cur.provider))),{recorded:true,cause:e});
+        }
         // The AI says this model does not exist (any more): forget it, go back to the default model and carry on.
         if (!stuck && cur.model && !modelDropped && MODEL_GONE_RE.test(String(e.message || e))) {
           modelDropped = true; const gone = cur.model;
@@ -2021,7 +2028,7 @@ export class Engine extends EventEmitter {
     let prompt = from && from.id !== agent.parentId && from.id !== 'meeting' ? `Message from teammate ${from.name}:\n\n${userText}` : userText, final = '';
     try {
       for (let round = 0; round <= this.limits.maxRounds; round++) {
-        const raw = await this._exec(agent, prompt, round === 0 ? images : []);
+        const raw = await this._exec(agent, prompt, round === 0 ? images : [], managedExecution);
         const mem = parseRemember(raw);
         const { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status } = parseSpawns(mem.clean);
         // Managed execution cannot create untracked legacy jobs or alter the

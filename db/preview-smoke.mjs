@@ -323,6 +323,25 @@ try {
  assert.equal(cancelled.schedules[0].state,'cancelled');
  assert.equal(cancelled.attempts.length,0);
  console.log('DP6 normal task scheduling, persistent queue display, cancellation and manual-run fencing passed');
+ // A retired scheduled worker is interrupted, not silently replayed.
+ const interruptedTask=await call('/api/tasks',{title:'DP6 interrupted schedule fixture',project:delegationProject.id},201);
+ const interruptedLink=(await call('/api/preview/board',{legacyTaskId:interruptedTask.id})).link;
+ await page.goto(base+'/#/task/'+interruptedTask.id);
+ const interruptedPanel=page.getByRole('region',{name:'PostgreSQL execution'});
+ await interruptedPanel.getByRole('button',{name:'Run with selected agent'}).waitFor({state:'visible'});
+ const retiredWorker=proposal.targetRealAgentId;
+ assert.ok(await call('/api/preview/schedule',{...interruptedLink,realAgentId:retiredWorker,dueAt:new Date(Date.now()+5000).toISOString()}));
+ await call('/api/agents/'+retiredWorker+'/retire',{reason:'Scheduler recovery test'});
+ await interruptedPanel.getByRole('alert').filter({hasText:'Previous schedule was interrupted'}).waitFor({state:'visible',timeout:20000});
+ const interruptedState=await call('/api/preview/status',interruptedLink);
+ assert.equal(interruptedState.schedules[0].state,'interrupted');
+ assert.equal(interruptedState.task.status,'todo');
+ assert.equal(interruptedState.attempts.length,0);
+ await interruptedPanel.getByLabel('Execution worker').selectOption(delegationProject.id);
+ page.once('dialog',d=>d.dismiss());
+ await interruptedPanel.getByRole('button',{name:'Run with selected agent'}).click();
+ assert.equal((await call('/api/preview/status',interruptedLink)).attempts.length,0);
+ console.log('Interrupted schedule remains visible and declining explicit retry does not execute work');
  // Distinct scheduled workers may overlap, but two tasks for one worker must not.
  const parallelA=await call('/api/agents',{name:'DP6 parallel A',provider:'mock'},201);
  const parallelB=await call('/api/agents',{name:'DP6 parallel B',provider:'mock'},201);

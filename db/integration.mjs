@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { claimTask, renewClaim, finishAttempt } from './claims.mjs';
 import { migrate } from './migrate.mjs';
 const client = new pg.Client({connectionString:process.env.DATABASE_URL});
 await client.connect();
@@ -40,5 +41,32 @@ try {
  assert.equal((await client.query('SELECT * FROM projects')).rowCount,0);
  await assert.rejects(client.query('INSERT INTO projects VALUES ($1,$2,$3)',[a,randomUUID(),'Denied']),{code:'42501'});
  await client.query('ROLLBACK');
- console.log('Migration idempotency and tenant isolation passed');
+ const taskId=randomUUID(),agentId=randomUUID();
+ await client.query('INSERT INTO agents VALUES ($1,$2,$3)',[a,agentId,'Agent']);
+ await client.query('INSERT INTO tasks (organisation_id,id,project_id,title) VALUES ($1,$2,$3,$4)',[a,taskId,project,'Task']);
+ const worker=new pg.Client({connectionString:process.env.DATABASE_URL});
+ await worker.connect();
+ try {
+  await client.query('SET ROLE apiary_spike_app');
+  await worker.query('SET ROLE apiary_spike_app');
+  const input={organisationId:a,taskId,agentId};
+  const results=await Promise.all([claimTask(client,input),claimTask(worker,input)]);
+  assert.equal(results.filter(Boolean).length,1);
+  const first={...input,...results.find(Boolean)};
+  assert.equal(await renewClaim(client,first),true);
+  // Deterministically expire the claim rather than sleeping.
+  await client.query('RESET ROLE');
+  await client.query("UPDATE task_claims SET expires_at=clock_timestamp()-interval '1 second' WHERE organisation_id=$1 AND task_id=$2",[a,taskId]);
+  await client.query('SET ROLE apiary_spike_app');
+  assert.equal(await renewClaim(client,first),false);
+  assert.equal(await finishAttempt(client,first,'succeeded'),false);
+  const second={...input,...await claimTask(worker,input)};
+  assert.equal(BigInt(second.generation),BigInt(first.generation)+1n);
+  assert.equal(await finishAttempt(client,first,'succeeded'),false);
+  assert.equal(await finishAttempt(worker,second,'succeeded'),true);
+  await client.query('RESET ROLE');
+  assert.equal((await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2',[a,taskId])).rows[0].status,'blocked');
+  assert.equal((await client.query('SELECT status FROM attempts WHERE organisation_id=$1 AND id=$2',[a,first.id])).rows[0].status,'interrupted');
+ } finally {await worker.end();}
+ console.log('Migration, tenant isolation, concurrent claims, recovery and fencing passed');
 } finally { await client.end(); }

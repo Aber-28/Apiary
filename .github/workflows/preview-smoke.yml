@@ -170,3 +170,69 @@ jobs:
           done
           test "$ready" = 1
           PREVIEW_SYSTEMD_SMOKE=1 python3 db/preview-guided-smoke.py
+
+  populated-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: preview-test-only
+          POSTGRES_DB: apiary_preview
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Upgrade populated DP4 installation to exact DP5 commit
+        shell: bash
+        env:
+          APIARY_MOCK: '1'
+          APIARY_PREVIEW_YES: '1'
+          APIARY_PREVIEW_PORT: '7793'
+          APIARY_PREVIEW_DATABASE_URL: postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview
+        run: |
+          set -euo pipefail
+          DP4=76ceca93dffdcdf2d87e5d86cdb8c955281dc594
+          git switch --detach HEAD
+          git branch -f Gpt-branch HEAD
+          export APIARY_PREVIEW_REPO="$PWD"
+          export APIARY_PREVIEW_COMMIT="$(git rev-parse HEAD)"
+          TEST_HOME=$(mktemp -d)
+          LOG=$(mktemp)
+          PID=
+          trap 'if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi; cat "$LOG"; rm -rf "$TEST_HOME"' EXIT
+          export PREVIEW_UPGRADE_RECORD="$TEST_HOME/upgrade-record.json"
+          export PREVIEW_UPGRADE_TEST_PASSWORD="UpgradeTest$(openssl rand -hex 16)"
+          git show "$DP4:install-preview.sh" >"$TEST_HOME/old-installer.sh"
+          wait_ready(){
+            for i in $(seq 1 120); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:7793/api/preview/health || true)
+              if [ "$code" = "$1" ]; then return 0; fi
+              kill -0 "$PID" || return 1
+              sleep 1
+            done
+            return 1
+          }
+          HOME="$TEST_HOME" APIARY_PREVIEW_COMMIT="$DP4" bash "$TEST_HOME/old-installer.sh" >"$LOG" 2>&1 &
+          PID=$!
+          wait_ready 200
+          test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$DP4"
+          printf '%s\n' "$PREVIEW_UPGRADE_TEST_PASSWORD" | HOME="$TEST_HOME" APIARY_HOME="$TEST_HOME/.apiary-preview" node "$TEST_HOME/.local/share/apiary-preview/bin/apiary.js" user set upgrade-user
+          node db/preview-upgrade-smoke.mjs before
+          kill "$PID"; wait "$PID"; PID=
+          HOME="$TEST_HOME" bash install-preview.sh >>"$LOG" 2>&1 &
+          PID=$!
+          wait_ready 401
+          test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$APIARY_PREVIEW_COMMIT"
+          node db/preview-upgrade-smoke.mjs after

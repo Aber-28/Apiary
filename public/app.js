@@ -51,8 +51,8 @@ function toast(msg, err = false) {
   const t = $('#toast'); t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
   clearTimeout(toastT); toastT = setTimeout(() => (t.className = 'toast'), err ? 6000 : 2500);
 }
-async function api(path, method = 'GET', body) {
-  const r = await fetch(path, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function api(path, method = 'GET', body, options = {}) {
+  const r = await fetch(path, { method, signal: options.signal, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && j.error === 'Sign in required') { location.replace('/login'); throw new Error('Signed out. Opening the sign-in page…'); }
   if (!r.ok) throw new Error(j.error || `Request failed (${r.status})`);
@@ -3310,17 +3310,18 @@ async function openSetup(startAt = 0) {
     const box = h('div', { class: 'card wiz-card' });
     const isGh = id === 'github', webM = isGh ? 'token' : 'api', info = CINFO[id];
     const test = async () => {
+      if(W.tests[id]?.state==='checking')return;
       W.tests[id] = { state: 'checking' }; draw();
-      try { const r = await api(`/api/connections/${id}/test`, 'POST', {}); W.tests[id] = r.ok ? { ok: true, detail: r.detail } : { ok: false, error: r.error }; }
-      catch (e) { W.tests[id] = { ok: false, error: e.message }; }
-      await refreshConns(); draw(); onChange?.();
+      try { const r = await api(`/api/connections/${id}/test`, 'POST', {}, {signal:AbortSignal.timeout(40000)}); W.tests[id] = r.ok ? { ok: true, detail: r.detail } : { ok: false, error: r.error }; }
+      catch (e) { W.tests[id] = { ok: false, error: e.name==='TimeoutError'||e.name==='AbortError'?'Connection test timed out. Check provider sign-in and network, then try again.':e.message }; }
+      finally { draw(); onChange?.(); void refreshConns(); }
     };
     const setMethod = async (m) => { await api('/api/connections/' + id, 'PUT', { method: m }); await refreshConns(); W.tests[id] = { ok: false, error: '' }; draw(); };
     function draw() {
       const c = conn(id), t = W.tests[id] || { ok: false, error: '' };
       const head = h('div', { class: 'kv', style: 'justify-content:space-between;margin-bottom:10px' }, h('h2', { style: 'margin:0' }, info.title),
         t.state === 'checking' ? h('span', { class: 'pill info' }, 'Checking…') : h('span', { class: 'pill ' + (t.ok ? 'ok' : 'err') }, t.ok ? 'Connected' : 'Not connected'));
-      if (t.state === 'checking') { box.replaceChildren(head, h('p', { class: 'hint' }, 'Making a tiny test request to confirm you are signed in…')); return; }
+      if (t.state === 'checking') { box.replaceChildren(head, h('p', { class: 'hint' }, 'Making a small test request to verify sign-in. This check can take up to 40 seconds.')); return; }
       if (t.ok) { box.replaceChildren(head, h('p', {}, `✔ ${t.detail || 'Works'}`, h('span', { class: 'hint' }, ` · via ${c.method === 'cli' ? 'terminal' : 'web'}`)), h('button', { class: 'btn', onclick: () => { W.tests[id] = { ok: false, error: '' }; draw(); } }, 'Change how it connects')); return; }
       const key = h('input', { type: 'password', autocomplete: 'off', placeholder: isGh ? 'ghp_… or github_pat_…' : 'Paste your key', 'aria-label': info.key });
       const ghTerminal = () => h('div', {},
@@ -3340,7 +3341,7 @@ async function openSetup(startAt = 0) {
         h('div', { class: 'seg', role: 'group', 'aria-label': 'Connection method', style: 'margin-bottom:14px' },
           h('button', { 'aria-pressed': String(c.method === 'cli'), onclick: guard(() => setMethod('cli')) }, isGh ? 'Sign in' : 'Terminal'),
           h('button', { 'aria-pressed': String(c.method === webM), onclick: guard(() => setMethod(webM)) }, isGh ? 'Web · token' : 'Web · API key')),
-        c.method === 'cli' ? (isGh ? terminal : h('div', {}, c.cli.found ? h('div', { style: 'margin-bottom:10px' }, aiSignIn(c, test)) : null, c.cli.found ? h('button', { class: 'btn', onclick: guard(test) }, 'Check connection') : null)) : web);
+        c.method === 'cli' ? (isGh ? terminal : h('div', {}, c.cli.found ? h('div', { style: 'margin-bottom:10px' }, aiSignIn(c, test)) : null, c.cli.found ? h('button', { class: 'btn', onclick: guard(test) }, 'Check connection') : null, c.cli.found ? h('details',{},h('summary',{class:'hint'},'Already signed in?'),cmdBox(info.login),h('p',{class:'hint'},'Run the command as the same Linux user as Apiary, then check again.')):null)) : web);
     }
     draw();
     box.recheck = test;

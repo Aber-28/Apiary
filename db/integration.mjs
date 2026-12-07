@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { claimTask, renewClaim, finishAttempt, recordEvidence, verifyAttempt, recoverExpired } from './claims.mjs';
 import { migrate } from './migrate.mjs';
+import {createRecurrence,setRecurrenceEnabled,reserveDueOccurrence,listRecurrences,listOccurrences} from './recurrences.mjs';
 import { openPreview } from './preview.mjs';
 import { scheduleExecution,rescheduleExecution,leaseDueExecution,acknowledgeExecution,interruptExpiredExecution, reapSchedules,cancelScheduledExecution } from './schedules.mjs';
 const migrationCount=(await readdir(new URL('./migrations/',import.meta.url))).filter(x=>x.endsWith('.sql')).length;
@@ -30,7 +31,7 @@ try {
  assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,migrationCount);
  await client.query('CREATE ROLE apiary_spike_app NOLOGIN NOSUPERUSER NOBYPASSRLS');
  await client.query('GRANT USAGE ON SCHEMA public TO apiary_spike_app');
- await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON organisations, projects, agents, tasks, attempts, evidence, task_claims, task_dependencies, verifications, execution_schedule TO apiary_spike_app');
+ await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON organisations, projects, agents, tasks, attempts, evidence, task_claims, task_dependencies, verifications, execution_schedule, recurrence_rules, recurrence_occurrences TO apiary_spike_app');
  const a=randomUUID(), b=randomUUID(), project=randomUUID();
  await client.query('BEGIN');
  await client.query('SET LOCAL ROLE apiary_spike_app');
@@ -264,5 +265,45 @@ try {
   assert.equal((await client.query('SELECT state FROM execution_schedule WHERE organisation_id=$1 AND id=$2',[schedA,blocked.id])).rows[0].state,'queued');
   console.log('Durable schedule concurrency, dependency gating, lease fencing and cancellation passed');
  }finally{await scheduler.end();}
+ // Recurrence reservation uses the real database clock; choose its current
+ // UTC minute to exercise the grace window without waiting for a real due time.
+ const recurringTemplate=randomUUID(),recurringWorker=randomUUID();
+ await client.query('INSERT INTO agents VALUES ($1,$2,$3)',[a,recurringWorker,'Recurring worker']);
+ await client.query("INSERT INTO tasks (organisation_id,id,project_id,title,status) VALUES ($1,$2,$3,$4,'done')",[a,recurringTemplate,project,'Verified template fixture']);
+ const recurrencePeer=new pg.Client({connectionString:process.env.DATABASE_URL});
+ await recurrencePeer.connect();
+ try{
+  await client.query('SET ROLE apiary_spike_app');await recurrencePeer.query('SET ROLE apiary_spike_app');
+  const current=(await client.query("SELECT date_trunc('minute',clock_timestamp()) AS due")).rows[0].due;
+  const rule={frequency:'daily',timezone:'UTC',time:current.toISOString().slice(11,16)};
+  const input={organisationId:a,templateTaskId:recurringTemplate,workerId:recurringWorker,rule};
+  const definition=await createRecurrence(client,input);assert.equal(definition.enabled,false);
+  const identity={organisationId:a,id:definition.id};
+  assert.equal(await reserveDueOccurrence(client,identity),null);
+  assert.equal(await setRecurrenceEnabled(recurrencePeer,{...identity,enabled:true}).then(x=>x.enabled),true);
+  assert.deepEqual(await listRecurrences(recurrencePeer,{organisationId:b}),[]);
+  await client.query('RESET ROLE');
+  await client.query('UPDATE recurrence_rules SET next_due_at=$3 WHERE organisation_id=$1 AND id=$2',[a,definition.id,current]);
+  await client.query('SET ROLE apiary_spike_app');
+  const reservations=await Promise.all([reserveDueOccurrence(client,identity),reserveDueOccurrence(recurrencePeer,identity)]);
+  assert.equal(reservations.filter(Boolean).length,1);
+  assert.equal((await listOccurrences(client,identity)).length,1);
+  assert.deepEqual(await listOccurrences(recurrencePeer,{...identity,organisationId:b}),[]);
+  assert.equal(await reserveDueOccurrence(client,identity),null);
+  // An outstanding reservation prevents overlapping work, even if the
+  // cursor is moved back by an operator simulation in this disposable DB.
+  await client.query('RESET ROLE');
+  await client.query('UPDATE recurrence_rules SET next_due_at=$3 WHERE organisation_id=$1 AND id=$2',[a,definition.id,current]);
+  await client.query('SET ROLE apiary_spike_app');
+  assert.equal(await reserveDueOccurrence(client,identity),null);
+  const after=(await listRecurrences(client,{organisationId:a})).find(x=>x.id===definition.id);
+  assert.ok(after.next_due_at>current);assert.equal(after.last_skipped_through.toISOString(),current.toISOString());
+  assert.equal((await setRecurrenceEnabled(client,{...identity,enabled:false})).enabled,false);
+  assert.equal(await reserveDueOccurrence(client,identity),null);
+  assert.equal((await listOccurrences(client,identity)).length,1);
+  await client.query('RESET ROLE');
+  assert.equal((await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2',[a,recurringTemplate])).rows[0].status,'done');
+  console.log('Tenant-scoped recurrence creation, pause/resume, concurrent reservation and overlap suppression passed');
+ }finally{await recurrencePeer.end();}
  console.log('Migration, tenant isolation, concurrent claims, recovery and fencing passed');
 } finally { await client.end(); }

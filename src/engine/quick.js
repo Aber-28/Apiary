@@ -38,6 +38,7 @@ export class QuickMethods {
 
   // Cancel a task for real: stop whoever is working on it, cancel its open parts, and close it as cancelled.
   cancelTask(id, depth = 0) {
+    this.tasks.assertLegacy(id);
     const t = this.tasks.get(id);
     if (t.status === 'done') return t;
     for (const k of this.tasks.children(t)) if (k.status !== 'done' && depth < 8) this.cancelTask(k.id, depth + 1);

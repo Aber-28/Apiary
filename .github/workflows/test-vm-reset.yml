@@ -2,7 +2,7 @@ name: Test VM reset
 on:
   push:
     branches: [Gpt-branch]
-    paths: ['reset-test-vm.sh','db/reset-test-vm-smoke.py','.github/workflows/test-vm-reset.yml']
+    paths: ['reset-test-vm.sh','db/reset-test-vm-smoke.py','db/reset-full-ubuntu-smoke.sh','.github/workflows/test-vm-reset.yml']
 permissions:
   contents: read
 jobs:
@@ -15,3 +15,24 @@ jobs:
           persist-credentials: false
       - run: bash -n reset-test-vm.sh
       - run: python3 db/reset-test-vm-smoke.py
+  full-reset:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Purge test stack inside disposable Ubuntu
+        run: |
+          docker run --rm -v "$PWD:/source:ro" ubuntu:24.04 bash -c '
+            set -euo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            printf "#!/bin/sh\nexit 101\n" >/usr/sbin/policy-rc.d
+            chmod +x /usr/sbin/policy-rc.d
+            apt-get update -qq
+            apt-get install -y --no-install-recommends sudo procps python3 docker.io postgresql nodejs
+            useradd -m -s /bin/bash previewtest
+            printf "previewtest ALL=(ALL) NOPASSWD:ALL\n" >/etc/sudoers.d/previewtest
+            chmod 440 /etc/sudoers.d/previewtest
+            runuser -u previewtest -- env HOME=/home/previewtest bash /source/db/reset-full-ubuntu-smoke.sh
+          '

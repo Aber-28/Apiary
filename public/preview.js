@@ -2,6 +2,7 @@ const $=id=>document.getElementById(id);
 let task=null,claim=null;
 const boardId=new URLSearchParams(location.search).get('board');
 if(boardId){
+ $('managed-tools').hidden=false;
  $('task').readOnly=true;$('task').value='Link the board task to load its saved instructions.';
  $('seed').textContent='Manage or reopen board task';
  const note=document.createElement('p');note.textContent='Linking transfers execution control to PostgreSQL. The board reflects the database status; only independent acceptance can complete the task. Instructions are locked after linking.';
@@ -14,7 +15,7 @@ async function api(op,body){
  const data=await r.json();if(!r.ok)throw Error(data.error||'Request failed');return Object.hasOwn(data,'result')?data.result:data;
 }
 function action(id,fn){$(id).onclick=async()=>{if($(id).disabled)return;$(id).disabled=true;try{$('result').textContent=JSON.stringify(await fn(),null,2)}catch(e){$('result').textContent=e.message}finally{$(id).disabled=false}}}
-async function agents(){const list=await api('agents');$('agents').replaceChildren(...list.map(a=>new Option(a.label,a.id)));return list;}
+async function agents(){const list=await api('agents'+(boardId?'?board='+encodeURIComponent(boardId):''));$('agents').replaceChildren(...list.map(a=>new Option(a.label,a.id)));return list;}
 function taskContext(){if(!task)throw Error('Create a task first');return task}
 async function status(){const state=await api('status',taskContext());claim=state?.attempts?.[0]||null;return state}
 function context(){if(!task||!claim?.id)throw Error('Acquire a claim first');return {...task,...claim}}
@@ -36,3 +37,28 @@ action('evidence',()=>api('evidence',{...context(),kind:'manual-demo',payload:{s
 action('finish',()=>api('finish',{...context(),outcome:'succeeded'}));
 async function review(accepted){await status();const rationale=$('rationale').value.trim();if(!rationale)throw Error('Enter review notes');const ok=await api('verify',{...context(),accepted,rationale});if(!ok)throw Error('Verification rejected by database');return status()}
 action('verify',()=>review(true));action('reject',()=>review(false));
+
+async function scheduleHistory(){
+ const list=await api('listSchedules',taskContext());
+ $('schedule-select').replaceChildren(...list.filter(s=>s.state==='queued').map(s=>new Option(new Date(s.due_at).toLocaleString(),s.id)));
+ return list;
+}
+action('artifact-set',async()=>{
+ if(!confirm('Lock this verification contract permanently for this task?'))return;
+ const ok=await api('artifactContract',{...taskContext(),realAgentId:$('agents').value,relativePath:$('artifact-path').value,expectedSha256:$('artifact-hash').value.trim()});
+ if(!ok)throw Error('Contract rejected; it must be set before the first attempt or schedule');
+ return status();
+});
+action('schedule-set',async()=>{
+ const date=new Date($('schedule-time').value);
+ if(!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw Error('Choose a future execution time');
+ const job=await api('schedule',{...taskContext(),realAgentId:$('agents').value,dueAt:date.toISOString()});
+ if(!job)throw Error('Schedule not created; task may already have an active schedule or incompatible worker');
+ return scheduleHistory();
+});
+action('schedule-list',scheduleHistory);
+action('schedule-cancel',async()=>{
+ const id=$('schedule-select').value;if(!id)throw Error('Choose a queued schedule');
+ if(!await api('cancelSchedule',{...taskContext(),id}))throw Error('Schedule is no longer queued');
+ return scheduleHistory();
+});

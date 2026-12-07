@@ -17,3 +17,15 @@ The unattended installer/restart CI has passed; the [new PTY-based guided prompt
 Keep the installation terminal open. Configure AI accounts through the existing browser onboarding (provider-specific sign-in or authorization remains a user action). Open a standalone not-started human task without attachments, project/subtask membership or prerequisites, and choose Manage in PostgreSQL. Once activated, ordinary start/edit/cancel/finish paths are disabled. The PostgreSQL execution page handles actual agent invocation and human review. PostgreSQL is authoritative for the linked task's execution status; JSON retains task metadata and a projected status. Failed attempts require an explicit retry. Existing simulation copies do not grant completion authority.
 
 This is single-owner personal testing, not production isolation. Other tasks are still legacy; dependencies, projects, attachments and agent delegation need further integration. No production-grade credential isolation or backup/restore guarantees. Do not attach sensitive infrastructure or use a production database. Live provider sign-in and execution still need real-machine testing. No merge into main.
+
+## Approved personal-test candidate
+
+The exact candidate `14a008364745f7e3253f7d99c18c9473d8d4f7e3` passed the [three-job preview smoke workflow](https://github.com/Aber-28/Apiary/actions/runs/47878711915) and [ordinary CI](https://github.com/Aber-28/Apiary/actions/runs/47878712055). Logs confirm the installed commit in both database modes and in a minimal Ubuntu 24.04 container that started without Git, curl, Node.js or npm. The strengthened PTY test also passed hidden credential entry, authentication and service isolation. The minimal Ubuntu test uses an external PostgreSQL service; installing and starting a missing Docker daemon on a completely clean VM still needs personal-machine validation. Live AI provider authentication remains a personal test.
+
+Run the following single command as a normal Ubuntu user with sudo access, in an interactive terminal. It bootstraps curl if absent, downloads the pinned installer and runs the guided setup. Choose local for automatic Docker database configuration, or external for a dedicated database. Existing installations are preserved. No GitHub token is required for the public repository.
+
+```bash
+bash -o pipefail -c 'set -e; if ! command -v curl >/dev/null; then sudo apt-get update </dev/null && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates </dev/null; fi; curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/14a008364745f7e3253f7d99c18c9473d8d4f7e3/install-preview.sh | APIARY_PREVIEW_COMMIT=14a008364745f7e3253f7d99c18c9473d8d4f7e3 bash'
+```
+
+Keep the installation terminal open and use the printed local browser URL. For remote access, use the displayed SSH port-forward instruction. Claude/Codex login or account authorization is completed by the user in browser onboarding. This is a personal preview, not production isolation.

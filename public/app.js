@@ -1510,7 +1510,11 @@ function ghSignIn(c, onDone = () => route()) {
 }
 function connCard(c, full = false) {
   const info = CINFO[c.id], isGh = c.id === 'github', webM = isGh ? 'token' : 'api';
-  const ok = isGh ? c.status?.ok : c.ready;
+  const readiness=c.readiness||{status:c.ready?'untested':'missing'};
+  const ok = isGh ? c.status?.ok : readiness.status==='verified';
+  const connectionLabel=isGh?(ok?'Connected':'Not connected'):({verified:'Test passed',untested:'Not tested',missing:'Not configured',stale:'Test outdated',failed:'Test failed'}[readiness.status]||'Not tested');
+  const connectionBadge=h('span',{class:'pill '+(ok?'ok':readiness.status==='untested'||readiness.status==='stale'?'':'err')},connectionLabel);
+  const lastCheck=h('p',{class:'hint'},!isGh&&readiness.at?'Last explicit test: '+new Date(readiness.at).toLocaleString():!isGh?'An installed CLI or saved key does not prove sign-in or model availability.':'');
   const key = h('input', { type: 'password', autocomplete: 'off', placeholder: (isGh ? c.token : c.api).saved ? `Saved ${(isGh ? c.token : c.api).hint} — type to replace` : isGh ? 'ghp_… or github_pat_…' : 'Paste key', 'aria-label': info.key });
   const model = isGh ? null : h('input', { type: 'text', value: c.api.model || '', placeholder: c.id === 'codex' ? 'Model name (required for web)' : 'claude-sonnet-5-5' });
   const result = h('p', { class: 'hint', role: 'status' });
@@ -1533,12 +1537,12 @@ function connCard(c, full = false) {
     : h('div', {}, h('label', { class: 'f' }, info.key, key, h('small', {}, isGh ? h('span', {}, 'Needs “repo” access. Stored only on this machine in a private file. ', h('a', { href: 'https://github.com/settings/tokens/new?scopes=repo&description=Apiary', target: '_blank', rel: 'noopener', style: 'text-decoration:underline' }, 'Create one on GitHub (the form is filled in for you)')) : `From ${info.keyUrl}. Stored only on this machine in a private file. Web agents can chat but cannot edit files.`)), model ? h('label', { class: 'f' }, 'Model', model) : null,
       h('button', { class: 'btn', onclick: guard(async () => { const p = { method: webM }; if (key.value) p[isGh ? 'token' : 'apiKey'] = key.value; if (model) p.model = model.value; await api('/api/connections/' + c.id, 'PUT', p); toast('Saved'); await refreshConns(); route(); }) }, 'Save'));
   return h('div', { class: 'card' },
-    h('div', { class: 'kv', style: 'justify-content:space-between;margin-bottom:14px' }, h('h2', { style: 'margin:0' }, info.title), h('span', { class: 'pill ' + (ok ? 'ok' : 'err') }, ok ? 'Connected' : 'Not connected')),
+    h('div', { class: 'kv', style: 'justify-content:space-between;margin-bottom:14px' }, h('h2', { style: 'margin:0' }, info.title), connectionBadge),
     h('div', { class: 'seg', role: 'group', 'aria-label': 'Connection method', style: 'margin-bottom:16px' },
       h('button', { 'aria-pressed': String(c.method === 'cli'), onclick: () => c.method !== 'cli' && setMethod('cli') }, isGh ? 'Sign in' : 'Terminal'),
       h('button', { 'aria-pressed': String(c.method === webM), onclick: () => c.method !== webM && setMethod(webM) }, isGh ? 'Web · token' : 'Web · API key')),
-    body,
-    h('div', { class: 'kv', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: guard(async (e) => { const b = e.currentTarget; b.disabled = true; result.textContent = 'Testing…'; try { const r = await api(`/api/connections/${c.id}/test`, 'POST', {}); result.textContent = r.ok ? '✔ ' + r.detail : '✘ ' + r.error; result.style.color = r.ok ? 'var(--ok-text)' : 'var(--err)'; } finally { b.disabled = false; } }) }, 'Test connection'), result));
+    body, lastCheck,
+    h('div', { class: 'kv', style: 'margin-top:12px' }, h('button', { class: 'btn', onclick: guard(async (e) => { const b = e.currentTarget; b.disabled = true; result.textContent = 'Testing…'; try { const r = await api(`/api/connections/${c.id}/test`, 'POST', {}); result.textContent = r.ok ? '✔ ' + r.detail : '✘ ' + r.error; result.style.color = r.ok ? 'var(--ok-text)' : 'var(--err)'; await refreshConns(); const current=S.conns.find(x=>x.id===c.id); if(!isGh&&current?.readiness){const check=current.readiness; connectionBadge.textContent=({verified:'Test passed',untested:'Not tested',missing:'Not configured',stale:'Test outdated',failed:'Test failed'}[check.status]||'Not tested');connectionBadge.className='pill '+(check.status==='verified'?'ok':check.status==='failed'||check.status==='missing'?'err':'');lastCheck.textContent=check.at?'Last explicit test: '+new Date(check.at).toLocaleString():'No completed connection test';} } finally { b.disabled = false; } }) }, 'Test connection'), result));
 }
 function pageConnections() {
   crumbs('Connections', 'Overview');

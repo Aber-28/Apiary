@@ -55,7 +55,8 @@ tar -tzf "$TMP/local-state.tar.gz" >"$TMP/local-state.contents" || die "Cannot r
 grep -Fxq '.apiary-preview/state.json' "$TMP/local-state.contents" || die "State file is missing from archive"
 printf 'format=apiary-preview-offline-v1\ncommit=%s\ncreated_utc=%s\ndatabase_mode=local\n' "$PIN" "$(date -u +%FT%TZ)" >"$TMP/manifest.txt"
 (cd "$TMP" && sha256sum database.dump database.contents local-state.tar.gz local-state.contents manifest.txt >SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null)
-FINAL="$DEST/$(date -u +%Y%m%dT%H%M%SZ)-${TMP##*/.}"
+NAME=${TMP##*/}
+FINAL="$DEST/$(date -u +%Y%m%dT%H%M%SZ)-${NAME#.}"
 mv -T --no-clobber -- "$TMP" "$FINAL"
 [ ! -e "$TMP" ] || die "Backup destination already exists"
 TMP=''

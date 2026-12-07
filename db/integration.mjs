@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { claimTask, renewClaim, finishAttempt, recordEvidence, verifyAttempt, recoverExpired } from './claims.mjs';
 import { migrate } from './migrate.mjs';
 import { openPreview } from './preview.mjs';
+import { scheduleExecution,leaseDueExecution,acknowledgeExecution,interruptExpiredExecution,cancelScheduledExecution } from './schedules.mjs';
 const migrationCount=(await readdir(new URL('./migrations/',import.meta.url))).filter(x=>x.endsWith('.sql')).length;
 const client = new pg.Client({connectionString:process.env.DATABASE_URL});
 await client.connect();
@@ -29,7 +30,7 @@ try {
  assert.equal((await client.query('SELECT count(*)::int AS n FROM apiary_migrations')).rows[0].n,migrationCount);
  await client.query('CREATE ROLE apiary_spike_app NOLOGIN NOSUPERUSER NOBYPASSRLS');
  await client.query('GRANT USAGE ON SCHEMA public TO apiary_spike_app');
- await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON organisations, projects, agents, tasks, attempts, evidence, task_claims, task_dependencies, verifications TO apiary_spike_app');
+ await client.query('GRANT SELECT, INSERT, UPDATE, DELETE ON organisations, projects, agents, tasks, attempts, evidence, task_claims, task_dependencies, verifications, execution_schedule TO apiary_spike_app');
  const a=randomUUID(), b=randomUUID(), project=randomUUID();
  await client.query('BEGIN');
  await client.query('SET LOCAL ROLE apiary_spike_app');
@@ -133,5 +134,44 @@ try {
   assert.ok(await preview.dispatch('claim',dependent));
   console.log('Pooled dispatcher concurrency and immutable managed dependencies passed');
  }finally{await preview.close();}
+ // A durable schedule can be read by a fresh database connection. Competing
+ // schedulers lease one due intent; a stale dispatch cannot acknowledge it.
+ const schedA=randomUUID(),schedB=randomUUID(),schedProject=randomUUID(),schedWorker=randomUUID(),scheduledTask=randomUUID(),blockedTask=randomUUID(),futureTask=randomUUID();
+ await client.query('INSERT INTO organisations VALUES ($1,$2),($3,$4)',[schedA,'Scheduler',schedB,'Other']);
+ await client.query('INSERT INTO projects VALUES ($1,$2,$3)',[schedA,schedProject,'Scheduling']);
+ await client.query('INSERT INTO agents VALUES ($1,$2,$3)',[schedA,schedWorker,'Worker']);
+ for(const id of [scheduledTask,blockedTask,futureTask])await client.query('INSERT INTO tasks (organisation_id,id,project_id,title) VALUES ($1,$2,$3,$4)',[schedA,id,schedProject,'Scheduled']);
+ await client.query('INSERT INTO task_dependencies VALUES ($1,$2,$3)',[schedA,blockedTask,scheduledTask]);
+ const scheduler=new pg.Client({connectionString:process.env.DATABASE_URL});await scheduler.connect();
+ try{
+  await client.query('SET ROLE apiary_spike_app');await scheduler.query('SET ROLE apiary_spike_app');
+  const input={organisationId:schedA,taskId:scheduledTask,workerId:schedWorker,dueAt:new Date(Date.now()-1000).toISOString()};
+  const job=await scheduleExecution(client,input);assert.ok(job);
+  assert.equal(await scheduleExecution(scheduler,input),null);
+  const blocked=await scheduleExecution(client,{...input,taskId:blockedTask});assert.ok(blocked);
+  const future=await scheduleExecution(client,{...input,taskId:futureTask,dueAt:new Date(Date.now()+3600000).toISOString()});assert.ok(future);
+  assert.equal(await leaseDueExecution(scheduler,{organisationId:schedB}),null);
+  const results=await Promise.all([leaseDueExecution(client,input),leaseDueExecution(scheduler,input)]);
+  assert.equal(results.filter(Boolean).length,1);
+  const leased=results.find(Boolean);assert.equal(leased.id,job.id);
+  assert.equal(await cancelScheduledExecution(client,{...input,id:job.id}),false);
+  assert.equal(await acknowledgeExecution(client,{...input,id:job.id,leaseToken:randomUUID()}),false);
+  assert.equal(await interruptExpiredExecution(client,{...input,id:job.id}),false);
+  await client.query('RESET ROLE');
+  await client.query("UPDATE execution_schedule SET lease_until=clock_timestamp()-interval '1 second' WHERE organisation_id=$1 AND id=$2",[schedA,job.id]);
+  await client.query('SET ROLE apiary_spike_app');
+  assert.equal(await acknowledgeExecution(scheduler,{...input,id:job.id,leaseToken:leased.lease_token}),false);
+  assert.equal(await interruptExpiredExecution(scheduler,{...input,id:job.id}),true);
+  assert.equal(await interruptExpiredExecution(client,{...input,id:job.id}),false);
+  assert.equal(await leaseDueExecution(client,input),null);
+  const second=await scheduleExecution(scheduler,input);assert.ok(second);
+  const next=await leaseDueExecution(client,input);assert.equal(next.id,second.id);
+  assert.equal(await acknowledgeExecution(scheduler,{...input,id:next.id,leaseToken:next.lease_token}),true);
+  assert.equal(await cancelScheduledExecution(client,{...input,id:future.id}),true);
+  await client.query('RESET ROLE');
+  assert.equal((await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2',[schedA,scheduledTask])).rows[0].status,'todo');
+  assert.equal((await client.query('SELECT state FROM execution_schedule WHERE organisation_id=$1 AND id=$2',[schedA,blocked.id])).rows[0].state,'queued');
+  console.log('Durable schedule concurrency, dependency gating, lease fencing and cancellation passed');
+ }finally{await scheduler.end();}
  console.log('Migration, tenant isolation, concurrent claims, recovery and fencing passed');
 } finally { await client.end(); }

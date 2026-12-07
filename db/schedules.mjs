@@ -48,6 +48,24 @@ export async function interruptExpiredExecution(client,{organisationId,id}){
   "UPDATE execution_schedule SET state='interrupted',finished_at=clock_timestamp(),lease_token=NULL,lease_until=NULL WHERE organisation_id=$1 AND id=$2 AND state='leased' AND lease_until<=clock_timestamp()",
   [organisationId,id])).rowCount);
 }
+// Move an existing queued intent without changing its worker, identity or
+// approval. The previous due time is an optimistic concurrency fence: stale
+// browser sessions cannot overwrite a more recent operator decision.
+export async function rescheduleExecution(client,{organisationId,taskId,id,expectedDueAt,dueAt}){
+ for(const value of [expectedDueAt,dueAt]){
+  if(typeof value!=='string'||!Number.isFinite(Date.parse(value))||!/(Z|[+-]\d\d:\d\d)$/i.test(value))throw Error('An offset-aware due date is required');
+ }
+ return scoped(client,organisationId,async()=>{
+  const task=(await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,taskId])).rows[0];
+  if(task?.status!=='todo')return null;
+  const result=await client.query(`UPDATE execution_schedule SET due_at=$5::timestamptz
+   WHERE organisation_id=$1 AND task_id=$2 AND id=$3 AND state='queued'
+   AND date_trunc('milliseconds',due_at)=$4::timestamptz
+   AND $5::timestamptz>clock_timestamp()
+   RETURNING id,task_id,worker_id,due_at,state,created_at,finished_at`,[organisationId,taskId,id,expectedDueAt,dueAt]);
+  return result.rows[0]||null;
+ });
+}
 export async function cancelScheduledExecution(client,{organisationId,id}){
  return scoped(client,organisationId,async()=>!!(await client.query(
   "UPDATE execution_schedule SET state='cancelled',finished_at=clock_timestamp() WHERE organisation_id=$1 AND id=$2 AND state='queued'",[organisationId,id])).rowCount);

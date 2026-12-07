@@ -213,16 +213,22 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       const {workerIdentity}=await import('../db/preview.mjs');
       for(const organisationId of organisations){
         await preview.dispatch('reapSchedules',{organisationId});
-        const job=await preview.dispatch('leaseSchedule',{organisationId});
-        if(!job)continue;
-        try{
-          const t=managed({taskId:job.task_id});
-          const agent=t&&t.postgresLink.organisationId===organisationId&&previewWorkers(t).find(a=>workerIdentity(organisationId,a.id)===job.worker_id);
-          if(agent)await runPreview({...t.postgresLink,realAgentId:agent.id},()=>{},job);
-        }finally{
-          // No-op after a successful atomic claim. Otherwise retry only the
-          // undispatched intent, not an external action or expired lease.
-          await preview.dispatch('releaseSchedule',{organisationId,id:job.id,leaseToken:job.lease_token});
+        const excludeIds=[];
+        for(let i=0;i<8;i++){
+          const job=await preview.dispatch('leaseSchedule',{organisationId,excludeIds});
+          if(!job)break;
+          excludeIds.push(job.id);
+          const lease={organisationId,id:job.id,leaseToken:job.lease_token};
+          try{
+            const t=managed({taskId:job.task_id});
+            const agent=t&&t.postgresLink.organisationId===organisationId&&previewWorkers(t).find(a=>workerIdentity(organisationId,a.id)===job.worker_id);
+            if(!agent){await preview.dispatch('interruptSchedule',lease);continue;}
+            await runPreview({...t.postgresLink,realAgentId:agent.id},()=>{},job);
+          }finally{
+            // No-op after a successful atomic claim. Otherwise retry only
+            // an undispatched intent, and skip it for this scheduler pass.
+            await preview.dispatch('releaseSchedule',lease);
+          }
         }
       }
     }catch(e){console.error('Managed scheduler tick failed:',e.code||'UNKNOWN');}

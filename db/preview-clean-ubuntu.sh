@@ -6,21 +6,27 @@ for cmd in curl git node npm; do
 done
 export APIARY_PREVIEW_PORT=7793 APIARY_PREVIEW_YES=1 APIARY_MOCK=1
 LOG=$(mktemp)
-# Same bootstrap structure as the user-facing command; file URL binds the exact CI checkout.
-bash -o pipefail -c '
- set -e
- if ! command -v curl >/dev/null; then sudo apt-get update && sudo apt-get install -y curl ca-certificates; fi
- curl -fsSL file:///source/install-preview.sh | bash
+# Same download-to-file bootstrap as the user-facing command; file URL binds the exact CI checkout.
+bash -c '
+ set -euo pipefail
+ if ! command -v curl >/dev/null; then sudo apt-get update </dev/null && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates </dev/null; fi
+ tmp=$(mktemp)
+ cleanup(){ rm -f -- "$tmp"; }; trap cleanup EXIT
+ curl -fsSL file:///source/install-preview.sh -o "$tmp"
+ bash "$tmp"
 ' >"$LOG" 2>&1 &
 PID=$!
 trap 'kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; cat "$LOG"; rm -f "$LOG"' EXIT
 ready=0
 for i in $(seq 1 420); do
  if command -v curl >/dev/null && curl -fsS http://127.0.0.1:7793/api/preview/health >/dev/null 2>&1; then ready=1; break; fi
- kill -0 "$PID" || exit 1
+ if ! kill -0 "$PID" 2>/dev/null; then
+  rc=0; wait "$PID" || rc=$?
+  echo "Installer exited before application health check (exit status $rc)"; exit 1
+ fi
  sleep 1
 done
-test "$ready" = 1
+[ "$ready" = 1 ] || { echo "Installer did not become ready within the smoke test deadline"; exit 1; }
 for cmd in curl git node npm flock; do command -v "$cmd"; done
 node -e 'if (+process.versions.node.split(".")[0]<20)process.exit(1)'
 test "$(git -C "$HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$APIARY_PREVIEW_COMMIT"

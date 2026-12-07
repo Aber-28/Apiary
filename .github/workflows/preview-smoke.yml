@@ -2,7 +2,7 @@ name: Developer preview smoke
 on:
   push:
     branches: [Gpt-branch]
-    paths: ['db/**','src/**','public/**','install-preview.sh','.github/workflows/preview-smoke.yml']
+    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','.github/workflows/preview-smoke.yml']
 permissions:
   contents: read
 jobs:
@@ -128,3 +128,45 @@ jobs:
               mkdir -p "$home"; chown "$name" "$home"
               runuser -u "$name" -- env HOME="$home" bash /source/db/preview-clean-ubuntu.sh
             '
+
+  systemd-service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: preview-test-only
+          POSTGRES_DB: apiary_preview
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate actual systemd service install and restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n install-preview.sh scripts/preview-service.sh
+          git switch --detach HEAD
+          git branch -f Gpt-branch HEAD
+          export APIARY_PREVIEW_REPO="$PWD"
+          export APIARY_PREVIEW_COMMIT="$(git rev-parse HEAD)"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          sudo loginctl enable-linger "$(id -un)"
+          ready=0
+          for i in $(seq 1 30); do
+            if systemctl --user show-environment >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          PREVIEW_SYSTEMD_SMOKE=1 python3 db/preview-guided-smoke.py

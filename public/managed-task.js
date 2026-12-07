@@ -1,7 +1,7 @@
 // Normal task-detail panel. PostgreSQL remains the authority; all mutations use
 // the same guarded preview endpoints as the standalone diagnostic page.
 export function managedTaskPanel({h,api,onChange}) {
- let task=null,state=null,workers=[],busy=false,error='',loaded=false,request=0;
+ let task=null,state=null,workers=[],busy=false,error='',loaded=false,request=0,editBase=null;
  const panel=h('section',{class:'card','aria-label':'PostgreSQL execution',style:'margin:12px 0'});
  const status=h('p',{role:'status','aria-live':'polite'});
  const details=h('div');
@@ -20,8 +20,9 @@ export function managedTaskPanel({h,api,onChange}) {
  const due=h('input',{type:'datetime-local','aria-label':'Scheduled execution time'});
  const schedule=h('button',{class:'btn'},'Schedule execution');
  const cancel=h('button',{class:'btn'},'Cancel queued execution');
+ const reschedule=h('button',{class:'btn'},'Reschedule queued execution');
  const dueLabel=h('label',{class:'f'},'Scheduled execution time (local)',due);
- const scheduleControls=h('div',{class:'formrow',style:'flex-wrap:wrap'},dueLabel,schedule,cancel);
+ const scheduleControls=h('div',{class:'formrow',style:'flex-wrap:wrap'},dueLabel,schedule,reschedule,cancel);
  const activeSchedule=()=>state?.schedules?.find(s=>['queued','leased'].includes(s.state));
  const canAccept=()=>loaded&&!busy&&!!rationale.value.trim()&&(!state?.delegation||state.delegation.verified)&&(!state?.task?.artifact_contract||state.evidence.some(e=>e.attempt_id===state.attempts[0]?.id&&e.kind==='independent-artifact'&&e.payload.accepted));
  const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
@@ -47,8 +48,9 @@ export function managedTaskPanel({h,api,onChange}) {
   worker.disabled=busy;
   run.hidden=workerLabel.hidden||waiting.length>0;run.disabled=busy||!loaded||!worker.value||!!queued;
   scheduleControls.hidden=!linked||pg!=='todo';
-  dueLabel.hidden=!!queued;due.disabled=busy||!loaded;
+  dueLabel.hidden=queued?.state==='leased';due.disabled=busy||!loaded;
   schedule.hidden=!!queued;schedule.disabled=busy||!loaded||!worker.value||!due.value;
+  reschedule.hidden=queued?.state!=='queued';reschedule.disabled=busy||!loaded||!due.value||!editBase;
   cancel.hidden=queued?.state!=='queued';cancel.disabled=busy||!loaded;
   run.textContent='Run with selected agent';
   reviewLabel.hidden=!reviewable; rationale.disabled=busy;
@@ -78,6 +80,7 @@ export function managedTaskPanel({h,api,onChange}) {
   const [next,list]=await Promise.all([post('status',context()),api('/api/preview/agents?board='+encodeURIComponent(task.id))]);
   if(id!==request)return;
   state=next;workers=list.result||[];
+  if(editBase&&activeSchedule()?.id!==editBase.id){editBase=null;due.value='';}
   const previous=worker.value||task.assignee?.id;
   worker.replaceChildren(...workers.map(a=>h('option',{value:a.id,selected:a.id===previous},a.label)));
   if(!workers.some(a=>a.id===previous)&&workers.length)worker.value=workers[0].id;
@@ -112,13 +115,19 @@ export function managedTaskPanel({h,api,onChange}) {
   const date=new Date(due.value);
   if(!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw Error('Choose a future execution time.');
   if(!await post('schedule',{...context(),realAgentId:worker.value,dueAt:date.toISOString()}))throw Error('Could not schedule this task. Refresh and check its execution state.');
-  due.value='';
+  due.value='';editBase=null;
+ });
+ reschedule.onclick=()=>act(async()=>{
+  const base=editBase,date=new Date(due.value);
+  if(!base||!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw Error('Choose a future execution time.');
+  try{await post('reschedule',{...context(),id:base.id,expectedDueAt:base.due_at,dueAt:date.toISOString()});}
+  finally{editBase=null;due.value='';}
  });
  cancel.onclick=()=>{const job=activeSchedule();if(job&&confirm('Cancel this queued execution?'))act(async()=>{
   if(!await post('cancelSchedule',{...context(),id:job.id}))throw Error('Execution is no longer queued; refresh its state.');
  });};
  rationale.oninput=()=>{accept.disabled=!canAccept();reject.disabled=busy||!rationale.value.trim();};
- due.oninput=()=>{schedule.disabled=busy||!loaded||!worker.value||!due.value;};
+ due.oninput=()=>{const job=activeSchedule();if(job?.state==='queued'&&!editBase)editBase={id:job.id,due_at:job.due_at};if(!due.value)editBase=null;schedule.disabled=busy||!loaded||!worker.value||!due.value;reschedule.disabled=busy||!loaded||!due.value||!editBase;};
  worker.onchange=()=>{run.disabled=busy||!loaded||!worker.value||!!activeSchedule();schedule.disabled=busy||!loaded||!worker.value||!due.value;};
  buttons.append(activate,refresh,run,recover,approve,accept,reject);
  panel.append(h('h2',{},'PostgreSQL execution'),status,workerLabel,scheduleControls,details,reviewLabel,buttons);
@@ -126,7 +135,7 @@ export function managedTaskPanel({h,api,onChange}) {
  return {element:panel,async show(t){
   const changed=task?.id!==t?.id||task?.postgresLink?.taskId!==t?.postgresLink?.taskId||task?.postgresStatus!==t?.postgresStatus;
   task=t;
-  if(changed&&!busy){state=null;loaded=false;error='';due.value='';rationale.value='';draw();}
+  if(changed&&!busy){state=null;loaded=false;error='';due.value='';editBase=null;rationale.value='';draw();}
   // Queue changes do not necessarily change the task's status. Refresh on
   // task events even if the previous snapshot was ready and had no schedule.
   if(!busy){

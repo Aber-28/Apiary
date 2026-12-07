@@ -1,6 +1,6 @@
-# Developer Preview 4 — implementation package 1 (not released)
+# Developer Preview 4 — approved personal-test candidate
 
-Developer Preview 3 remains the approved personal test release. Do not install an unverified moving branch. Keep the guided installer and full test VM reset script unchanged.
+Developer Preview 4 is approved for controlled personal testing at the exact candidate below. Do not install an unverified moving branch. The guided installer and full test VM reset script remain unchanged.
 
 ## Project and planned subtask execution
 
@@ -28,3 +28,25 @@ New src/artifact-verification.js checks a predeclared SHA-256 digest of an actua
 - Add managed agent-to-agent delegation using durable child task creation and authorisation rather than legacy directives.
 - Verify upgrades from populated previous previews; test live providers on a disposable VM.
 - Preserve the existing guided installer and full uninstaller; no changes to main.
+
+## Approved candidate and project completion package
+
+Candidate: `76ceca93dffdcdf2d87e5d86cdb8c955281dc594` on Gpt-branch. [Application CI](https://github.com/Aber-28/Apiary/actions/runs/47888091488), [PostgreSQL 16/17](https://github.com/Aber-28/Apiary/actions/runs/47888091543), and [pinned installer, browser and restart CI](https://github.com/Aber-28/Apiary/actions/runs/47888091476) all passed at this exact commit. Both browser jobs explicitly log project-level stage verification and retry-safe planned delegation. The additional project aggregate database regression tests at 23eff5e passed on both PostgreSQL versions ([CI](https://github.com/Aber-28/Apiary/actions/runs/47888282427)). That later commit changes tests only.
+
+Managed projects can move to Maintenance or Closed only when their complete current task membership matches the PostgreSQL project, every task has a successful latest attempt, agent report and accepted independent review, no unresolved dependency or claim remains, and all existing plan steps correspond to verified tasks. A legacy task marked done is not sufficient. The old project completion shortcut is disabled for managed projects. The project stage itself remains in the legacy metadata store; PostgreSQL supplies verified task completion, not a fully database-native project lifecycle. New planned subtasks carry a durable request ID: five concurrent submissions of the same request produce one child, different instructions with a reused ID are rejected, and an exact replay after activation returns the original record. This is human-planned delegation to an authorised project worker. Agent-initiated automatic delegation and graph expansion remain disabled; scheduling and deterministic artifact checks are foundations, not end-user workflows.
+
+## One-command install / upgrade
+
+Stop the current preview with Ctrl+C in its installation terminal. Use a normal user with sudo access. No uninstall is required for an upgrade; populated in-place upgrade remains a separate validation gap, so keep a recoverable VM snapshot. The installer and reset script are byte-identical to their previously verified releases.
+
+```bash
+bash -o pipefail -c 'set -e; if ! command -v curl >/dev/null; then sudo apt-get update </dev/null && sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates </dev/null; fi; curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/76ceca93dffdcdf2d87e5d86cdb8c955281dc594/install-preview.sh | APIARY_PREVIEW_COMMIT=76ceca93dffdcdf2d87e5d86cdb8c955281dc594 bash'
+```
+
+Disposable test VM reset only:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/145ecab3e481f141163550f1bedd3c7063dda577/reset-test-vm.sh | bash
+```
+
+Full reset destroys local Docker/PostgreSQL workloads and requires explicit confirmation. Live AI providers, clean installation of an absent Docker daemon, populated upgrades, automated artifact verification contracts and autonomous managed delegation are not yet verified. No changes to main.

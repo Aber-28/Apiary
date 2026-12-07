@@ -132,6 +132,26 @@ try {
   assert.equal(await preview.dispatch('verify',{...live,accepted:true,rationale:'Independent check'}),true);
   assert.equal((await preview.dispatch('status',dependent)).dependencies[0].status,'done');
   assert.ok(await preview.dispatch('claim',dependent));
+  // Legacy/test evidence is insufficient to certify an entire project.
+  const simulated=await preview.dispatch('projectStatus',prerequisite);
+  assert.equal(simulated.tasks.length,2);
+  assert.equal(simulated.tasks.filter(t=>t.verified).length,0);
+  const projectBase={namespace,projectKey:'verified-project',projectName:'Verified project'};
+  const root=await preview.dispatch('seedBoard',{...projectBase,legacyTaskId:'project-root',title:'Project root'});
+  const unrelated=await preview.dispatch('seedBoard',{...projectBase,projectKey:'different-project',legacyTaskId:'other-project-task',title:'Other project'});
+  assert.notEqual(root.projectId,unrelated.projectId);
+  const initial=await preview.dispatch('projectStatus',root);
+  assert.deepEqual(initial.tasks.map(t=>t.id),[root.taskId]);
+  assert.equal(initial.tasks[0].verified,false);
+  const attempt={...root,...await preview.dispatch('claim',root)};
+  assert.equal(await preview.dispatch('evidence',{...attempt,kind:'agent-report',payload:{report:'Executed test fixture'}}),true);
+  assert.equal(await preview.dispatch('finish',{...attempt,outcome:'succeeded'}),true);
+  assert.equal((await preview.dispatch('projectStatus',root)).tasks[0].verified,false);
+  assert.equal(await preview.dispatch('verify',{...attempt,accepted:true,rationale:'Independent project fixture review'}),true);
+  assert.equal((await preview.dispatch('projectStatus',root)).tasks[0].verified,true);
+  assert.equal((await preview.dispatch('projectStatus',unrelated)).tasks[0].verified,false);
+  assert.equal(await preview.dispatch('projectStatus',{...root,organisationId:randomUUID()}),null);
+  console.log('Project aggregate distinguishes independently verified work from simulated evidence and other projects');
   console.log('Pooled dispatcher concurrency and immutable managed dependencies passed');
  }finally{await preview.close();}
  // A durable schedule can be read by a fresh database connection. Competing

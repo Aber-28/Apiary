@@ -17,6 +17,12 @@ export function managedTaskPanel({h,api,onChange}) {
  const accept=h('button',{class:'btn primary'},'Accept verified result');
  const reject=h('button',{class:'btn'},'Reject result');
  const approve=h('button',{class:'btn primary'},'Approve proposed delegation');
+ const due=h('input',{type:'datetime-local','aria-label':'Scheduled execution time'});
+ const schedule=h('button',{class:'btn'},'Schedule execution');
+ const cancel=h('button',{class:'btn'},'Cancel queued execution');
+ const scheduleControls=h('div',{class:'formrow',style:'flex-wrap:wrap'},h('label',{class:'f'},'Scheduled execution time (local)',due),schedule,cancel);
+ const activeSchedule=()=>state?.schedules?.find(s=>['queued','leased'].includes(s.state));
+ const canAccept=()=>!busy&&!!rationale.value.trim()&&(!state?.delegation||state.delegation.verified)&&(!state?.task?.artifact_contract||state.evidence.some(e=>e.attempt_id===state.attempts[0]?.id&&e.kind==='independent-artifact'&&e.payload.accepted));
  const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
  const post=async(op,body)=>(await api('/api/preview/'+op,'POST',body)).result;
  const context=()=>task.postgresLink;
@@ -30,23 +36,32 @@ export function managedTaskPanel({h,api,onChange}) {
   const artifact=(state?.evidence||[]).find(e=>e.attempt_id===latest?.id&&e.kind==='independent-artifact')?.payload;
   const reviewable=linked&&pg==='blocked'&&latest?.status==='succeeded'&&reports.length>0;
   const waiting=(state?.dependencies||[]).filter(d=>d.status!=='done');
-  status.textContent=error||(!linked?'Enable database management to use verified execution. Activate prerequisites and subtasks first.':waiting.length&&pg==='todo'?'Waiting for verified prerequisites':states[pg]||'Unknown status');
+  const queued=activeSchedule();
+  const delegated=state?.delegation;
+  status.textContent=error||(!linked?'Enable database management to use verified execution. Activate prerequisites and subtasks first.':queued&&pg==='todo'?'Execution scheduled':waiting.length&&pg==='todo'?'Waiting for verified prerequisites':states[pg]||'Unknown status');
   activate.hidden=linked;activate.disabled=busy;
   refresh.hidden=!linked;refresh.disabled=busy;
-  workerLabel.hidden=!linked||pg!=='todo'||waiting.length>0;
+  workerLabel.hidden=!linked||pg!=='todo'||!!queued;
   recover.hidden=!linked||pg!=='running'||!state?.lease?.expired;recover.disabled=busy;
   worker.disabled=busy;
-  run.hidden=workerLabel.hidden;run.disabled=busy||!loaded||!worker.value;
+  run.hidden=workerLabel.hidden||waiting.length>0;run.disabled=busy||!loaded||!worker.value||!!queued;
+  scheduleControls.hidden=!linked||pg!=='todo';
+  due.hidden=!!queued;due.disabled=busy;
+  schedule.hidden=!!queued;schedule.disabled=busy||!loaded||!worker.value||!due.value;
+  cancel.hidden=queued?.state!=='queued';cancel.disabled=busy;
   run.textContent='Run with selected agent';
   reviewLabel.hidden=!reviewable; rationale.disabled=busy;
   accept.hidden=reject.hidden=!reviewable;
-  approve.hidden=!reviewable||!proposal;approve.disabled=busy;
-  accept.disabled=reject.disabled=busy||!rationale.value.trim();
+  approve.hidden=!reviewable||!proposal||!delegated?.canApprove;approve.disabled=busy;
+  accept.disabled=!canAccept();reject.disabled=busy||!rationale.value.trim();
   details.replaceChildren(
    linked?h('p',{class:'hint'},'Instructions are locked after activation. An execution report is not proof of completion; only an independent review can close the task.'):null,
    linked?h('p',{},h('a',{href:'/preview.html?board='+encodeURIComponent(task.id)},'Artifact contracts and scheduled execution')):null,
    state?.task?.artifact_contract?h('p',{class:'hint'},'Locked artifact: '+state.task.artifact_contract.relativePath):null,
    artifact?h('p',{},'Independent artifact check: '+artifact.reason):null,
+   queued?h('p',{class:'hint'},'Scheduled worker: '+queued.worker_name+' — '+new Date(queued.due_at).toLocaleString()+ (waiting.length?' (waiting for verified prerequisites)':'')):null,
+   ...(state?.schedules||[]).slice(0,5).map(s=>h('p',{class:'hint'},'Schedule: '+new Date(s.due_at).toLocaleString()+' · '+s.worker_name+' · '+s.state+(s.state==='dispatched'?' (not proof of completion)':''))),
+   delegated?h('p',{},delegated.verified?'Delegated work independently verified':!delegated.scheduleState?'Delegation awaiting approval':('Delegation: '+delegated.scheduleState+' · target '+(delegated.targetStatus||'unavailable'))):null,
    proposal?h('p',{},'Agent proposes delegating '+proposal.targetTitle+' to '+(workers.find(a=>a.id===proposal.targetRealAgentId)?.label||proposal.targetRealAgentId)+'. Approval schedules the existing task; this result cannot be accepted until that work is verified.'):null,
    state?h('p',{class:'hint'},'Attempts: '+state.attempts.length+' / '+state.task.max_attempts):null,
    latest?h('p',{},'Latest attempt: '+latest.status):null,
@@ -92,16 +107,26 @@ export function managedTaskPanel({h,api,onChange}) {
  approve.onclick=()=>{if(confirm('Approve the proposed delegation and schedule its authorised worker now?'))act(async()=>{
   if(!await post('approveDelegation',{...context(),id:state?.attempts?.[0]?.id}))throw Error('Delegation could not be approved. Check the target task, its prerequisites, worker and active schedule.');
  });};
- rationale.oninput=()=>{accept.disabled=reject.disabled=busy||!rationale.value.trim();};
- worker.onchange=()=>{run.disabled=busy||!loaded||!worker.value;};
+ schedule.onclick=()=>act(async()=>{
+  const date=new Date(due.value);
+  if(!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw Error('Choose a future execution time.');
+  if(!await post('schedule',{...context(),realAgentId:worker.value,dueAt:date.toISOString()}))throw Error('Could not schedule this task. Refresh and check its execution state.');
+  due.value='';
+ });
+ cancel.onclick=()=>{const job=activeSchedule();if(job&&confirm('Cancel this queued execution?'))act(async()=>{
+  if(!await post('cancelSchedule',{...context(),id:job.id}))throw Error('Execution is no longer queued; refresh its state.');
+ });};
+ rationale.oninput=()=>{accept.disabled=!canAccept();reject.disabled=busy||!rationale.value.trim();};
+ due.oninput=()=>{schedule.disabled=busy||!loaded||!worker.value||!due.value;};
+ worker.onchange=()=>{run.disabled=busy||!loaded||!worker.value||!!activeSchedule();schedule.disabled=busy||!loaded||!worker.value||!due.value;};
  buttons.append(activate,refresh,run,recover,approve,accept,reject);
- panel.append(h('h2',{},'PostgreSQL execution'),status,workerLabel,details,reviewLabel,buttons);
+ panel.append(h('h2',{},'PostgreSQL execution'),status,workerLabel,scheduleControls,details,reviewLabel,buttons);
  panel.hidden=true;
  return {element:panel,async show(t){
   const changed=task?.id!==t?.id||task?.postgresLink?.taskId!==t?.postgresLink?.taskId||task?.postgresStatus!==t?.postgresStatus;
   task=t;
-  if(changed&&!busy){state=null;loaded=false;error='';draw();try{await load();}catch(e){error=e.message;}}
-  else if(task?.postgresLink&&!busy&&state?.dependencies?.some(d=>d.status!=='done')){try{await load();}catch(e){error=e.message;}}
+  if(changed&&!busy){state=null;loaded=false;error='';due.value='';rationale.value='';draw();try{await load();}catch(e){error=e.message;}}
+  else if(task?.postgresLink&&!busy&&(state?.dependencies?.some(d=>d.status!=='done')||activeSchedule()||state?.delegation&&!state.delegation.verified)){try{await load();}catch(e){error=e.message;}}
   draw();
  }};
 }

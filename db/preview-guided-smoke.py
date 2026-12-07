@@ -6,6 +6,7 @@ import pty
 import select
 import signal
 import tempfile
+import termios
 import time
 import urllib.error
 import urllib.request
@@ -18,7 +19,7 @@ with tempfile.TemporaryDirectory(prefix="apiary-guided-") as home:
     env.pop("APIARY_PREVIEW_DATABASE_URL", None)
     pid, fd = pty.fork()
     if pid == 0:
-        os.execvpe("bash", ["bash", "install-preview.sh"], env)
+        os.execvpe("bash", ["bash", "-o", "pipefail", "-c", "cat install-preview.sh | bash"], env)
     pending = b""
     transcript = b""
     def expect(prompt, timeout=180):
@@ -36,19 +37,21 @@ with tempfile.TemporaryDirectory(prefix="apiary-guided-") as home:
                 pending += data
                 transcript += data
         pending = pending.split(token, 1)[1]
-    def enter(value):
+    def enter(value, hidden=False):
+        if hidden:
+            assert not termios.tcgetattr(fd)[3] & termios.ECHO, "Prompt appeared before echo was disabled"
         os.write(fd, (value + "\n").encode())
     try:
         expect("Database: local (automatic Docker) or external [local]: ")
         enter("external")
         expect("PostgreSQL connection URL: ")
-        enter(URL)
+        enter(URL, hidden=True)
         expect("Web login username [apiary]: ")
         enter("preview-user")
         expect("Password: ")
-        enter(PASSWORD)
+        enter(PASSWORD, hidden=True)
         expect("Type it again: ")
-        enter(PASSWORD)
+        enter(PASSWORD, hidden=True)
         expect("running at http://127.0.0.1:7792")
         assert PASSWORD.encode() not in transcript, "Web password echoed"
         assert URL.encode() not in transcript, "Database URL echoed"

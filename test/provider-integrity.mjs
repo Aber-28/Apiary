@@ -85,3 +85,16 @@ test('provider adapters reject partial, failed and truncated turns',async()=>{
   await rm(dir,{recursive:true,force:true});
  }
 });
+
+test('connection test exits even when Codex ignores SIGTERM',async()=>{
+ if(process.platform==='win32')return;
+ const dir=await mkdtemp(path.join(tmpdir(),'apiary-stalled-provider-'));
+ const oldPath=process.env.PATH;
+ try{
+  await writeFile(path.join(dir,'codex'),'#!/usr/bin/env node\nprocess.on("SIGTERM",()=>{});process.stdin.resume();setInterval(()=>{},1000);\n',{mode:0o700});
+  process.env.PATH=dir+path.delimiter+oldPath;
+  const start=Date.now();
+  await assert.rejects(providers.quickCheck({provider:'codex',method:'cli',access:'safe'},{},{timeoutMs:800}),{name:'AbortError'});
+  assert.ok(Date.now()-start<6000,'hung CLI check exceeded bounded termination window');
+ }finally{process.env.PATH=oldPath;await rm(dir,{recursive:true,force:true});}
+});

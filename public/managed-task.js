@@ -16,6 +16,7 @@ export function managedTaskPanel({h,api,onChange}) {
  const recover=h('button',{class:'btn'},'Reconcile expired execution');
  const accept=h('button',{class:'btn primary'},'Accept verified result');
  const reject=h('button',{class:'btn'},'Reject result');
+ const approve=h('button',{class:'btn primary'},'Approve proposed delegation');
  const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
  const post=async(op,body)=>(await api('/api/preview/'+op,'POST',body)).result;
  const context=()=>task.postgresLink;
@@ -25,6 +26,8 @@ export function managedTaskPanel({h,api,onChange}) {
   if(!task)return;
   const linked=!!task.postgresLink,pg=safeState(),latest=state?.attempts?.[0];
   const reports=(state?.evidence||[]).filter(e=>e.attempt_id===latest?.id&&e.kind==='agent-report');
+  const proposal=(state?.evidence||[]).find(e=>e.attempt_id===latest?.id&&e.kind==='managed-delegation')?.payload;
+  const artifact=(state?.evidence||[]).find(e=>e.attempt_id===latest?.id&&e.kind==='independent-artifact')?.payload;
   const reviewable=linked&&pg==='blocked'&&latest?.status==='succeeded'&&reports.length>0;
   const waiting=(state?.dependencies||[]).filter(d=>d.status!=='done');
   status.textContent=error||(!linked?'Enable database management to use verified execution. Activate prerequisites and subtasks first.':waiting.length&&pg==='todo'?'Waiting for verified prerequisites':states[pg]||'Unknown status');
@@ -37,9 +40,14 @@ export function managedTaskPanel({h,api,onChange}) {
   run.textContent='Run with selected agent';
   reviewLabel.hidden=!reviewable; rationale.disabled=busy;
   accept.hidden=reject.hidden=!reviewable;
+  approve.hidden=!reviewable||!proposal;approve.disabled=busy;
   accept.disabled=reject.disabled=busy||!rationale.value.trim();
   details.replaceChildren(
    linked?h('p',{class:'hint'},'Instructions are locked after activation. An execution report is not proof of completion; only an independent review can close the task.'):null,
+   linked?h('p',{},h('a',{href:'/preview.html?board='+encodeURIComponent(task.id)},'Artifact contracts and scheduled execution')):null,
+   state?.task?.artifact_contract?h('p',{class:'hint'},'Locked artifact: '+state.task.artifact_contract.relativePath):null,
+   artifact?h('p',{},'Independent artifact check: '+artifact.reason):null,
+   proposal?h('p',{},'Agent proposes delegating '+proposal.targetTitle+' to '+(workers.find(a=>a.id===proposal.targetRealAgentId)?.label||proposal.targetRealAgentId)+'. Approval schedules the existing task; this result cannot be accepted until that work is verified.'):null,
    state?h('p',{class:'hint'},'Attempts: '+state.attempts.length+' / '+state.task.max_attempts):null,
    latest?h('p',{},'Latest attempt: '+latest.status):null,
    ...(state?.dependencies||[]).map(d=>h('p',{class:'hint'},(d.status==='done'?'Verified prerequisite: ':'Waiting for: ')+d.title)),
@@ -81,9 +89,12 @@ export function managedTaskPanel({h,api,onChange}) {
   rationale.value='';
  });
  accept.onclick=()=>review(true);reject.onclick=()=>review(false);
+ approve.onclick=()=>{if(confirm('Approve the proposed delegation and schedule its authorised worker now?'))act(async()=>{
+  if(!await post('approveDelegation',{...context(),id:state?.attempts?.[0]?.id}))throw Error('Delegation could not be approved. Check the target task, its prerequisites, worker and active schedule.');
+ });};
  rationale.oninput=()=>{accept.disabled=reject.disabled=busy||!rationale.value.trim();};
  worker.onchange=()=>{run.disabled=busy||!loaded||!worker.value;};
- buttons.append(activate,refresh,run,recover,accept,reject);
+ buttons.append(activate,refresh,run,recover,approve,accept,reject);
  panel.append(h('h2',{},'PostgreSQL execution'),status,workerLabel,details,reviewLabel,buttons);
  panel.hidden=true;
  return {element:panel,async show(t){

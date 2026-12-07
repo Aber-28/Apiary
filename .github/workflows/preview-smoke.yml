@@ -84,3 +84,4 @@ jobs:
           done
           test "$ready" = 1
           node db/preview-restart-smoke.mjs
+          if [ "$MODE" = external ]; then python3 db/preview-guided-smoke.py; fi

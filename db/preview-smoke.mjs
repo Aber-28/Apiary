@@ -53,6 +53,11 @@ try {
  assert.ok(!failedState.evidence.some(e=>e.kind==='agent-report'));
  const failureEvidence=failedState.evidence.find(e=>e.attempt_id===failedState.attempts[0].id&&e.kind==='execution-failure');
  assert.deepEqual(failureEvidence?.payload,{category:'transient'});
+ // Direct callers cannot bypass the UI's review or use an outdated attempt.
+ await call('/api/preview/run',{...failedLink,realAgentId:agent.id},409);
+ await call('/api/preview/run',{...failedLink,realAgentId:agent.id,retryReview:{attemptId:'00000000-0000-4000-8000-000000000001',scheduleId:null}},409);
+ assert.equal(await call('/api/preview/schedule',{...failedLink,realAgentId:agent.id,dueAt:new Date(Date.now()+3600000).toISOString()}),null);
+ assert.equal((await call('/api/preview/status',failedLink)).attempts.length,1);
 
  await call('/api/preview/verify',{...failedLink,id:failedState.attempts[0].id,accepted:true,rationale:'Cannot accept a failed turn'},409);
  await call('/api/settings',{onboardingDone:true},200,'PUT');
@@ -391,6 +396,8 @@ try {
  assert.equal(interruptedState.schedules[0].state,'interrupted');
  assert.equal(interruptedState.task.status,'todo');
  assert.equal(interruptedState.attempts.length,0);
+ await call('/api/preview/run',{...interruptedLink,realAgentId:delegationProject.id},409);
+ assert.equal(await call('/api/preview/schedule',{...interruptedLink,realAgentId:delegationProject.id,dueAt:new Date(Date.now()+3600000).toISOString(),retryReview:{attemptId:null,scheduleId:'00000000-0000-4000-8000-000000000001'}}),null);
  await interruptedPanel.getByLabel('Execution worker').selectOption(delegationProject.id);
  page.once('dialog',d=>d.dismiss());
  await interruptedPanel.getByRole('button',{name:'Run with selected agent'}).click();

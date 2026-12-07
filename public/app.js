@@ -1971,7 +1971,7 @@ function pageTasks() {
     t.labels.length ? h('div', { class: 'chips' }, t.labels.map((l) => h('span', { class: 'chip' }, l))) : null,
     h('small', { class: 'hint tmeta' }, [t.source === 'human' ? '' : t.source === 'system' ? 'Added by Apiary' : t.source === 'ticket' ? 'From a ticket' : `Added by ${t.source}`, t.projectName ? `Project ${t.projectName}` : '', ago(t.updatedAt)].filter(Boolean).join(' · ')),
     h('label', { class: 'tresp', title: 'Responsible' }, (() => { const x = agentSel(t.assignee?.id, `Who does "${t.title}"`); x.onchange = guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { assignee: x.value }); load(); }); return x; })()),
-    h('div', { class: 'kv tctl' }, h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load(); }) }, 'Cancel') : null, h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit'))),
+    h('div', { class: 'kv tctl' }, t.postgresLink ? h('a', {class:'btn',href:'/preview.html?board='+encodeURIComponent(t.id)}, 'Manage in PostgreSQL') : h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load(); }) }, 'Cancel') : null, !t.postgresLink ? h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit') : null)),
     st.key === 'needs' ? h('a', { class: 'btn primary tgo', href: `#/task/${t.id}` }, 'Open and answer') : null);
   };
   const draw = () => {
@@ -2121,20 +2121,22 @@ async function pageTask(id) {
     const st = stateOf(t), statusLabel = st.label;
     send.textContent = who ? `Send to ${who.name}` : 'Send';
     start.textContent = t.status === 'inprogress' ? 'Ask the agent to carry on' : 'Start work on this task';
-    start.disabled = t.status === 'done';
-    const cancelBtn = t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;
-    const statusSel = h('select', { 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));
+    start.disabled = !!t.postgresLink || t.status === 'done';
+    send.disabled = !!t.postgresLink;
+    text.disabled = !!t.postgresLink;
+    const cancelBtn = !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;
+    const statusSel = h('select', { disabled: !!t.postgresLink, 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));
     info.replaceChildren(
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
       h('div', { class: 'chips' }, h('span', { class: `chip st-${st.key}` }, statusLabel), h('span', { class: 'nextline' }, st.line), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
       cancelBtn ? h('div', { class: 'kv', style: 'margin:0 0 6px' }, cancelBtn) : null,
-      S.previewEnabled ? h('p', {}, h('a', { class: 'btn', href: '/preview.html?board=' + encodeURIComponent(t.id) }, 'Test in PostgreSQL (separate copy)')) : null,
+      S.previewEnabled ? h('p', {}, h('a', { class: 'btn', href: '/preview.html?board=' + encodeURIComponent(t.id) }, 'Manage in PostgreSQL')) : null,
       h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')));
     const sideBody = [
       t.status === 'blocked' ? stuckBox(t.help) : null,
       h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
         t.closure ? h('p', { style: 'color:var(--ok-text);font-weight:600' }, t.closure) : null,
-        h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel), waitBox()),
+        h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel), t.postgresLink ? h('p', {class:'hint'}, 'Managed by PostgreSQL — use the execution and review page.') : waitBox()),
       t.subtasks?.length ? h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, t.subtasks.map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`)))) : null,
       t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null];
     const wasOpen = side.querySelector('.task-more')?.open;

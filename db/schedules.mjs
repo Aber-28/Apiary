@@ -105,6 +105,9 @@ export async function approveDelegation(client,{organisationId,taskId,id,targetT
   if(existing)return existing.task_id===targetTaskId&&existing.worker_id===targetWorkerId?existing:null;
   const target=(await client.query('SELECT status,project_id,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,targetTaskId])).rows[0];
   if(target?.status!=='todo'||target.project_id!==source.project_id||(target.artifact_contract&&target.artifact_contract.workerId!==targetWorkerId))return null;
+  // Generic delegation approval does not authorize replay of ambiguous effects.
+  // Hold the target row while checking the same fence as manual scheduling.
+  if(!(await retryReviewMatches(client,[organisationId,targetTaskId],null)))return null;
   const circular=await client.query(`WITH RECURSIVE deps(id) AS (
    SELECT prerequisite_id FROM task_dependencies WHERE organisation_id=$1 AND task_id=$2
    UNION SELECT d.prerequisite_id FROM task_dependencies d JOIN deps p ON p.id=d.task_id WHERE d.organisation_id=$1

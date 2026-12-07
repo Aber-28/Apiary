@@ -21,3 +21,19 @@ await call(path,'PUT',{status:'todo'},409);
 await call(path+'/cancel','POST',{},409);
 await call('/api/agents/'+record.agentId+'/messages','POST',{taskId:record.id,text:'Run this again'},409);
 console.log('Restart reconciliation and legacy bypass checks passed');
+
+if(record.scheduledLink){
+ let state;
+ for(let i=0;i<100;i++){
+  state=(await call('/api/preview/status','POST',record.scheduledLink)).result;
+  if(state.task.status==='blocked')break;
+  await new Promise(r=>setTimeout(r,500));
+ }
+ assert.equal(state.task.status,'blocked');
+ assert.equal(state.attempts.length,1);
+ const schedules=(await call('/api/preview/listSchedules','POST',record.scheduledLink)).result;
+ assert.equal(schedules.find(s=>s.id===record.scheduleId)?.state,'dispatched');
+ await call('/api/preview/verify','POST',{...record.scheduledLink,id:state.attempts[0].id,accepted:true,rationale:'Reviewed once after restart'});
+ assert.equal((await call('/api/preview/status','POST',record.scheduledLink)).result.task.status,'done');
+ console.log('DP5 scheduled intent executed exactly once after server restart');
+}

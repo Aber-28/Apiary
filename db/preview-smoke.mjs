@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
+import {writeFileSync} from 'node:fs';
 const base=process.env.PREVIEW_BASE||'http://127.0.0.1:7790';
 async function call(path,body,expected=200,method=body===undefined?'GET':'POST'){
  const res=await fetch(base+path,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
@@ -71,6 +72,7 @@ try {
  await call(path,{status:'todo'},409,'PUT');
  await call(path+'/start',{},409);
  assert.equal((await call('/api/preview/status',left.link)).verifications[0].accepted,true);
+ if(process.env.PREVIEW_RESTART_RECORD)writeFileSync(process.env.PREVIEW_RESTART_RECORD,JSON.stringify({id:board.id,link:left.link,agentId:agent.id}));
  assert.deepEqual(errors,[]);
  console.log('Installed preview HTTP, browser and mock agent execution passed');
 }finally{await browser.close();}

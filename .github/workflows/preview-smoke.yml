@@ -2,7 +2,7 @@ name: Developer preview smoke
 on:
   push:
     branches: [Gpt-branch]
-    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-backup.sh','.github/workflows/preview-smoke.yml']
+    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-backup.sh','scripts/preview-verify-backup.py','.github/workflows/preview-smoke.yml']
 permissions:
   contents: read
 jobs:
@@ -121,6 +121,8 @@ jobs:
             test "$(docker exec -u postgres apiary-preview-db psql -At -d apiary_backup_restore_test -c "SELECT status FROM tasks WHERE id='$task_id'")" = done
             test "$(docker exec -u postgres apiary-preview-db psql -At -d apiary_backup_restore_test -c "SELECT state FROM execution_schedule WHERE id='$schedule_id'")" = dispatched
             test "$(docker exec -u postgres apiary-preview-db psql -At -d apiary_backup_restore_test -c "SELECT count(*) FROM attempts WHERE task_id='$task_id'")" = 1
+            python3 db/preview-backup-test.py
+            python3 scripts/preview-verify-backup.py "$bundle"
             echo "Offline backup locked out running server, verified checksums, restored local state and restored PostgreSQL execution records into an isolated database"
           fi
   clean-ubuntu:

@@ -121,15 +121,18 @@ def main():
                 raise RuntimeError("New restore database did not start")
             with (stage / "database.dump").open("rb") as dump:
                 command(docker + ["exec", "-i", "-u", "postgres", "apiary-preview-db",
-                    "pg_restore", "--single-transaction", "--exit-on-error", "--no-owner", "--no-acl",
+                    "sh", "-c", 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"', "sh",
+                    "pg_restore", "--no-password", "--single-transaction", "--exit-on-error", "--no-owner", "--no-acl",
                     "-h", "127.0.0.1", "-d", "apiary_preview"], stdin=dump,
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             restored = json.loads(output(["exec", "-u", "postgres", "apiary-preview-db",
-                "psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+                "sh", "-c", 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"', "sh",
+                "psql", "-w", "-XAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
                 "-d", "apiary_preview", "-c", check.SQL]))
             counts = check.verify_records(state, restored)
             schedules = json.loads(output(["exec", "-u", "postgres", "apiary-preview-db",
-                "psql", "-XAt", "-h", "127.0.0.1", "-d", "apiary_preview", "-c",
+                "sh", "-c", 'export PGPASSWORD="$POSTGRES_PASSWORD"; exec "$@"', "sh",
+                "psql", "-w", "-XAt", "-h", "127.0.0.1", "-d", "apiary_preview", "-c",
                 "SELECT coalesce(json_object_agg(state,n),'{}'::json) FROM (SELECT state,count(*) n FROM execution_schedule GROUP BY state) s"]))
             for child in extracted.iterdir():
                 child.rename(data / child.name)

@@ -1458,6 +1458,23 @@ export class Engine extends EventEmitter {
     const owned = this.projectsOwnedBy(agent);
     return owned.length ? `\nYou lead these projects: ${owned.map((r) => r.name).join(', ')}. When a message arrives in a project you work in its folder. You can also tell someone else about a project with an apiary-send block.\n` : '';
   }
+  // A managed project must not inherit the legacy "mark the whole plan done" shortcut.
+  // This is a conservative local projection; the HTTP stage route additionally
+  // refreshes every managed task from PostgreSQL before a stage transition.
+  managedProjectCompletion(rootId) {
+    const mine=this.tasks.list.filter(t=>t.project===rootId);
+    if(!mine.some(t=>t.postgresLink))return null;
+    const verified=mine.filter(t=>t.postgresLink&&t.postgresStatus==='done'&&t.status==='done'&&t.closedBy==='Independent reviewer');
+    const verifiedIds=new Set(verified.map(t=>t.id));
+    const plan=this.agents[rootId]?.plan;
+    const unverifiedPlanSteps=(plan?.phases||[]).flatMap(p=>p.steps?.length?p.steps:[{}]).filter(st=>!verifiedIds.has(st.taskId)).length;
+    return {total:mine.length,verified:verified.length,remaining:mine.length-verified.length,unmanaged:mine.filter(t=>!t.postgresLink).length,unverifiedPlanSteps,ready:mine.length>0&&verified.length===mine.length&&unverifiedPlanSteps===0};
+  }
+  assertManagedProjectComplete(rootId) {
+    const result=this.managedProjectCompletion(rootId);
+    if(result&&!result.ready)throw httpErr(409,'Project completion requires independent PostgreSQL verification of every project task and plan step. Finish or resolve unverified work first.');
+    return result;
+  }
   setStage(rootId, stage, note = '', by = 'you') {
     const root = this.agents[rootId];
     if (!root || root.parentId) throw httpErr(404, 'No such project');
@@ -1465,6 +1482,7 @@ export class Engine extends EventEmitter {
     if (!STAGES[stage]) throw httpErr(400, 'Stage must be building, maintenance or closed');
     const was = this.stageOf(root);
     if (was === stage) return root;
+    if(stage==='maintenance'||stage==='closed')this.assertManagedProjectComplete(rootId);
     root.stage = stage; root.stageNote = String(note || '').slice(0, 300);
     (root.stageLog ||= []).push({ stage, from: was, at: Date.now(), by, note: root.stageNote });
     if (stage === 'closed') { this.stop(rootId); root.closedAt = Date.now(); }
@@ -1485,15 +1503,17 @@ export class Engine extends EventEmitter {
   }
   _finishAsk(root, { said = false } = {}) {
     if (!root || root.kind === 'general' || root.parentId || this.stageOf(root) !== 'building' || this.finishAsking.has(root.id)) return null;
+    if(this.managedProjectCompletion(root.id))return null; // managed projects use explicit verified stage transitions
     if (Object.values(this.store.data.approvals).some((r) => r.status === 'pending' && r.kind === 'complete' && r.projectId === root.id)) return null;
     this.finishAsking.add(root.id);
     return this._ask(root, { kind: 'complete', title: `${root.name} looks finished. Close it out?`, detail: `${said ? 'You said it is done. ' : 'Everything in the plan is done and no tasks are waiting. '}**Yes:** it goes to 100% and moves to Maintenance (fixes, security updates and small changes). **No:** it stays in progress and you tell the team what to do next.` }).then((r) => {
-      if (r.decision === 'approve') { this._completePlan(root); this.setStage(root.id, 'maintenance', 'You confirmed it is finished.', 'you'); }
+      if (r.decision === 'approve') { if(this.managedProjectCompletion(root.id))return; this._completePlan(root); this.setStage(root.id, 'maintenance', 'You confirmed it is finished.', 'you'); }
       else { root.finishDeclined = true; this._msg(root, { role: 'system', text: 'Okay, it stays in progress. What does the team need to do now? Tell the lead below.' }); this.store.save(); }
     }).catch(() => {}).finally(() => this.finishAsking.delete(root.id));
   }
   // 100%: every phase and step done, and the tasks that came from them closed.
   _completePlan(root) {
+    if(this.managedProjectCompletion(root.id))throw httpErr(409,'Managed project plans cannot be force-completed');
     const plan = root.plan; if (!plan) return;
     for (const ph of plan.phases) { ph.status = 'done'; for (const st of ph.steps) st.done = true; }
     try { this._syncPlanTasks(plan); } catch { /* the plan is still complete */ }

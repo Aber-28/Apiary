@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { retryReviewMatches } from './retry-review.mjs';
 // Dedicated client, trusted organisation context, no existing transaction.
-export async function claimTask(client,{organisationId,taskId,agentId,leaseMs=60000,scheduleId=null,scheduleToken=null}) {
+export async function claimTask(client,{organisationId,taskId,agentId,leaseMs=60000,scheduleId=null,scheduleToken=null,retryReview}) {
  if(!Number.isSafeInteger(leaseMs)||leaseMs<1000||leaseMs>3600000) throw Error('Invalid lease duration');
  await client.query('BEGIN');
  try {
@@ -11,6 +12,7 @@ export async function claimTask(client,{organisationId,taskId,agentId,leaseMs=60
   if(task.artifact_contract&&task.artifact_contract.workerId!==agentId){await client.query('ROLLBACK');return null;}
   const intent=(await client.query("SELECT *,lease_until>clock_timestamp() AS live FROM execution_schedule WHERE organisation_id=$1 AND task_id=$2 AND state IN ('queued','leased') FOR UPDATE",args)).rows[0];
   if(scheduleId ? (!intent||intent.id!==scheduleId||intent.state!=='leased'||!intent.live||intent.lease_token!==scheduleToken||intent.worker_id!==agentId||task.status!=='todo') : !!intent){await client.query('ROLLBACK');return null;}
+  if(!scheduleId&&!(await retryReviewMatches(client,args,retryReview))){await client.query('ROLLBACK');return null;}
   const unmet=await client.query("SELECT 1 FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=$1 AND d.task_id=$2 AND p.status<>'done' LIMIT 1",args);
   if(unmet.rowCount){await client.query('ROLLBACK');return null;}
   const old=(await client.query('SELECT *, expires_at > clock_timestamp() AS live FROM task_claims WHERE organisation_id=$1 AND task_id=$2',args)).rows[0];

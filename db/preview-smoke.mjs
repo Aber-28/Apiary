@@ -37,6 +37,8 @@ try {
  await call('/api/backups',{},409,'PUT');
  await call('/api/backups/run',{},409);
  await call('/api/import',{},409);
+ const upload=await fetch(base+'/api/import',{method:'POST',headers:{'content-type':'application/gzip','x-apiary-import':'1'},body:Buffer.from('not an archive')});
+ assert.equal(upload.status,409);
  await call('/api/reset',{action:'start'},409);
  assert.equal((await call('/api/preview/status',task)).task.status,'done');
  console.log('Legacy partial backup, import and reset are blocked without changing verified task state');
@@ -84,6 +86,17 @@ try {
  // Exercise the real task details route, not only the diagnostic preview page.
  await call('/api/settings',{onboardingDone:true},200,'PUT');
  await call('/api/whatsnew/seen',{});
+ for(const [route,warning,control] of [
+  ['transfer','File-only transfers would omit those records','Download export'],
+  ['backups','Automatic file-only backups are disabled','Back up now'],
+  ['reset','The old file-only factory reset would leave PostgreSQL records behind','Factory reset']
+ ]){
+  await page.goto(base+'/#/'+route);
+  await page.getByText(warning,{exact:false}).waitFor({state:'visible'});
+  assert.equal(await page.getByRole('button',{name:control,exact:true}).count(),0);
+  assert.equal(await page.getByRole('link',{name:control,exact:true}).filter({visible:true}).count(),0);
+ }
+ console.log('Preview backup/transfer/reset pages explain limitations and hide unsafe operations');
  const inline=await call('/api/tasks',{title:'Inline execution smoke',notes:'Check normal task detail workflow.'},201);
  const dependent=await call('/api/tasks',{title:'Dependent smoke',notes:'Requires verified inline work.'},201);
  await call('/api/tasks/'+dependent.id,{blockedBy:[inline.id]},200,'PUT');

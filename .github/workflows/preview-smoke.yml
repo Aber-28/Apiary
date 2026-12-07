@@ -2,7 +2,7 @@ name: Developer preview smoke
 on:
   push:
     branches: [Gpt-branch]
-    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','.github/workflows/preview-smoke.yml']
+    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-backup.sh','.github/workflows/preview-smoke.yml']
 permissions:
   contents: read
 jobs:
@@ -85,6 +85,44 @@ jobs:
           test "$ready" = 1
           node db/preview-restart-smoke.mjs
           if [ "$MODE" = external ]; then python3 db/preview-guided-smoke.py; fi
+          if [ "$MODE" = docker ]; then
+            bash -n scripts/preview-backup.sh
+            mkdir -m 700 "$TEST_HOME/backup-output"
+            if HOME="$TEST_HOME" bash scripts/preview-backup.sh "$TEST_HOME/backup-output" >"$TEST_HOME/backup-active.log" 2>&1; then
+              echo "Backup unexpectedly ran with an active application"; exit 1
+            fi
+            grep -q 'backup requires exclusive access' "$TEST_HOME/backup-active.log"
+            kill "$PID"; wait "$PID"; PID=
+            if HOME="$TEST_HOME" bash scripts/preview-backup.sh "$TEST_HOME/.apiary-preview" >"$TEST_HOME/backup-nested.log" 2>&1; then
+              echo "Backup accepted a recursive destination"; exit 1
+            fi
+            grep -q 'outside the installation and data directories' "$TEST_HOME/backup-nested.log"
+            HOME="$TEST_HOME" bash scripts/preview-backup.sh "$TEST_HOME/backup-output"
+            mapfile -t bundles < <(find "$TEST_HOME/backup-output" -mindepth 1 -maxdepth 1 -type d)
+            test "${#bundles[@]}" = 1
+            bundle="${bundles[0]}"
+            test "$(stat -c %a "$bundle")" = 700
+            (cd "$bundle" && sha256sum -c SHA256SUMS)
+            grep -Fxq "commit=$APIARY_PREVIEW_COMMIT" "$bundle/manifest.txt"
+            test "$(stat -c %a "$bundle/local-state.tar.gz")" = 600
+            test "$(stat -c %a "$bundle/database.dump")" = 600
+            mkdir "$TEST_HOME/extracted"
+            tar -xzf "$bundle/local-state.tar.gz" -C "$TEST_HOME/extracted"
+            cmp "$TEST_HOME/.apiary-preview/state.json" "$TEST_HOME/extracted/.apiary-preview/state.json"
+            cmp "$TEST_HOME/.apiary-preview/db-url" "$TEST_HOME/extracted/.apiary-preview/db-url"
+            test ! -e "$TEST_HOME/extracted/.apiary-preview/install.lock"
+            # Restore only into a fresh isolated database inside this disposable
+            # test container, never into the live source database.
+            docker exec -u postgres apiary-preview-db createdb apiary_backup_restore_test
+            docker exec -i -u postgres apiary-preview-db pg_restore --exit-on-error --no-owner --no-acl -d apiary_backup_restore_test <"$bundle/database.dump"
+            task_id=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.PREVIEW_RESTART_RECORD)).link.taskId')
+            schedule_id=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.PREVIEW_RESTART_RECORD)).scheduleId')
+            [[ "$task_id" =~ ^[0-9a-f-]{36}$ && "$schedule_id" =~ ^[0-9a-f-]{36}$ ]]
+            test "$(docker exec -u postgres apiary-preview-db psql -At -d apiary_backup_restore_test -c "SELECT status FROM tasks WHERE id='$task_id'")" = done
+            test "$(docker exec -u postgres apiary-preview-db psql -At -d apiary_backup_restore_test -c "SELECT state FROM execution_schedule WHERE id='$schedule_id'")" = dispatched
+            test "$(docker exec -u postgres apiary-preview-db psql -At -d apiary_backup_restore_test -c "SELECT count(*) FROM attempts WHERE task_id='$task_id'")" = 1
+            echo "Offline backup locked out running server, verified checksums, restored local state and restored PostgreSQL execution records into an isolated database"
+          fi
   clean-ubuntu:
     runs-on: ubuntu-latest
     timeout-minutes: 15

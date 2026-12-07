@@ -648,6 +648,9 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         const root=engine.setStage(r[1],b.stage,b.note);
         return json(res,200,{stage:engine.stageOf(root),stageLog:root.stageLog||[]});
       }
+      // The legacy transfer/reset routines only cover files, not PostgreSQL.
+      // Reject before reading an upload or issuing a destructive reset challenge.
+      if(preview&&['/api/export','/api/import','/api/reset'].includes(url.pathname))return json(res,409,{error:'Developer preview uses PostgreSQL. File-only export, import and factory reset are disabled; use a coordinated offline VM/database backup or the confirmed preview reset script.'});
       // ----- export and import: move everything to another computer -----
       if (url.pathname === '/api/export' && req.method === 'GET') {
         const opt = { vault: url.searchParams.get('vault') !== '0', files: url.searchParams.get('files') !== '0', version: VERSION };
@@ -708,7 +711,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       }
       if ((r = m(/^\/api\/connections\/(\w+)\/models$/)) && req.method === 'GET') return json(res, 200, await engine.connections.models(r[1]));
       if (url.pathname === '/api/service') {
-        if(preview){const reason='The isolated developer preview runs in its installation terminal; the normal Apiary service is not managed here.';return req.method==='GET'?json(res,200,{supported:false,reason}):json(res,409,{error:reason});}
+        if(preview){const reason='The isolated developer preview uses its guided installer to configure foreground or systemd startup. The normal Apiary service is not managed here.';return req.method==='GET'?json(res,200,{supported:false,reason}):json(res,409,{error:reason});}
         if (req.method === 'GET') return json(res, 200, await service.status());
         if (req.method === 'POST') {
           const b = await readBody(req);
@@ -886,6 +889,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       if (url.pathname === '/api/health/snooze' && req.method === 'POST') { const b = await readBody(req); if (!b.id) return json(res, 400, { error: 'Say which suggestion to hide.' }); engine.health.snooze(b.id, b.days); engine.health.state = { ...engine.health.state, items: engine.health.state.items.filter((i) => i.id !== b.id) }; return json(res, 200, { ...engine.health.state, count: engine.health.count, snoozed: engine.health.snoozedCount }); }
       if (url.pathname === '/api/health/check' && req.method === 'POST') { await readBody(req); const st = await engine.health.run(); return json(res, 200, { ...st, count: engine.health.count }); }
       if (url.pathname === '/api/audit' && req.method === 'GET') { const q = Object.fromEntries(url.searchParams); return json(res, 200, engine.audit.search({ ...q, from: +q.from || 0, to: +q.to || 0 })); }
+      if(preview&&(url.pathname==='/api/backups'||url.pathname.startsWith('/api/backups/')))return json(res,409,{error:'Legacy backups omit PostgreSQL execution records and are disabled in this preview. Back up the stopped VM and any external database together.'});
       if (url.pathname === '/api/backups' && req.method === 'GET') return json(res, 200, { config: engine.backups.config, status: engine.backups.status, files: engine.backups.list(), vaultExists: engine.vault.exists });
       if (url.pathname === '/api/backups' && req.method === 'PUT') { const config = engine.backups.setConfig(await readBody(req)); return json(res, 200, { config, status: engine.backups.status, files: engine.backups.list() }); }
       if (url.pathname === '/api/backups/run' && req.method === 'POST') { await readBody(req); const r = await engine.backups.run('manual'); return json(res, 200, { ...r, files: engine.backups.list(), status: engine.backups.status }); }
@@ -1081,7 +1085,7 @@ export async function main(links = []) {
   setInterval(() => engine.health.run().catch(() => {}), 5 * 60000).unref();   // the map turns red by itself
   setInterval(() => engine.audit.prune(), 3600000).unref();
   setInterval(() => engine.reports.tick().catch(() => {}), 60000).unref();
-  setInterval(() => engine.backups.tick().catch(() => {}), 60000).unref();
+  if(!preview)setInterval(() => engine.backups.tick().catch(() => {}), 60000).unref();
   setTimeout(() => engine.refreshLimits().catch(() => {}), 8000).unref();
   setInterval(() => engine.refreshLimits().catch(() => {}), EVERY).unref();   // once an hour
   if (updater && process.env.APIARY_NO_UPDATE_CHECK !== '1') {

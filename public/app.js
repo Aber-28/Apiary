@@ -321,7 +321,7 @@ addEventListener('hashchange', route);
 function refreshConns() { return api('/api/connections').then((c) => { S.conns = c; renderSide(); }).catch(() => {}); }
 async function loadState() {
   const st = await api('/api/state');
-  Object.assign(S, { agents: st.agents, providers: st.providers, limits: st.limits, recur: st.recur, defs: st.defs, teams: st.teams || [], memory: st.memory || { enabled: true, count: 0 }, approvals: st.approvals || [], reviewWork: st.reviewWork !== false, approvalsDefault: st.approvalsDefault !== false, onboardingDone: st.onboardingDone !== false, orgDone: !!st.orgDone, account: st.account || { exists: false }, defaultProvider: st.defaultProvider || '', version: st.version, meeting: st.meeting || { frequency: 'off' }, autoUpdate: st.autoUpdate !== false, updateCheck: st.updateCheck || 'daily', vault: st.vault || { exists: false, unlocked: false }, update: st.update || null, plainEnglish: st.plainEnglish !== false, imageKeepDays: st.imageKeepDays ?? 30, handover: st.handover !== false, modelAuto: !!st.modelAuto });
+  Object.assign(S, { previewEnabled: !!st.previewEnabled, agents: st.agents, providers: st.providers, limits: st.limits, recur: st.recur, defs: st.defs, teams: st.teams || [], memory: st.memory || { enabled: true, count: 0 }, approvals: st.approvals || [], reviewWork: st.reviewWork !== false, approvalsDefault: st.approvalsDefault !== false, onboardingDone: st.onboardingDone !== false, orgDone: !!st.orgDone, account: st.account || { exists: false }, defaultProvider: st.defaultProvider || '', version: st.version, meeting: st.meeting || { frequency: 'off' }, autoUpdate: st.autoUpdate !== false, updateCheck: st.updateCheck || 'daily', vault: st.vault || { exists: false, unlocked: false }, update: st.update || null, plainEnglish: st.plainEnglish !== false, imageKeepDays: st.imageKeepDays ?? 30, handover: st.handover !== false, modelAuto: !!st.modelAuto });
   S.health = st.health; S.runbookDrafts = st.runbookDrafts || 0; renderUpdateChip(); renderSignOut();
   updateBadge();
 }
@@ -2128,6 +2128,7 @@ async function pageTask(id) {
       h('h1', {}, h('span', { class: 'chip mono', style: 'margin-right:8px' }, t.code || ''), t.title),
       h('div', { class: 'chips' }, h('span', { class: `chip st-${st.key}` }, statusLabel), h('span', { class: 'nextline' }, st.line), (t.labels || []).map((l) => h('span', { class: 'chip' }, l))),
       cancelBtn ? h('div', { class: 'kv', style: 'margin:0 0 6px' }, cancelBtn) : null,
+      S.previewEnabled ? h('p', {}, h('a', { class: 'btn', href: '/preview.html?board=' + encodeURIComponent(t.id) }, 'Test in PostgreSQL (separate copy)')) : null,
       h('small', { class: 'hint', style: 'display:block;margin:6px 0 14px' }, [who ? `With ${who.name}` : 'Not assigned', t.projectName ? `Project ${t.projectName}` : '', t.source === 'human' ? '' : `Added by ${t.source}`, ago(t.updatedAt)].filter(Boolean).join(' · ')));
     const sideBody = [
       t.status === 'blocked' ? stuckBox(t.help) : null,

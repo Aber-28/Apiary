@@ -30,6 +30,7 @@ export async function setRecurrenceEnabled(client,{organisationId,id,enabled}){
  return scoped(client,organisationId,async()=>{
   const row=(await client.query('SELECT * FROM recurrence_rules WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,id])).rows[0];
   if(!row)return null;
+  if(!enabled)await client.query("UPDATE recurrence_occurrences SET state='cancelled' WHERE organisation_id=$1 AND recurrence_id=$2 AND state='reserved'",[organisationId,id]);
   if(row.enabled===enabled)return row;
   // Enabling does not catch up occurrences from the paused interval.
   const next=enabled?nextOccurrence(ruleOf(row),await clock(client)):row.next_due_at;
@@ -67,7 +68,10 @@ export async function listRecurrences(client,{organisationId}){
  return scoped(client,organisationId,async()=>(await client.query('SELECT * FROM recurrence_rules WHERE organisation_id=$1 ORDER BY created_at,id',[organisationId])).rows);
 }
 export async function listOccurrences(client,{organisationId,id}){
- return scoped(client,organisationId,async()=>(await client.query('SELECT * FROM recurrence_occurrences WHERE organisation_id=$1 AND recurrence_id=$2 ORDER BY due_at DESC LIMIT 100',[organisationId,id])).rows);
+ return scoped(client,organisationId,async()=>(await client.query(`SELECT o.*,t.status AS task_status,s.state AS schedule_state FROM recurrence_occurrences o
+  LEFT JOIN tasks t ON t.organisation_id=o.organisation_id AND t.id=o.linked_task_id
+  LEFT JOIN execution_schedule s ON s.organisation_id=o.organisation_id AND s.id=o.id
+  WHERE o.organisation_id=$1 AND o.recurrence_id=$2 ORDER BY o.due_at DESC LIMIT 100`,[organisationId,id])).rows);
 }
 
 // Trusted dispatcher operations. The local task must first be durably staged

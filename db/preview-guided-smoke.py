@@ -1,4 +1,5 @@
 """Interactive installer smoke test using only Python's standard library (Linux PTY)."""
+import contextlib
 import http.cookiejar
 import json
 import os
@@ -6,6 +7,7 @@ import pty
 import select
 import signal
 import tempfile
+import subprocess
 import termios
 import time
 import urllib.error
@@ -14,7 +16,12 @@ import urllib.request
 URL = "postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview"
 PASSWORD = "SmokeOnlySecret42!"
 BASE = "http://127.0.0.1:7792"
-with tempfile.TemporaryDirectory(prefix="apiary-guided-") as home:
+SERVICE_TEST = os.environ.get("PREVIEW_SYSTEMD_SMOKE") == "1"
+home_context = contextlib.nullcontext(os.path.expanduser("~")) if SERVICE_TEST else tempfile.TemporaryDirectory(prefix="apiary-guided-")
+with home_context as home:
+    if SERVICE_TEST:
+        for rel in (".apiary-preview", ".local/share/apiary-preview", ".config/systemd/user/apiary-preview.service"):
+            assert not os.path.lexists(os.path.join(home, rel)), "Service test requires a clean disposable runner home"
     env = dict(os.environ, HOME=home, APIARY_PREVIEW_YES="0", APIARY_PREVIEW_PORT="7792")
     env.pop("APIARY_PREVIEW_DATABASE_URL", None)
     pid, fd = pty.fork()
@@ -63,7 +70,15 @@ with tempfile.TemporaryDirectory(prefix="apiary-guided-") as home:
         enter("apiary.test.example")
         expect("Trusted reverse proxy IPv4 address (127.0.0.1 if on this VM) [127.0.0.1]: ")
         enter("127.0.0.1")
-        expect("running at http://127.0.0.1:7792")
+        expect("Install Apiary as a systemd service (start at boot and keep running after logout)? [")
+        expect("]: ")
+        enter("y" if SERVICE_TEST else "n")
+        if SERVICE_TEST:
+            expect("Apiary service is running. You may close this terminal.")
+            subprocess.run(["systemctl", "--user", "is-enabled", "--quiet", "apiary-preview.service"], check=True)
+            subprocess.run(["systemctl", "--user", "is-active", "--quiet", "apiary-preview.service"], check=True)
+        else:
+            expect("running at http://127.0.0.1:7792")
         assert PASSWORD.encode() not in transcript, "Web password echoed"
         assert URL.encode() not in transcript, "Database URL echoed"
         for name in ("db-url", "auth.json"):
@@ -111,11 +126,34 @@ with tempfile.TemporaryDirectory(prefix="apiary-guided-") as home:
         remote("/api/account", {**authenticated, "Content-Type": "application/json"},
             {"current": PASSWORD}, "DELETE", expected=409)
         print("Guided hidden credentials, FQDN validation, trusted HTTPS proxy, authentication and service isolation passed")
+        if SERVICE_TEST:
+            for name in ("service-node", "service-port", "service-commit"):
+                assert os.stat(os.path.join(home, ".apiary-preview", name)).st_mode & 0o077 == 0
+            before = subprocess.check_output(["systemctl", "--user", "show", "-p", "MainPID", "--value", "apiary-preview.service"]).strip()
+            subprocess.run(["systemctl", "--user", "restart", "apiary-preview.service"], check=True)
+            for i in range(60):
+                try:
+                    with remote("/api/preview/health", authenticated) as response:
+                        assert json.load(response)["enabled"]
+                    break
+                except (OSError, AssertionError):
+                    time.sleep(1)
+            else:
+                raise AssertionError("Service restart did not restore authenticated FQDN access")
+            after = subprocess.check_output(["systemctl", "--user", "show", "-p", "MainPID", "--value", "apiary-preview.service"]).strip()
+            assert before != after and after != b"0"
+            # The service must hold the same lock that excludes a competing installer.
+            lockfile = os.path.join(home, ".apiary-preview", "install.lock")
+            assert subprocess.run(["flock", "-n", lockfile, "true"]).returncode != 0
+            print("Actual systemd user service enabled, restarted, authenticated and exclusively locked")
     except Exception:
         # Keep test credentials out of printed output even if a prompt regresses.
         print(transcript.decode(errors="replace").replace(URL, "[test URL]").replace(PASSWORD, "[test password]")[-5000:])
         raise
     finally:
+        if SERVICE_TEST:
+            subprocess.run(["journalctl", "--user", "-u", "apiary-preview.service", "-n", "60", "--no-pager"], check=False)
+            subprocess.run(["systemctl", "--user", "disable", "--now", "apiary-preview.service"], check=False)
         try:
             os.killpg(pid, signal.SIGTERM)
         except ProcessLookupError:

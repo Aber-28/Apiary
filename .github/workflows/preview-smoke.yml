@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install --no-save --no-package-lock playwright@1
+      - run: npm install --no-save --no-package-lock playwright@1 pg@8.16.3
       - run: npx playwright install --with-deps chromium
       - name: Install and test preview
         env:
@@ -64,7 +64,7 @@ jobs:
           test "$ready" = 1
           test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$APIARY_PREVIEW_COMMIT"
           export PREVIEW_RESTART_RECORD="$TEST_HOME/restart-record.json"
-          node db/preview-smoke.mjs
+          PREVIEW_RECURRENCE_DB_FILE="$TEST_HOME/.apiary-preview/db-url" node db/preview-smoke.mjs
           kill "$PID"
           wait "$PID"
           # Simulate a stale legacy cache after a process interruption.

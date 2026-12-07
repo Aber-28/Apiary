@@ -51,8 +51,25 @@ try {
  assert.equal(failedState.attempts[0].status,'failed');
  assert.notEqual(failedState.task.status,'done');
  assert.ok(!failedState.evidence.some(e=>e.kind==='agent-report'));
+ const failureEvidence=failedState.evidence.find(e=>e.attempt_id===failedState.attempts[0].id&&e.kind==='execution-failure');
+ assert.deepEqual(failureEvidence?.payload,{category:'transient'});
+
  await call('/api/preview/verify',{...failedLink,id:failedState.attempts[0].id,accepted:true,rationale:'Cannot accept a failed turn'},409);
- const retriedState=await call('/api/preview/run',{...failedLink,realAgentId:agent.id});
+ await call('/api/settings',{onboardingDone:true},200,'PUT');
+ await call('/api/whatsnew/seen',{});
+ await page.goto(base+'/#/task/'+failedTask.id);
+ const failedPanel=page.getByRole('region',{name:'PostgreSQL execution'});
+ await failedPanel.getByRole('alert').filter({hasText:'The provider connection failed'}).waitFor({state:'visible'});
+ const retry=failedPanel.getByRole('button',{name:'Retry with selected agent'});
+ await retry.waitFor({state:'visible'});
+ await failedPanel.getByLabel('Execution worker').selectOption(agent.id);
+ page.once('dialog',d=>d.dismiss());
+ await retry.click();
+ assert.equal((await call('/api/preview/status',failedLink)).attempts.length,1);
+ page.once('dialog',d=>d.accept());
+ await retry.click();
+ await failedPanel.getByRole('status').filter({hasText:'Awaiting independent review'}).waitFor({state:'visible',timeout:30000});
+ const retriedState=await call('/api/preview/status',failedLink);
  assert.equal(retriedState.task.status,'blocked');
  assert.equal(retriedState.attempts.length,2);
  assert.equal(retriedState.attempts[0].status,'succeeded');

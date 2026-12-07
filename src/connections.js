@@ -6,6 +6,8 @@ import path from 'node:path';
 import { run } from './exec.js';
 import { which } from './providers.js';
 import { github } from './github.js';
+import { LOGIN_RE } from './health.js';
+import { looksLikeLimit } from './usage.js';
 
 const DEFAULTS = {
   claude: { method: 'cli', apiKey: '', model: '' },
@@ -21,7 +23,8 @@ const PRESETS = {
 const last4 = (s) => (s ? `••••${s.slice(-4)}` : '');
 
 export class Connections {
-  constructor(store) { this.store = store; this._cache = new Map(); }
+  constructor(store) { this.store = store; this._cache = new Map(); this._testing = new Set(); this._revision = new Map(); }
+  get checks() { return ((this.store.data.settings ||= {}).connectionChecks ||= {}); }
   get all() { return (this.store.data.settings ||= {}).connections ||= {}; }
   get(id) { return { ...DEFAULTS[id], ...(this.all[id] || {}) }; }
   // A model the AI said it does not have any more is left out of every list from then on, so nobody picks a dead one.
@@ -42,6 +45,10 @@ export class Connections {
       if (patch.apiKey !== undefined) cur.apiKey = String(patch.apiKey || '').trim();
       if (patch.model !== undefined) cur.model = String(patch.model || '').trim().slice(0, 100);
     } else if (patch.token !== undefined) cur.token = String(patch.token || '').trim();
+    const old=this.get(id);
+    if(old.method!==cur.method||old.apiKey!==cur.apiKey||old.model!==cur.model||old.token!==cur.token){
+      delete this.checks[id]; this._revision.set(id,(this._revision.get(id)||0)+1);
+    }
     this.all[id] = cur;
     this._cache.clear();
     this.store.save();
@@ -74,6 +81,8 @@ export class Connections {
         api: { saved: !!c.apiKey, hint: last4(c.apiKey), model: c.model },
       };
       v.ready = c.method === 'api' ? !!c.apiKey : !!bin;
+      const checked=this.checks[id];
+      v.readiness={status:!v.ready?'missing':!checked?'untested':Date.now()-checked.at>24*3600000?'stale':checked.ok?'verified':'failed',at:checked?.at||null,category:checked?.category||null};
     }
     this._cache.set(id, { at: Date.now(), v });
     return v;
@@ -86,11 +95,25 @@ export class Connections {
       const s = await github.status(c);
       return s.ok ? { ok: true, detail: s.account ? `Signed in as ${s.account}` : 'Signed in' } : { ok: false, error: s.reason };
     }
+    if(this._testing.has(id))return {ok:false,error:'A connection test is already running.'};
+    this._testing.add(id);
+    const revision=this._revision.get(id)||0;
     try {
       const agent = { id: 'test', name: 'test', provider: id, method: c.method, cwd: process.cwd(), access: 'safe', model: c.model || '' };
-      const text = await providers.quickCheck(agent, c);
-      return { ok: true, detail: `Replied: ${text.slice(0, 60)}` };
-    } catch (e) { return { ok: false, error: e.message }; }
+      const reply = await providers.quickCheck(agent, c);
+      if(!String(reply||'').trim())throw Error('Empty connection test response');
+      if((this._revision.get(id)||0)!==revision)return {ok:false,error:'Connection settings changed during the test. Test again.'};
+      this.checks[id]={at:Date.now(),ok:true};
+      this.store.save();
+      return {ok:true,detail:'Provider responded successfully'};
+    } catch (e) {
+      if((this._revision.get(id)||0)!==revision)return {ok:false,error:'Connection settings changed during the test. Test again.'};
+      const message=String(e?.message||'');
+      const category=LOGIN_RE.test(message)?'auth':looksLikeLimit(message)?'limit':/timeout|aborted|network|fetch failed|ECONN|ENOTFOUND/i.test(message)?'network':'other';
+      this.checks[id]={at:Date.now(),ok:false,category};
+      this.store.save();
+      return {ok:false,error:{auth:'Authentication failed. Check sign-in or API key.',limit:'Provider quota or usage limit reached.',network:'Provider connection failed or timed out.',other:'Provider test failed. Check installation, model and provider configuration.'}[category]};
+    } finally {this._testing.delete(id);this._cache.delete(id);}
   }
 
   // Models Codex has told this computer about (its own cache and config), when it is installed and signed in.

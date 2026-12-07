@@ -16,6 +16,18 @@ const open = (list) => (list || []).filter((x) => x && x.status !== 'done');
 // taskState(task, { approvals }) -> { key, label, line }
 // approvals: pending approvals (each may carry agentId) so a task whose agent is waiting for you counts as "Needs you".
 export function taskState(t, { approvals = [] } = {}) {
+  if(t.postgresLink){
+    const labels={
+      pending:['needs','Preparing the PostgreSQL task; reopen to retry'],
+      todo:['todo','Ready for PostgreSQL execution'],
+      running:['working','Execution running or awaiting lease recovery'],
+      blocked:['needs','Execution report ready for independent review'],
+      done:['done','Independently verified in PostgreSQL'],
+      failed:['needs','Execution attempt limit reached']
+    };
+    const [key,line]=labels[t.postgresStatus]||['needs','Database status unavailable'];
+    return {key,label:GROUP_LABEL[key],line};
+  }
   const wait = open(t.dependsOn), kids = (t.waitingFor || []);
   if (t.status === 'done') return { key: 'done', label: GROUP_LABEL.done, line: t.closure || 'Finished' };
   if (t.status === 'blocked') return { key: 'needs', label: GROUP_LABEL.needs, line: t.help?.why ? firstSentence(t.help.why) : 'Stuck. It needs a decision from you' };

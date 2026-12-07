@@ -269,7 +269,39 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         if (!preview) return json(res,404,{error:'PostgreSQL preview disabled'});
         const operation=url.pathname.slice('/api/preview/'.length);
         if (operation==='health' && req.method==='GET') return json(res,200,await preview.dispatch(operation));
-        if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify'].includes(operation)) {
+        if (req.method==='GET' && operation==='agents') return json(res,200,{result:engine.assignable()});
+        if (req.method==='POST' && operation==='run') {
+          const b=await readBody(req);
+          const agent=engine.agents[b.realAgentId];
+          if (!agent || agent.retired || !engine.assignable().some(a=>a.id===agent.id)) return json(res,400,{error:'Choose an active agent'});
+          if (engine.chains.get(agent.id) && agent.status==='working') return json(res,409,{error:'Agent is busy'});
+          const state=await preview.dispatch('status',b);
+          if (!state) return json(res,404,{error:'Task not found'});
+          const claim=await preview.dispatch('claim',b);
+          if (!claim) return json(res,409,{error:'Task is not available'});
+          const ctx={...b,...claim};
+          let lost=false, renewing=Promise.resolve();
+          const timer=setInterval(()=>{renewing=renewing.then(async()=>{if(!await preview.dispatch('renew',ctx))lost=true;}).catch(()=>{lost=true;});},15000);
+          timer.unref();
+          try {
+            const opts={noQuick:true,noTask:true};
+            const reply=await engine.send(agent.id,state.task.title,null,opts);
+            clearInterval(timer); await renewing;
+            if(lost) return json(res,409,{error:'Execution lease lost; outcome not recorded'});
+            if(engine.stopped.has(agent.id)||['blocked','needs-you','working'].includes(opts.status?.state)){
+              await preview.dispatch('finish',{...ctx,outcome:'failed'});
+              return json(res,409,{error:'Agent did not finish; task not completed'});
+            }
+            const recorded=await preview.dispatch('evidence',{...ctx,kind:'agent-report',payload:{agent:agent.id,report:engine._redact(String(reply||'')).slice(0,16000)}});
+            if(!recorded||!await preview.dispatch('finish',{...ctx,outcome:'succeeded'})) return json(res,409,{error:'Execution lease lost'});
+            return json(res,200,{result:await preview.dispatch('status',ctx)});
+          } catch(e) {
+            clearInterval(timer); await renewing;
+            if(!lost) await preview.dispatch('finish',{...ctx,outcome:'failed'}).catch(()=>{});
+            return json(res,500,{error:'Agent execution failed; inspect agent logs'});
+          } finally {clearInterval(timer);}
+        }
+        if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify','status'].includes(operation)) {
           try { return json(res,200,{result:await preview.dispatch(operation,await readBody(req))}); }
           catch(e){ return json(res,e.status||400,{error:'Preview operation failed'}); }
         }
@@ -720,11 +752,12 @@ export async function main(links = []) {
   }
   // the AI tools are installed for this user in ~/.local/bin; make sure a service finds them too
   { const bin = path.join(os.homedir(), '.local', 'bin'), parts = (process.env.PATH || '').split(path.delimiter); if (!parts.includes(bin)) process.env.PATH = [...parts, bin].filter(Boolean).join(path.delimiter); }
+  if (process.env.APIARY_PREVIEW_DATABASE_URL && !LOOPBACK.has(HOST)) throw new Error('Developer preview requires loopback access');
   const preview = process.env.APIARY_PREVIEW_DATABASE_URL ? await (await import('../db/preview.mjs')).openPreview(process.env.APIARY_PREVIEW_DATABASE_URL) : null;
   const store = new Store();
   const engine = new Engine(store);
   if (!engine.available.length) console.warn('No AI connected yet. Open the web UI > Connections, or install the `claude` / `codex` CLI.');
-  const updater = new Updater({ dir: fileURLToPath(new URL('..', import.meta.url)), current: VERSION, authArgs: () => authArgs(engine.connections.get('github')) });
+  const updater = preview ? null : new Updater({ dir: fileURLToPath(new URL('..', import.meta.url)), current: VERSION, authArgs: () => authArgs(engine.connections.get('github')) });
   const restart = () => {
     store.flush(); engine.memory.flush();
     // INVOCATION_ID is set by systemd for every service it starts
@@ -751,7 +784,7 @@ export async function main(links = []) {
   setInterval(() => engine.backups.tick().catch(() => {}), 60000).unref();
   setTimeout(() => engine.refreshLimits().catch(() => {}), 8000).unref();
   setInterval(() => engine.refreshLimits().catch(() => {}), EVERY).unref();   // once an hour
-  if (process.env.APIARY_NO_UPDATE_CHECK !== '1') {
+  if (updater && process.env.APIARY_NO_UPDATE_CHECK !== '1') {
     // the schedule is the person's choice (daily, weekly, monthly or manual); this only asks whether a check is due
     const auto = () => { if (engine.updateDue()) { engine.markUpdateChecked(); updater.check().catch(() => {}); } };
     setTimeout(auto, 20000).unref(); setInterval(auto, 30 * 60000).unref();

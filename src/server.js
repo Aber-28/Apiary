@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // HTTP + SSE server. Binds to localhost by default because agents can run commands on this machine.
 import { typeOf } from './vault.js';
+import { verifyArtifact } from './artifact-verification.js';
 import * as gmail from './gmail.js';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import http from 'node:http';
@@ -117,6 +118,94 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   }
 
 
+  async function runPreview(b,respond,scheduled=null){
+          if(!canonicalUuid(b.organisationId)||!canonicalUuid(b.taskId))return respond(400,{error:'Invalid task identity'});
+          const linked=managed(b);
+          if(!linked&&managedOrganisation(b))return respond(409,{error:'Task identity mismatch'});
+          if(linked){
+            if(b.organisationId!==linked.postgresLink.organisationId||b.taskId!==linked.postgresLink.taskId)return respond(409,{error:'Task identity mismatch'});
+            b={...linked.postgresLink,realAgentId:b.realAgentId};
+          }
+          const agent=engine.agents[b.realAgentId];
+          if (!agent || agent.retired || !previewWorkers(linked).some(a=>a.id===agent.id)) return respond(400,{error:'Choose an active agent'});
+          if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(b.taskId)||(engine.chains.get(agent.id)&&['working','waiting'].includes(agent.status)))return respond(409,{error:'Agent or task is already executing'});
+          // Reserve synchronously before any database await; two concurrent HTTP
+          // requests must not queue multiple managed turns onto the same agent.
+          activePreviewAgents.add(agent.id);activePreviewTasks.add(b.taskId);
+          try {
+          const state=await preview.dispatch('status',b);
+          if (!state) return respond(404,{error:'Task not found'});
+          if(state.dependencies?.some(d=>d.status!=='done'))return respond(409,{error:'Waiting for independently verified prerequisites'});
+          if(linked&&state.task.status==='running')return respond(409,{error:'Reconcile the expired execution before retrying'});
+          if(linked)b={...b,agentId:await preview.dispatch('workerRef',{organisationId:b.organisationId,realAgentId:agent.id,name:agent.name})};
+          if(state.task.artifact_contract && (!linked||state.task.artifact_contract.workerId!==b.agentId||state.task.artifact_contract.workspace!==agent.cwd))return respond(409,{error:'Artifact contract requires the original approved worker and workspace'});
+          const claim=await preview.dispatch('claim',{...b,scheduleId:scheduled?.id||null,scheduleToken:scheduled?.lease_token||null});
+          if (!claim) {if(linked)await projectTask(linked);return respond(409,{error:'Task is not available'});}
+          const ctx={...b,...claim};
+          let lost=false, projected=false, renewing=Promise.resolve();
+          const timer=setInterval(()=>{renewing=renewing.then(async()=>{if(!await preview.dispatch('renew',ctx))lost=true;}).catch(()=>{lost=true;});},15000);
+          timer.unref();
+          try {
+            if(linked)await projectTask(linked);
+            const opts={noQuick:true,noTask:true,managedExecution:!!linked};
+            const reply=await engine.send(agent.id,state.task.title,null,opts);
+            clearInterval(timer); await renewing;
+            if(lost) return respond(409,{error:'Execution lease lost; outcome not recorded'});
+            if(engine.stopped.has(agent.id)||['blocked','needs-you','working'].includes(opts.status?.state)){
+              await preview.dispatch('finish',{...ctx,outcome:'failed'});
+              return respond(409,{error:'Agent did not finish; task not completed'});
+            }
+            const report=engine._redact(String(reply||'')).trim().slice(0,16000);
+            if(!report){await preview.dispatch('finish',{...ctx,outcome:'failed'});return respond(409,{error:'No execution report received'});}
+            const recorded=await preview.dispatch('evidence',{...ctx,kind:'agent-report',payload:{agent:agent.id,report}});
+            if(!recorded)return respond(409,{error:'Execution lease lost'});
+            const contract=state.task.artifact_contract;
+            let artifact=null;
+            if(contract){
+              artifact=await verifyArtifact(contract);
+              if(!await preview.dispatch('evidence',{...ctx,kind:'independent-artifact',payload:{...artifact,contract}}))return respond(409,{error:'Execution lease lost'});
+            }
+            if(!await preview.dispatch('finish',{...ctx,outcome:'succeeded'})) return respond(409,{error:'Execution lease lost'});
+            if(artifact)await preview.dispatch('verify',{...linked.postgresLink,id:ctx.id,accepted:artifact.accepted,rationale:artifact.reason});
+            const result=linked?await projectTask(linked):await preview.dispatch('status',ctx);
+            projected=!!linked;
+            return respond(200,{result});
+          } catch(e) {
+            clearInterval(timer); await renewing;
+            if(!lost) await preview.dispatch('finish',{...ctx,outcome:'failed'}).catch(()=>{});
+            return respond(500,{error:'Agent execution failed; inspect agent logs'});
+          } finally {clearInterval(timer);if(linked&&!projected)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
+          } finally {activePreviewAgents.delete(agent.id);activePreviewTasks.delete(b.taskId);}
+        }
+
+  // Only service-owned schedule leases enter the common execution path.
+  // Claim and dispatch acknowledgement commit together; an interrupted claim
+  // is never silently replayed after a restart.
+  let schedulerBusy=false;
+  async function schedulerTick(){
+    if(!preview||schedulerBusy)return;
+    schedulerBusy=true;
+    try{
+      const organisations=[...new Set(engine.tasks.list.filter(t=>t.postgresLink&&t.postgresStatus!=='pending').map(t=>t.postgresLink.organisationId))];
+      const {workerIdentity}=await import('../db/preview.mjs');
+      for(const organisationId of organisations){
+        await preview.dispatch('reapSchedules',{organisationId});
+        const job=await preview.dispatch('leaseSchedule',{organisationId});
+        if(!job)continue;
+        try{
+          const t=managed({taskId:job.task_id});
+          const agent=t&&t.postgresLink.organisationId===organisationId&&previewWorkers(t).find(a=>workerIdentity(organisationId,a.id)===job.worker_id);
+          if(agent)await runPreview({...t.postgresLink,realAgentId:agent.id},()=>{},job);
+        }finally{
+          // No-op after a successful atomic claim. Otherwise retry only the
+          // undispatched intent, not an external action or expired lease.
+          await preview.dispatch('releaseSchedule',{organisationId,id:job.id,leaseToken:job.lease_token});
+        }
+      }
+    }catch(e){console.error('Managed scheduler tick failed:',e.code||'UNKNOWN');}
+    finally{schedulerBusy=false;}
+  }
+
   const resetGate = new ResetGate();
   engine.on('event', (ev) => {
     const data = `data: ${JSON.stringify(ev)}\n\n`;
@@ -206,7 +295,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
     engine.on('event', runQueuedUpdate);
     setInterval(runQueuedUpdate, 5000).unref();
   }
-  return http.createServer(async (req, res) => {
+  const server=http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://x');
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
     try {
@@ -368,56 +457,29 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if(!state)return json(res,503,{error:'Managed task initialization incomplete; reopen to retry'});
           return json(res,200,{result:{link:t.postgresLink,state,sourceCode:t.code,preferredAgent:t.assignee?.id||null}});
         }
-        if (req.method==='POST' && operation==='run') {
-          let b=await readBody(req);
-          if(!canonicalUuid(b.organisationId)||!canonicalUuid(b.taskId))return json(res,400,{error:'Invalid task identity'});
-          const linked=managed(b);
-          if(!linked&&managedOrganisation(b))return json(res,409,{error:'Task identity mismatch'});
-          if(linked){
-            if(b.organisationId!==linked.postgresLink.organisationId||b.taskId!==linked.postgresLink.taskId)return json(res,409,{error:'Task identity mismatch'});
-            b={...linked.postgresLink,realAgentId:b.realAgentId};
+        if(req.method==='POST'&&operation==='run')return await runPreview(await readBody(req),(status,data)=>json(res,status,data));
+        if(req.method==='POST'&&['artifactContract','schedule','listSchedules','cancelSchedule'].includes(operation)){
+          const b=await readBody(req);
+          const t=managed(b);
+          if(!t||b.organisationId!==t.postgresLink.organisationId)return json(res,404,{error:'Managed task not found'});
+          const link=t.postgresLink;
+          if(operation==='listSchedules')return json(res,200,{result:await preview.dispatch(operation,link)});
+          if(operation==='cancelSchedule'){
+            const history=await preview.dispatch('listSchedules',link);
+            if(!history.some(s=>s.id===b.id))return json(res,404,{error:'Schedule not found'});
+            return json(res,200,{result:await preview.dispatch(operation,{...link,id:b.id})});
           }
           const agent=engine.agents[b.realAgentId];
-          if (!agent || agent.retired || !previewWorkers(linked).some(a=>a.id===agent.id)) return json(res,400,{error:'Choose an active agent'});
-          if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(b.taskId)||(engine.chains.get(agent.id)&&['working','waiting'].includes(agent.status)))return json(res,409,{error:'Agent or task is already executing'});
-          // Reserve synchronously before any database await; two concurrent HTTP
-          // requests must not queue multiple managed turns onto the same agent.
-          activePreviewAgents.add(agent.id);activePreviewTasks.add(b.taskId);
-          try {
-          const state=await preview.dispatch('status',b);
-          if (!state) return json(res,404,{error:'Task not found'});
-          if(state.dependencies?.some(d=>d.status!=='done'))return json(res,409,{error:'Waiting for independently verified prerequisites'});
-          if(linked&&state.task.status==='running')return json(res,409,{error:'Reconcile the expired execution before retrying'});
-          if(linked)b={...b,agentId:await preview.dispatch('workerRef',{organisationId:b.organisationId,realAgentId:agent.id,name:agent.name})};
-          const claim=await preview.dispatch('claim',b);
-          if (!claim) {if(linked)await projectTask(linked);return json(res,409,{error:'Task is not available'});}
-          const ctx={...b,...claim};
-          let lost=false, projected=false, renewing=Promise.resolve();
-          const timer=setInterval(()=>{renewing=renewing.then(async()=>{if(!await preview.dispatch('renew',ctx))lost=true;}).catch(()=>{lost=true;});},15000);
-          timer.unref();
-          try {
-            if(linked)await projectTask(linked);
-            const opts={noQuick:true,noTask:true,managedExecution:!!linked};
-            const reply=await engine.send(agent.id,state.task.title,null,opts);
-            clearInterval(timer); await renewing;
-            if(lost) return json(res,409,{error:'Execution lease lost; outcome not recorded'});
-            if(engine.stopped.has(agent.id)||['blocked','needs-you','working'].includes(opts.status?.state)){
-              await preview.dispatch('finish',{...ctx,outcome:'failed'});
-              return json(res,409,{error:'Agent did not finish; task not completed'});
-            }
-            const report=engine._redact(String(reply||'')).trim().slice(0,16000);
-            if(!report){await preview.dispatch('finish',{...ctx,outcome:'failed'});return json(res,409,{error:'No execution report received'});}
-            const recorded=await preview.dispatch('evidence',{...ctx,kind:'agent-report',payload:{agent:agent.id,report}});
-            if(!recorded||!await preview.dispatch('finish',{...ctx,outcome:'succeeded'})) return json(res,409,{error:'Execution lease lost'});
-            const result=linked?await projectTask(linked):await preview.dispatch('status',ctx);
-            projected=!!linked;
-            return json(res,200,{result});
-          } catch(e) {
-            clearInterval(timer); await renewing;
-            if(!lost) await preview.dispatch('finish',{...ctx,outcome:'failed'}).catch(()=>{});
-            return json(res,500,{error:'Agent execution failed; inspect agent logs'});
-          } finally {clearInterval(timer);if(linked&&!projected)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
-          } finally {activePreviewAgents.delete(agent.id);activePreviewTasks.delete(b.taskId);}
+          if(!agent||agent.retired||!previewWorkers(t).some(a=>a.id===agent.id))return json(res,400,{error:'Choose an authorised project worker'});
+          const workerId=await preview.dispatch('workerRef',{...link,realAgentId:agent.id,name:agent.name});
+          if(operation==='artifactContract'){
+            if(typeof agent.cwd!=='string'||!path.isAbsolute(agent.cwd))return json(res,400,{error:'Worker requires a local workspace'});
+            const contract={workerId,workspace:agent.cwd,relativePath:b.relativePath,expectedSha256:typeof b.expectedSha256==='string'?b.expectedSha256.toLowerCase():''};
+            return json(res,200,{result:await preview.dispatch(operation,{...link,contract})});
+          }
+          const dueAt=b.dueAt;
+          if(typeof dueAt!=='string'||!Number.isFinite(Date.parse(dueAt))||Date.parse(dueAt)<=Date.now())return json(res,400,{error:'Choose a future execution time'});
+          return json(res,200,{result:await preview.dispatch('schedule',{...link,workerId,dueAt})});
         }
         if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify','status','recover'].includes(operation)) {
           try {
@@ -893,6 +955,12 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       json(res, e.status || 500, { error: e.message, ...(e.needsPassphrase ? { needsPassphrase: true } : {}) });
     }
   });
+  let scheduleTimer=null;
+  if(preview){
+    server.on('listening',()=>{scheduleTimer=setInterval(()=>void schedulerTick(),2000);scheduleTimer.unref();});
+    server.on('close',()=>clearInterval(scheduleTimer));
+  }
+  return server;
 }
 
 export async function main(links = []) {

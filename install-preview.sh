@@ -279,7 +279,6 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=exec
-WorkingDirectory="%h/.local/share/apiary-preview"
 ExecStart=/bin/bash "%h/.local/share/apiary-preview/scripts/preview-service.sh"
 Restart=on-failure
 RestartSec=10
@@ -291,6 +290,7 @@ UMask=0077
 WantedBy=default.target
 UNIT_EOF
   mv -f "$unit_tmp" "$UNIT"
+  if command -v systemd-analyze >/dev/null; then systemd-analyze --user verify "$UNIT" || die "Systemd unit validation failed"; fi
   systemctl --user daemon-reload || die "Could not reload user systemd"
   RUN_SERVICE=1
  fi

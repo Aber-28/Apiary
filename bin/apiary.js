@@ -34,9 +34,8 @@ import path from 'node:path';
 async function hiddenLine(prompt) {
   const { stdin, stderr } = process;
   if (!stdin.isTTY) { let d = ''; for await (const c of stdin) d += c; return d.replace(/\r?\n$/, ''); }
-  stderr.write(prompt);
   return new Promise((resolve) => {
-    let v = ''; stdin.setRawMode(true); stdin.resume(); stdin.setEncoding('utf8');
+    let v = ''; stdin.setRawMode(true); stdin.setEncoding('utf8');
     const on = (ch) => {
       for (const c of ch) {
         if (c === '\r' || c === '\n' || c === '\u0004') { stdin.setRawMode(false); stdin.pause(); stdin.off('data', on); stderr.write('\n'); return resolve(v); }
@@ -45,6 +44,8 @@ async function hiddenLine(prompt) {
       }
     };
     stdin.on('data', on);
+    stderr.write(prompt);
+    stdin.resume();
   });
 }
 // One token, created on first use and kept (private file) so the link stays the same between restarts.

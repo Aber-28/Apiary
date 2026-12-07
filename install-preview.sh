@@ -174,9 +174,73 @@ if [ "$TTY" = 1 ]; then
 else
  say "Unattended mode: no new web login is configured; keep this instance isolated."
 fi
+# Remote access is opt-in. Noninteractive installations remain loopback-only.
+export APIARY_PREVIEW_ACCESS=local APIARY_PREVIEW_FQDN='' APIARY_PREVIEW_PROXY_IP=127.0.0.1
+unset APIARY_ALLOWED_HOSTS
+if [ "$TTY" = 1 ]; then
+ previous=local
+ if [ -f "$DATA/access-mode" ]; then previous=$(cat "$DATA/access-mode"); fi
+ remote_default=n
+ if [ "$previous" = lan ] || [ "$previous" = fqdn ]; then remote_default=y; fi
+ if confirm "Will you access Apiary from another device?" "$remote_default"; then
+  fqdn_default=n
+  if [ "$previous" = fqdn ]; then fqdn_default=y; fi
+  if confirm "Do you have an FQDN (fully qualified domain name) for Apiary?" "$fqdn_default"; then
+   say "Use an HTTPS reverse proxy that you control, on your private network. DNS and certificates are not changed automatically."
+   old_name=""
+   if [ -f "$DATA/access-fqdn" ]; then old_name=$(cat "$DATA/access-fqdn"); fi
+   while true; do
+    name=$(ask "Apiary FQDN (hostname only, e.g. apiary.example.com)" "$old_name")
+    name=${name,,}
+    if node --input-type=module -e 'import {validFqdn} from "./src/preview-access.js";process.exit(validFqdn(process.argv[1])?0:1)' "$name"; then break; fi
+    say "Enter a valid hostname, without https://, a path or a port."
+   done
+   old_proxy=127.0.0.1
+   if [ -f "$DATA/access-proxy" ]; then old_proxy=$(cat "$DATA/access-proxy"); fi
+   while true; do
+    proxy=$(ask "Trusted reverse proxy IPv4 address (127.0.0.1 if on this VM)" "$old_proxy")
+    if node --input-type=module -e 'import {privateIPv4} from "./src/preview-access.js";const v=process.argv[1];process.exit(v==="127.0.0.1"||privateIPv4(v)&&!v.includes(":")?0:1)' "$proxy"; then break; fi
+    say "Enter 127.0.0.1 or a private LAN IPv4 address."
+   done
+   export APIARY_PREVIEW_ACCESS=fqdn APIARY_PREVIEW_FQDN="$name" APIARY_PREVIEW_PROXY_IP="$proxy"
+   if [ "$proxy" != 127.0.0.1 ]; then export APIARY_HOST=0.0.0.0; fi
+  else
+   say "Direct LAN access uses unencrypted HTTP. Passwords and sessions are not protected from network interception."
+   say "Use only a trusted private network; never port-forward this service to the Internet. HTTPS or an SSH tunnel is safer."
+   if confirm "Enable direct HTTP access on your private LAN anyway?" n; then
+    export APIARY_PREVIEW_ACCESS=lan APIARY_HOST=0.0.0.0
+   fi
+  fi
+ fi
+ if [ "$APIARY_PREVIEW_ACCESS" != local ]; then
+  node bin/apiary.js user status | grep -q 'Sign-in is on' || die "Remote access requires a web login"
+ fi
+ printf '%s\n' "$APIARY_PREVIEW_ACCESS" >"$DATA/access-mode"
+ printf '%s\n' "$APIARY_PREVIEW_FQDN" >"$DATA/access-fqdn"
+ printf '%s\n' "$APIARY_PREVIEW_PROXY_IP" >"$DATA/access-proxy"
+fi
+# Validate the actual listener before startup, including the wildcard binding.
+node --input-type=module -e 'import net from "node:net";import {previewAccess} from "./src/preview-access.js";previewAccess(process.env);const s=net.createServer();s.on("error",()=>process.exit(1));s.listen(Number(process.env.APIARY_PORT),process.env.APIARY_HOST,()=>s.close());' || die "Selected listener is unavailable; stop the conflicting service or choose another port."
 say "Preview commit: $(git rev-parse HEAD)"
 say "Open http://127.0.0.1:$PORT/ (keep this terminal open)"
 say "Complete the browser onboarding to install/sign in to Claude or Codex and create an agent."
-say "From another computer, use: ssh -N -L $PORT:127.0.0.1:$PORT $(id -un)@YOUR_VM_IP"
+case "$APIARY_PREVIEW_ACCESS" in
+ lan)
+  say "From another device on your private LAN, open http://YOUR_VM_IP:$PORT/"
+  say "VM addresses: $(hostname -I 2>/dev/null || true)"
+  ;;
+ fqdn)
+  say "From another device, open https://$APIARY_PREVIEW_FQDN/ after configuring DNS and your HTTPS reverse proxy."
+  if [ "$APIARY_PREVIEW_PROXY_IP" = 127.0.0.1 ]; then
+   say "Reverse proxy upstream: http://127.0.0.1:$PORT"
+  else
+   say "Reverse proxy upstream: http://YOUR_VM_IP:$PORT (VM addresses: $(hostname -I 2>/dev/null || true))"
+   say "Restrict the upstream port to your trusted proxy IP $APIARY_PREVIEW_PROXY_IP and local connections."
+  fi
+  say "Preserve the original Host header, overwrite X-Forwarded-Proto with https, disable SSE buffering, and configure a long streaming timeout."
+  say "Do not forward the Apiary upstream port to the Internet. Keep access private or behind your VPN."
+  ;;
+ *) say "From another computer, use: ssh -N -L $PORT:127.0.0.1:$PORT $(id -un)@YOUR_VM_IP";;
+esac
 say "To stop, press Ctrl+C. To restart, rerun the same one-line command."
 exec node src/server.js

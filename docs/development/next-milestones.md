@@ -1,0 +1,48 @@
+# Apiary — next milestones
+
+## DP7: freeze and validate
+
+DP6 remains the approved personal-test pin: `76371d95bbd1ba5e24cb239b143ddec5c6e2dc22`.
+Recovery candidate baseline: `985c5ca154c6a34b9bfdb2bc35edb3d27d26a9a2` (includes the dedicated recovery-unit workflow). Do not install the moving Gpt-branch or merge into main.
+
+As checked on 2026-12-07, rescheduling installed-preview run 47899573070 passed; application run 47899703623 and PostgreSQL run 47899573950 were queued. Newer recovery runs have not supplied full passing job results. Startup failures without jobs are not test failures or passes. Inspect Actions workflow annotations, repository Actions settings, account usage/billing and runner availability; the cause remains unconfirmed. Stop adding unrelated runtime changes until a final candidate is verified.
+
+Release gate for a single exact commit:
+- Application Node 20/22 and browser CI.
+- PostgreSQL 16/17 integration, including reschedule conflicts and expired-lease reconciliation.
+- Installed preview: clean Ubuntu, Docker and external database, FQDN authentication, systemd restart, populated upgrade and confirmed reset.
+- Recovery unit tests, real backup, isolated restore, fresh-VM staging, startup hold, cancelled activation and explicit quarantine release. Preserve original data and history. No automatic replay.
+- Record exact commit and job links; do not approve based on mock reports or a partial pass.
+- Document external PostgreSQL recovery, encryption and external workspace limitations. Do not claim production readiness.
+
+## DP8: real-world agent operation
+
+Use the approved pin on a disposable Ubuntu VM or a backed-up test VM. Do not use the unapproved recovery candidate for real accounts. Keep the existing DNS and HTTPS proxy configuration separate. Check actual provider availability in Connections; CI uses mocks and does not prove a live provider works.
+
+Acceptance sequence:
+1. Complete onboarding with a real Claude or Codex account. Confirm a connection test succeeds and a simple agent response is received.
+2. Create a test project and two agents. Use a disposable workspace with no production credentials. Create a PostgreSQL-managed task to write a harmless file with known exact bytes. Confirm a matching artifact can be independently accepted and a wrong hash cannot be accepted.
+3. Exercise controlled delegation. Confirm the parent remains blocked until the authorized target is independently verified.
+4. Schedule a future harmless task, close the browser, restart the service, and verify exactly one execution attempt after the due time. Reboot the disposable VM to test actual boot startup. Review any interrupted work before retrying.
+5. Test provider failure, exhausted quota and timeout. Confirm no task is marked done simply because the agent reported success. Record sanitized evidence and actual outcome, not provider tokens or passwords.
+
+The user can inspect an existing systemd installation with these read-only commands:
+
+```bash
+systemctl --user status apiary-preview.service --no-pager
+systemctl --user is-enabled apiary-preview.service
+sudo ss -ltnp | grep ':7790'
+git -C "$HOME/.local/share/apiary-preview" rev-parse HEAD
+```
+
+Use the configured port if different. These checks do not restart services, modify data or verify end-to-end execution. Service commands only apply if service mode was selected. Do not share logs containing secrets.
+
+## DP9: recurring autonomous tasks
+
+Design proposal, not implemented. Start with daily and weekly recurrence in an explicit timezone; each occurrence creates a new managed task and a unique durable execution intent. Never reopen or overwrite a verified historical task. A stable recurrence identity and occurrence timestamp provide an idempotency key. Persist the cursor and intent atomically; use existing task claims, worker authorization and independent verification. Define DST behavior, pause/resume, cancellation, missed-run handling and an explicit no-backlog default. Do not allow recurrence to create overlapping work for the same template by default. Quarantine recurring definitions on restored environments until explicitly reviewed. An operator must be able to see the next due time and the independent history of each run.
+
+Acceptance: crash/restart between creation and dispatch, competing scheduler ticks, missed executions, daylight-saving transitions, worker retirement, pause/resume, quota limits, verification failures and recovery quarantine. Test with deterministic fixtures before real integrations.
+
+## Beta milestone
+
+After the above, prioritize chat-first creation of projects and teams, provider-independent execution, reliable approvals, clear task/project completion evidence, and real integration use cases. Keep installer and full uninstaller usable. Add observability and operational documentation before widening access. No main-branch changes without a separate release decision.

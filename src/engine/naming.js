@@ -43,7 +43,7 @@ export class NamingMethods {
   // For each job (key, title, role), suggest a character name that suits it, drawn from the chosen kinds of story and the typed titles.
   async suggestNames({ themes = [], titles = [], jobs = [], taken = [] } = {}) {
     const kinds = [].concat(themes).filter((t) => NAME_THEMES[t]);
-    const typed = [].concat(titles).map(clean).filter(Boolean).slice(0, 20);
+    const typed = [].concat(titles).map(v => String(v || '').replace(/[\r\n<>`]/g, ' ').trim().slice(0, 1500)).filter(Boolean);
     jobs = (Array.isArray(jobs) ? jobs : []).slice(0, 12).map((j, i) => ({ key: String(j.key ?? i).slice(0, 40), title: clean(j.title), role: String(j.role || '').slice(0, 200), department: String(j.department || '') }));
     if (!kinds.length && !typed.length) { const e = new Error('Pick a kind of story or type some titles first.'); e.status = 400; throw e; }
     if (!jobs.length) return { names: {}, source: 'none' };
@@ -56,7 +56,7 @@ export class NamingMethods {
       for (const job of jobs) { const n = clean(j[job.key]); if (n && !used.has(n.toLowerCase())) { names[job.key] = n; used.add(n.toLowerCase()); } }
     } catch { source = 'list'; }
     // anything the AI did not cover (or no AI at all): the built-in character names for those kinds of story
-    const pool = themeNames(kinds);
+    const pool = themeNames(kinds.length ? kinds : Object.keys(NAME_THEMES).filter(id => typed.some(t => t.toLowerCase().includes(NAME_THEMES[id].label.toLowerCase()))));
     for (const job of jobs) if (!names[job.key]) {
       const n = pool.find((x) => !used.has(x.toLowerCase())) || pickName(job.department || 'general', used);
       names[job.key] = n; used.add(n.toLowerCase()); if (source === 'ai') source = 'mixed';

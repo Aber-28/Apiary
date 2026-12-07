@@ -4,6 +4,7 @@ umask 077
 DIR="$HOME/.local/share/apiary-preview"
 DATA="$HOME/.apiary-preview"
 PORT="${APIARY_PREVIEW_PORT:-7790}"
+REPO="${APIARY_PREVIEW_REPO:-https://github.com/Aber-28/Apiary.git}"
 for cmd in git node npm; do command -v "$cmd" >/dev/null || { echo "Install git and Node.js 22 (including npm) first"; exit 1; }; done
 node -e 'if(+process.versions.node.split(".")[0]<20)process.exit(1)'
 mkdir -p "$DATA"
@@ -19,14 +20,16 @@ fi
 if [ -d "$DIR/.git" ]; then
  [ "$(git -C "$DIR" branch --show-current)" = Gpt-branch ] || { echo "Unexpected preview branch"; exit 1; }
  git -C "$DIR" pull --ff-only
-else git clone --branch Gpt-branch --single-branch https://github.com/Aber-28/Apiary.git "$DIR"; fi
+else git clone --branch Gpt-branch --single-branch "$REPO" "$DIR"; fi
 cd "$DIR"
 npm install --no-save --package-lock=false pg@8.16.3
 export APIARY_HOME="$DATA" APIARY_KEYFILE="$DATA/vault.key" APIARY_PORT="$PORT" APIARY_HOST=127.0.0.1 APIARY_NO_UPDATE_CHECK=1
+ready=0
 for i in $(seq 1 30); do
- if node --input-type=module -e 'import pg from "pg"; const c=new pg.Client({connectionString:process.env.APIARY_PREVIEW_DATABASE_URL,connectionTimeoutMillis:1000}); try{await c.connect();await c.end()}catch{process.exit(1)}'; then break; fi
+ if node --input-type=module -e 'import pg from "pg"; const c=new pg.Client({connectionString:process.env.APIARY_PREVIEW_DATABASE_URL,connectionTimeoutMillis:1000}); try{await c.connect();await c.end()}catch{process.exit(1)}'; then ready=1; break; fi
  sleep 1
 done
+[ "$ready" = 1 ] || { echo "PostgreSQL connection failed"; exit 1; }
 echo "Preview commit: $(git rev-parse HEAD)"
 echo "Open http://127.0.0.1:$PORT/preview.html (keep this terminal open)"
 exec node src/server.js

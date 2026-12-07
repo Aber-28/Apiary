@@ -15,5 +15,5 @@ const large = JSON.stringify({title:'x'.repeat(1000000)});
 assert.equal(await send([large],Buffer.byteLength(large)),413);
 const unicode = JSON.stringify({title:'é'.repeat(510000)});
 assert.equal(await send([unicode.slice(0,200000),unicode.slice(200000)]),413);
-assert.equal((await call('/api/tasks','POST',{title:'Still responsive'})).status,200);
+assert.equal((await call('/api/tasks','POST',{title:'Still responsive'})).status,201);
 done();

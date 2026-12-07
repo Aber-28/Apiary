@@ -42,6 +42,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n install-preview.sh
+          git switch --detach HEAD
           git branch -f Gpt-branch HEAD
           export APIARY_PREVIEW_REPO="$PWD"
           if [ "$MODE" = external ]; then

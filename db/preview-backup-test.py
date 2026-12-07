@@ -10,6 +10,9 @@ import unittest
 SPEC = importlib.util.spec_from_file_location("verify_backup", Path(__file__).resolve().parents[1] / "scripts/preview-verify-backup.py")
 verify = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verify)
+RESTORE_SPEC = importlib.util.spec_from_file_location('restore_backup', Path(__file__).resolve().parents[1] / 'scripts/preview-restore.py')
+restore = importlib.util.module_from_spec(RESTORE_SPEC)
+RESTORE_SPEC.loader.exec_module(restore)
 ORG = "00000000-0000-4000-8000-000000000001"
 TASK = "00000000-0000-4000-8000-000000000002"
 PROJECT = "00000000-0000-4000-8000-000000000003"
@@ -83,6 +86,32 @@ class RecoveryTests(unittest.TestCase):
         self.restored["tasks"][0]["verified"] = False
         with self.assertRaisesRegex(RuntimeError, "no accepted independent verification"):
             verify.verify_records(self.state, self.restored)
+
+    def test_restore_regular_files(self):
+        target = self.root / "restore"
+        target.mkdir()
+        restore.extract_state(self.source / "local-state.tar.gz", target)
+        self.assertEqual(json.loads((target / "state.json").read_text()), self.state)
+        self.assertEqual((target / "db-password").stat().st_mode & 0o777, 0o600)
+
+    def test_restore_rejects_symlink(self):
+        with tarfile.open(self.source / "local-state.tar.gz", "w:gz") as archive:
+            link = tarfile.TarInfo(".apiary-preview/link")
+            link.type = tarfile.SYMTYPE
+            link.linkname = "/etc/passwd"
+            archive.addfile(link)
+        target = self.root / "restore"
+        target.mkdir()
+        with self.assertRaisesRegex(RuntimeError, "regular files and directories"):
+            restore.extract_state(self.source / "local-state.tar.gz", target)
+        self.assertFalse((target / "link").exists())
+
+    def test_restore_rejects_reserved_file(self):
+        self.archive({".apiary-preview/recovery-hold": b"unsafe"})
+        target = self.root / "restore"
+        target.mkdir()
+        with self.assertRaisesRegex(RuntimeError, "reserved recovery file"):
+            restore.extract_state(self.source / "local-state.tar.gz", target)
 
     def test_stale_projection(self):
         self.state["tasks"]["a"]["postgresStatus"] = "running"

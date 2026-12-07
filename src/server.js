@@ -207,8 +207,12 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   // Claim and dispatch acknowledgement commit together; an interrupted claim
   // is never silently replayed after a restart.
   let schedulerBusy=false;
+  // Limit concurrency across scheduled jobs, not across the whole application.
+  // runPreview still synchronously reserves each individual worker and task.
+  const scheduledJobs=new Set();
+  const maxScheduledWorkers=3;
   async function schedulerTick(){
-    if(!preview||schedulerBusy)return;
+    if(!preview||schedulerBusy||scheduledJobs.size>=maxScheduledWorkers)return;
     schedulerBusy=true;
     try{
       const organisations=[...new Set(engine.tasks.list.filter(t=>t.postgresLink&&t.postgresStatus!=='pending').map(t=>t.postgresLink.organisationId))];
@@ -216,21 +220,31 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       for(const organisationId of organisations){
         await preview.dispatch('reapSchedules',{organisationId});
         const excludeIds=[];
-        for(let i=0;i<8;i++){
+        for(let i=0;i<16&&scheduledJobs.size<maxScheduledWorkers;i++){
           const job=await preview.dispatch('leaseSchedule',{organisationId,excludeIds});
           if(!job)break;
           excludeIds.push(job.id);
           const lease={organisationId,id:job.id,leaseToken:job.lease_token};
-          try{
-            const t=managed({taskId:job.task_id});
-            const agent=t&&t.postgresLink.organisationId===organisationId&&previewWorkers(t).find(a=>workerIdentity(organisationId,a.id)===job.worker_id);
-            if(!agent){await preview.dispatch('interruptSchedule',lease);continue;}
-            await runPreview({...t.postgresLink,realAgentId:agent.id},()=>{},job);
-          }finally{
-            // No-op after a successful atomic claim. Otherwise retry only
-            // an undispatched intent, and skip it for this scheduler pass.
+          const t=managed({taskId:job.task_id});
+          const agent=t&&t.postgresLink.organisationId===organisationId&&previewWorkers(t).find(a=>workerIdentity(organisationId,a.id)===job.worker_id);
+          if(!agent){await preview.dispatch('interruptSchedule',lease);continue;}
+          if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(job.task_id)||(engine.chains.get(agent.id)&&['working','waiting'].includes(engine.agents[agent.id]?.status))){
             await preview.dispatch('releaseSchedule',lease);
+            continue;
           }
+          // Reserve the scheduler slot before invoking any asynchronous work.
+          scheduledJobs.add(job.id);
+          void (async()=>{
+            try{await runPreview({...t.postgresLink,realAgentId:agent.id},()=>{},job);}
+            catch(e){console.error('Scheduled execution failed:',e.code||'UNKNOWN');}
+            finally{
+              // No-op after a successful atomic claim. Otherwise retry only
+              // an undispatched intent; never replay an acknowledged attempt.
+              try{await preview.dispatch('releaseSchedule',lease);}
+              catch(e){console.error('Schedule lease release failed:',e.code||'UNKNOWN');}
+              finally{scheduledJobs.delete(job.id);}
+            }
+          })();
         }
       }
     }catch(e){console.error('Managed scheduler tick failed:',e.code||'UNKNOWN');}

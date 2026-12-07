@@ -94,6 +94,11 @@ def main():
                 time.sleep(1)
             else:
                 raise RuntimeError("Restored database did not start")
+            require(output(["port", "apiary-preview-db", "5432/tcp"]) == "127.0.0.1:55432",
+                    "Unexpected restored database port mapping")
+            command(docker + ["exec", "-i", "-u", "postgres", "apiary-preview-db", "sh", "-c",
+                    'IFS= read -r expected; [ "$expected" = "$POSTGRES_PASSWORD" ]'], input=password+"\n", text=True,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             restored = json.loads(query(check.SQL))
             counts = check.verify_records(state, restored)
             schedules = json.loads(query(schedule_sql))
@@ -121,7 +126,7 @@ def main():
             command(docker + ["stop", "apiary-preview-db"], stdout=subprocess.DEVNULL)
         if confirmed:
             require(read_hold(hold) == info, "Recovery hold changed; refusing release")
-            receipt_path = data / "recovery-activation.json"
+            receipt_path = data / ("recovery-activation-" + info["restore_id"] + ".json")
             with receipt_path.open("x") as stream:
                 json.dump(receipt, stream, indent=2)
                 stream.write("\n")

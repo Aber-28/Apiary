@@ -50,12 +50,21 @@ export function childEnv(extra = {}) {
 // which would hide an approved secret from the agent. Only turned on when a secret was approved.
 export const codexSecretFlags = (env = {}) => Object.keys(env).some((k) => k.startsWith('APIARY_SECRET_')) ? ['-c', 'shell_environment_policy.ignore_default_excludes=true'] : [];
 
-function runProc(cmd, args, { cwd, input, signal, onLine, env }) {
+function runProc(cmd, args, { cwd, input, signal, onLine, env, connectionTest = false }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortErr());
-    const child = spawn(cmd, args, { cwd, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
+    const group = connectionTest && process.platform !== 'win32';
+    const child = spawn(cmd, args, { cwd, env: childEnv(env), detached: group, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '', buf = '';
-    const onAbort = () => child.kill('SIGTERM');
+    let abortTimer;
+    const stop = sig => { try { if(group && child.pid)process.kill(-child.pid,sig);else child.kill(sig); } catch {} };
+    const onAbort = () => {
+      stop('SIGTERM');
+      if(connectionTest)abortTimer=setTimeout(()=>{
+        stop('SIGKILL');child.stdout.destroy();child.stderr.destroy();child.stdin.destroy();child.unref();
+        reject(abortErr());
+      },2000);
+    };
     signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout.on('data', (d) => {
       buf += d;
@@ -67,8 +76,9 @@ function runProc(cmd, args, { cwd, input, signal, onLine, env }) {
       }
     });
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
-    child.on('error', (e) => { signal?.removeEventListener('abort', onAbort); reject(e); });
+    child.on('error', (e) => { clearTimeout(abortTimer); signal?.removeEventListener('abort', onAbort); reject(e); });
     child.on('close', (code) => {
+      if(!signal?.aborted)clearTimeout(abortTimer);
       signal?.removeEventListener('abort', onAbort);
       if (buf.trim()) onLine(buf.trim());
       if (signal?.aborted) return reject(abortErr());
@@ -112,7 +122,7 @@ export function claudeCliArgs({ access, model, system, dirs = [], sessionId, app
 }
 
 const claudeCli = {
-  async run({ agent, prompt, system, env, dirs = [], signal, approval, connectors, images = [], onText, onActivity, onLog }) {
+  async run({ agent, prompt, system, env, dirs = [], signal, approval, connectors, images = [], onText, onActivity, onLog, connectionTest = false }) {
     prompt += imageNote(images);
     const useBridge = approval && agent.access !== 'full', has = connectors && Object.keys(connectors).length;
     const cfg = useBridge || has ? writeApprovalConfig(useBridge ? approval : null, connectors || {}) : null;
@@ -121,7 +131,7 @@ const claudeCli = {
     let runResult;
     try {
     runResult = await runProc('claude', args, {
-      cwd: agent.cwd, input: prompt, signal, env,
+      cwd: agent.cwd, input: prompt, signal, env, connectionTest,
       onLine: (line) => {
         let ev; try { ev = JSON.parse(line); } catch { return; }
         if (ev.session_id) sessionId = ev.session_id;
@@ -159,7 +169,7 @@ function describeTool(b) {
 }
 
 const codexCli = {
-  async run({ agent, prompt, system, env, signal, images = [], onText, onActivity, onLog }) {
+  async run({ agent, prompt, system, env, signal, images = [], onText, onActivity, onLog, connectionTest = false }) {
     const full = agent.access === 'full';
     // Codex has no system-prompt flag, so the instructions ride along on the first turn.
     const input = agent.sessionId ? prompt : `${system}\n\n---\n\n${prompt}`;
@@ -171,7 +181,7 @@ const codexCli = {
     const args = [...(agent.sessionId ? ['-c', `sandbox_mode="${mode}"`] : []), ...codexSecretFlags(env), ...(agent.sessionId ? ['exec', 'resume', agent.sessionId, ...flags, '-'] : ['exec', ...flags, '-'])];
     let sessionId = agent.sessionId, last = '', err = null, usage = null, completed = false, failed = false;
     const { code, stderr } = await runProc('codex', args, {
-      cwd: agent.cwd, input, signal, env,
+      cwd: agent.cwd, input, signal, env, connectionTest,
       onLine: (line) => {
         let ev; try { ev = JSON.parse(line); } catch { return; }
         if (ev.type === 'thread.started' && ev.thread_id) sessionId = ev.thread_id;
@@ -416,13 +426,13 @@ export const providers = {
     return r;
   },
   // A tiny real request used by "Test connection".
-  async quickCheck(agent, conn) {
+  async quickCheck(agent, conn, {timeoutMs=30000}={}) {
     const runner = providers.pick(agent);
     let text = '';
     const res = await runner.run({
       agent: { ...agent, cwd: os.tmpdir(), model: agent.model || (agent.method === 'api' ? '' : '') },
       prompt: 'Reply with the single word OK.', system: 'You are a connection test. Be brief.', history: [], conn,
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(timeoutMs), connectionTest:true,
       onText: (t) => { text += t; }, onActivity: () => {}, onLog: () => {},
     });
     const reply=String(res.text || text || '').trim();

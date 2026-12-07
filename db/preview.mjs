@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { migrate } from './migrate.mjs';
 import { claimTask, renewClaim, recordEvidence, finishAttempt, verifyAttempt, recoverExpired, setArtifactContract } from './claims.mjs';
-import { scheduleExecution,leaseDueExecution,cancelScheduledExecution,reapSchedules,releaseSchedule,listSchedules } from './schedules.mjs';
+import { scheduleExecution,leaseDueExecution,cancelScheduledExecution,reapSchedules,releaseSchedule,listSchedules,approveDelegation } from './schedules.mjs';
 export function workerIdentity(organisationId,realAgentId){
  const h=createHash('sha256').update(JSON.stringify([organisationId,'real-worker',realAgentId])).digest('hex');
  return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
@@ -98,6 +98,7 @@ export async function openPreview(connectionString) {
      await c.query('COMMIT');return id;
     }catch(e){await c.query('ROLLBACK');throw e;}
    }
+   if(method==='approveDelegation')return await approveDelegation(c,body);
    if(method==='artifactContract')return await setArtifactContract(c,body);
    if(method==='schedule')return await scheduleExecution(c,body);
    if(method==='leaseSchedule')return await leaseDueExecution(c,body);

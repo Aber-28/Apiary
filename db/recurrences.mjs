@@ -16,8 +16,8 @@ const clock=async client=>(await client.query('SELECT clock_timestamp() AS now')
 export async function createRecurrence(client,{organisationId,templateTaskId,workerId,rule,id=randomUUID()}){
  const normalized=normalizeRecurrence(rule);
  return scoped(client,organisationId,async()=>{
-  const template=(await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,templateTaskId])).rows[0];
-  if(template?.status!=='done')return null;
+  const template=(await client.query('SELECT status,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,templateTaskId])).rows[0];
+  if(template?.status!=='done'||template.artifact_contract)return null;
   const next=nextOccurrence(normalized,await clock(client));
   return (await client.query(`INSERT INTO recurrence_rules
    (organisation_id,id,template_task_id,worker_id,frequency,local_time,timezone,weekday,next_due_at)
@@ -68,4 +68,31 @@ export async function listRecurrences(client,{organisationId}){
 }
 export async function listOccurrences(client,{organisationId,id}){
  return scoped(client,organisationId,async()=>(await client.query('SELECT * FROM recurrence_occurrences WHERE organisation_id=$1 AND recurrence_id=$2 ORDER BY due_at DESC LIMIT 100',[organisationId,id])).rows);
+}
+
+// Trusted dispatcher operations. The local task must first be durably staged
+// with taskId=occurrence.id. Publishing creates the task, one-shot intent and
+// linked ledger entry in one transaction. Repeating publication cannot replay.
+export async function listReservedOccurrences(client,{organisationId}){
+ return scoped(client,organisationId,async()=>(await client.query(
+  "SELECT o.*,r.template_task_id,r.worker_id,r.enabled FROM recurrence_occurrences o JOIN recurrence_rules r ON r.organisation_id=o.organisation_id AND r.id=o.recurrence_id WHERE o.organisation_id=$1 AND o.state='reserved' ORDER BY o.due_at,o.id LIMIT 50",[organisationId])).rows);
+}
+export async function publishOccurrence(client,{organisationId,recurrenceId,id,authorize=true}){
+ return scoped(client,organisationId,async()=>{
+  const rule=(await client.query('SELECT * FROM recurrence_rules WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,recurrenceId])).rows[0];
+  if(!rule)return null;
+  const occurrence=(await client.query('SELECT * FROM recurrence_occurrences WHERE organisation_id=$1 AND recurrence_id=$2 AND id=$3 FOR UPDATE',[organisationId,recurrenceId,id])).rows[0];
+  if(!occurrence)return null;
+  if(occurrence.state!=='reserved')return occurrence;
+  const template=(await client.query('SELECT id,project_id,title,status,artifact_contract FROM tasks WHERE organisation_id=$1 AND id=$2',[organisationId,rule.template_task_id])).rows[0];
+  const now=await clock(client);
+  if(!authorize||!rule.enabled||template?.status!=='done'||template.artifact_contract||now-occurrence.due_at>300000){
+   return (await client.query("UPDATE recurrence_occurrences SET state='cancelled' WHERE organisation_id=$1 AND id=$2 RETURNING *",[organisationId,id])).rows[0];
+  }
+  // No copied artifact contract: a historical file hash cannot demonstrate
+  // new work. Each occurrence needs its own execution and independent review.
+  await client.query('INSERT INTO tasks (organisation_id,id,project_id,title) VALUES ($1,$2,$3,$4)',[organisationId,id,template.project_id,template.title]);
+  await client.query('INSERT INTO execution_schedule (organisation_id,id,task_id,worker_id,due_at) VALUES ($1,$2,$2,$3,$4)',[organisationId,id,rule.worker_id,occurrence.due_at]);
+  return (await client.query("UPDATE recurrence_occurrences SET state='linked',linked_task_id=$2 WHERE organisation_id=$1 AND id=$2 RETURNING *",[organisationId,id])).rows[0];
+ });
 }

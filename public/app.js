@@ -239,9 +239,12 @@ function renderSide() {
       h('div', { class: 'sub' }, draw(g.items, 1)));
   });
   const conn = (S.conns || []).map((c) => {
-    const ok = c.id === 'github' ? c.status?.ok : c.ready;
+    const check=c.readiness?.status|| (c.ready?'untested':'missing');
+    const ok = c.id === 'github' ? c.status?.ok : check==='verified';
     const way = c.method === 'cli' ? 'Terminal' : c.method === 'api' ? 'Web · API' : 'Web · token';
-    return h('div', { class: 'conn-row' }, h('span', { class: 'dot ' + (ok ? 'ok' : 'err') }), h('span', {}, c.id === 'claude' ? 'Claude Code' : c.id === 'codex' ? 'Codex' : 'GitHub'), h('small', {}, ok ? way : 'Not connected'), c.id !== 'github' && ok ? usageLine(c.id) : null);
+    const label=c.id==='github'?(ok?way:'Not connected'):({verified:way+' · tested',untested:'Not tested',missing:'Not configured',stale:'Test outdated',failed:'Test failed'}[check]||'Not tested');
+    const tone=ok?'ok':c.id==='github'||check==='missing'||check==='failed'?'err':'';
+    return h('div', { class: 'conn-row' }, h('span', { class: 'dot '+tone }), h('span', {}, c.id === 'claude' ? 'Claude Code' : c.id === 'codex' ? 'Codex' : 'GitHub'), h('small', {}, label), c.id !== 'github' && c.ready ? usageLine(c.id) : null);
   });
   side.replaceChildren(
     h('div', { class: 'brand' }, (() => { const s = svg('M12 2.5l8 4.6v9.8l-8 4.6-8-4.6V7.1z', 28); s.style.color = 'var(--accent)'; return s; })(), 'Apiary'),

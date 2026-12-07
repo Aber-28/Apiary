@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {Connections} from '../src/connections.js';
+
+test('explicit connection checks are separate from configuration readiness',async()=>{
+ const store={data:{settings:{}},save(){}};
+ const con=new Connections(store);
+ con.update('codex',{method:'api',apiKey:'fixture-secret-key',model:'fixture'});
+ let view=await con.view('codex');
+ assert.equal(view.ready,true);
+ assert.equal(view.readiness.status,'untested');
+ assert.equal((await con.test('codex',{quickCheck:async()=>''})).ok,false);
+ assert.equal((await con.view('codex')).readiness.status,'failed');
+ const success=await con.test('codex',{quickCheck:async()=> 'OK fixture-secret-key'});
+ assert.equal(success.ok,true);
+ assert.ok(!JSON.stringify(success).includes('fixture-secret-key'));
+ view=await new Connections(store).view('codex');
+ assert.equal(view.readiness.status,'verified');
+ assert.ok(view.readiness.at>0);
+ store.data.settings.connectionChecks.codex.at=Date.now()-25*3600000;
+ assert.equal((await new Connections(store).view('codex')).readiness.status,'stale');
+ const error=await con.test('codex',{quickCheck:async()=>{throw Error('401 invalid API key fixture-secret-key')}});
+ assert.equal(error.ok,false);
+ assert.ok(!JSON.stringify(error).includes('fixture-secret-key'));
+ assert.equal((await con.view('codex')).readiness.category,'auth');
+ assert.ok(!JSON.stringify(store.data.settings.connectionChecks).includes('fixture-secret-key'));
+ let finish;
+ const pending=con.test('codex',{quickCheck:()=>new Promise(resolve=>{finish=resolve;})});
+ assert.equal((await con.test('codex',{quickCheck:async()=> 'OK'})).ok,false);
+ con.update('codex',{model:'different'});
+ finish('OK');
+ assert.equal((await pending).ok,false);
+ assert.equal((await con.view('codex')).readiness.status,'untested');
+ con.update('codex',{apiKey:''});
+ assert.equal((await con.view('codex')).readiness.status,'missing');
+});

@@ -29,13 +29,13 @@ nodeok(){ command -v node >/dev/null && node -e 'process.exit(+process.versions.
 sudo_ready(){ command -v sudo >/dev/null || die "sudo is required to install missing Ubuntu packages"; sudo -v || die "Administrator permission was not granted"; }
 apt_ready(){ command -v apt-get >/dev/null || die "Automatic prerequisites are supported on Ubuntu/Debian; use a supported test VM"; sudo_ready; }
 missing=()
-for cmd in git curl; do command -v "$cmd" >/dev/null || missing+=("$cmd"); done
+for cmd in git curl flock; do command -v "$cmd" >/dev/null || missing+=("$cmd"); done
 if [ "${#missing[@]}" -gt 0 ] || ! nodeok || ! command -v npm >/dev/null; then
  say "Required software: Git, curl, Node.js 20+ (22 recommended), npm."
  confirm "Install missing prerequisites using apt and, if needed, the official NodeSource Node.js 22 repository?" y || die "Prerequisites were not installed"
  apt_ready
  sudo apt-get update
- sudo apt-get install -y git curl ca-certificates
+ sudo apt-get install -y git curl ca-certificates util-linux
  if ! nodeok; then
   setup=$(mktemp)
   if ! curl -fsSL https://deb.nodesource.com/setup_22.x -o "$setup" || ! sudo bash "$setup"; then rm -f "$setup"; die "NodeSource setup failed"; fi
@@ -45,6 +45,9 @@ if [ "${#missing[@]}" -gt 0 ] || ! nodeok || ! command -v npm >/dev/null; then
 fi
 nodeok && command -v npm >/dev/null || die "Node.js 20+ and npm are required"
 say "Prerequisites OK: $(node -v), npm $(npm -v), $(git --version)"
+command -v flock >/dev/null || die "util-linux (flock) is required"
+exec 9>"$DATA/install.lock"
+flock -n 9 || die "This preview is already running or being installed. Stop it before running setup again."
 portfree(){ node -e 'const net=require("node:net"),p=Number(process.argv[1]);if(!Number.isInteger(p)||p<1024||p>65535)process.exit(1);const s=net.createServer();s.on("error",()=>process.exit(1));s.listen(p,"127.0.0.1",()=>s.close());' "$1"; }
 while ! portfree "$PORT"; do
  [ "$TTY" = 1 ] || die "Port $PORT is occupied or invalid; choose APIARY_PREVIEW_PORT"
@@ -74,6 +77,7 @@ if [ -z "${APIARY_PREVIEW_DATABASE_URL:-}" ]; then
  esac
 elif [ -z "$mode" ]; then mode=external; fi
 if [ "$mode" = local ]; then
+ if [ -n "${APIARY_PREVIEW_DATABASE_URL:-}" ] && [ ! -f "$DATA/db-password" ]; then die "Local database configuration is incomplete; recover the original preview password file"; fi
  if ! command -v docker >/dev/null; then
   confirm "Install Docker for the local PostgreSQL database?" y || die "Docker is required for local database mode"
   apt_ready; sudo apt-get update; sudo apt-get install -y docker.io
@@ -117,6 +121,7 @@ cd "$DIR"
 if [ -n "$PIN" ]; then
  git fetch origin Gpt-branch
  git merge-base --is-ancestor "$PIN" FETCH_HEAD || die "Requested commit is not on Gpt-branch"
+ git merge-base --is-ancestor HEAD "$PIN" || { if [ -f "$DATA/state.json" ]; then die "Refusing to downgrade existing preview data; use the original or a newer release"; fi; }
  git checkout --detach "$PIN"
 else
  [ "$(git branch --show-current)" = Gpt-branch ] || die "Pinned checkout: specify the preview commit again"

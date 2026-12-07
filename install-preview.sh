@@ -38,7 +38,7 @@ if [ -e "$DIR" ] || [ -e "$DATA" ]; then
 fi
 mkdir -p "$DATA"; chmod 700 "$DATA"
 nodeok(){ command -v node >/dev/null && node -e 'process.exit(+process.versions.node.split(".")[0]>=20?0:1)'; }
-sudo_ready(){ command -v sudo >/dev/null || die "sudo is required to install missing Ubuntu packages"; sudo -v </dev/tty || die "Administrator permission was not granted"; }
+sudo_ready(){ command -v sudo >/dev/null || die "sudo is required to install missing Ubuntu packages"; if [ "$TTY" = 1 ]; then sudo -v </dev/tty || die "Administrator permission was not granted"; else sudo -n -v || die "Unattended prerequisites require noninteractive sudo"; fi; }
 apt_ready(){ command -v apt-get >/dev/null || die "Automatic prerequisites are supported on Ubuntu/Debian; use a supported test VM"; sudo_ready; }
 missing=()
 for cmd in git curl flock; do command -v "$cmd" >/dev/null || missing+=("$cmd"); done
@@ -56,6 +56,7 @@ if [ "${#missing[@]}" -gt 0 ] || ! nodeok || ! command -v npm >/dev/null; then
  elif ! command -v npm >/dev/null; then sudo apt-get install -y npm; fi
 fi
 nodeok && command -v npm >/dev/null || die "Node.js 20+ and npm are required"
+if [ "$TTY" = 1 ]; then command -v stty >/dev/null || die "stty is required for secure credential entry"; fi
 say "Prerequisites OK: $(node -v), npm $(npm -v), $(git --version)"
 command -v flock >/dev/null || die "util-linux (flock) is required"
 exec 9>"$DATA/install.lock"
@@ -82,7 +83,8 @@ if [ -z "${APIARY_PREVIEW_DATABASE_URL:-}" ]; then
    say "Use a dedicated empty PostgreSQL database, not your production database."
    say "Connection format: postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=verify-full"
    say "Percent-encode special characters in the username/password. The URL will be hidden while you enter it."
-   export APIARY_PREVIEW_DATABASE_URL="$(secret "PostgreSQL connection URL")"
+   APIARY_PREVIEW_DATABASE_URL="$(secret "PostgreSQL connection URL")" || die "Database setup cancelled"
+   export APIARY_PREVIEW_DATABASE_URL
    [ -n "$APIARY_PREVIEW_DATABASE_URL" ] || die "A database URL is required";;
   local) ;;
   *) die "Choose local or external";;

@@ -28,9 +28,20 @@ export class Health {
       if (!it.status || it.status.ok) continue;
       out.push({ id: 'device-' + it.id, level: 'err', title: `${it.name} is not answering`, problem: `${it.status.detail || 'No answer'}. Last checked ${mins(now - it.status.at)} ago.`, fix: 'Check that it is powered on and on the network, then press Test on the Devices page. If it has moved, edit its address.', link: '#/infrastructure' });
     }
+    // Last explicit provider tests are durable and do not consume quota during health checks.
+    for (const prov of ['claude','codex']) {
+      const checked=e.connections?.checks?.[prov];
+      if(!checked||checked.ok||now-checked.at>24*3600000)continue;
+      if(checked.category==='auth'&&this.authFail[prov]&&this.authFail[prov].at>=checked.at)continue;
+      const name=prov==='claude'?'Claude':'Codex';
+      const detail={auth:'Authentication failed',limit:'Usage or quota limit reported',network:'Connection failed or timed out',other:'Provider test failed'}[checked.category]||'Provider test failed';
+      out.push({id:'provider-check-'+prov,level:checked.category==='auth'?'err':'warn',title:name+' connection needs attention',problem:detail+' on the last explicit test ('+mins(now-checked.at)+' ago).',fix:'Review the selected connection and model, resolve the reported problem, then run Test connection. No automatic AI request is made by this health check.',link:'#/connections/'+prov});
+    }
     // logins
     for (const [prov, f] of Object.entries(this.authFail)) {
       if (now - f.at > 24 * 3600000) continue;
+      const checked=e.connections?.checks?.[prov];
+      if(checked?.at>=f.at)continue;
       const name = prov === 'claude' ? 'Claude' : prov === 'codex' ? 'Codex' : prov;
       out.push({ id: 'login-' + prov, level: 'err', title: `The ${name} login looks expired`, problem: `The last task that used ${name} failed with a sign-in problem (${mins(now - f.at)} ago).`, fix: `Sign in to ${name} again on this computer (open a terminal and run ${prov === 'codex' ? 'codex login' : 'claude'} then /login), then press Test connection on the Connections page.`, link: '#/connections' });
     }

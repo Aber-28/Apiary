@@ -42,6 +42,22 @@ try {
  await call('/api/reset',{action:'start'},409);
  assert.equal((await call('/api/preview/status',task)).task.status,'done');
  console.log('Legacy partial backup, import and reset are blocked without changing verified task state');
+ // A transient failure must never invisibly replay a managed provider turn.
+ const failedTask=await call('/api/tasks',{title:'recover-flaky managed execution fixture'},201);
+ const failedLink=(await call('/api/preview/board',{legacyTaskId:failedTask.id})).link;
+ await call('/api/preview/run',{...failedLink,realAgentId:agent.id},500);
+ const failedState=await call('/api/preview/status',failedLink);
+ assert.equal(failedState.attempts.length,1);
+ assert.equal(failedState.attempts[0].status,'failed');
+ assert.notEqual(failedState.task.status,'done');
+ assert.ok(!failedState.evidence.some(e=>e.kind==='agent-report'));
+ assert.equal(await call('/api/preview/verify',{...failedLink,id:failedState.attempts[0].id,accepted:true,rationale:'Cannot accept a failed turn'}),false);
+ const retriedState=await call('/api/preview/run',{...failedLink,realAgentId:agent.id});
+ assert.equal(retriedState.task.status,'blocked');
+ assert.equal(retriedState.attempts.length,2);
+ assert.equal(retriedState.attempts[0].status,'succeeded');
+ console.log('Managed provider failure recorded without invisible replay; explicit retry created a distinct attempt');
+
  const board=await call('/api/tasks',{title:'Board integration smoke',notes:'Preserve these instructions.'},201);
  const request={legacyTaskId:board.id};
  const [left,right]=await Promise.all([call('/api/preview/board',request),call('/api/preview/board',request)]);

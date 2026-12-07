@@ -27,7 +27,9 @@ export class Tasks {
     const status={todo:'todo',running:'inprogress',blocked:'blocked',done:'done',failed:'blocked'}[pg];
     if(!status)throw err(503,'Unknown PostgreSQL task status');
     if(pg==='done'&&!state.verifications?.some(v=>v.accepted&&v.attempt_id===state.attempts?.[0]?.id))throw err(503,'Verified completion missing');
-    if(t.postgresStatus===pg&&t.status===status)return t;
+    const waiting=(state.dependencies||[]).filter(d=>d.status!=='done').length;
+    if(t.postgresStatus===pg&&t.status===status&&t.postgresWaiting===waiting)return t;
+    t.postgresWaiting=waiting;
     const now=Date.now();
     t.postgresStatus=pg;t.status=status;t.updatedAt=now;
     t.log.push({at:now,text:'PostgreSQL execution status: '+pg});t.log=t.log.slice(-40);

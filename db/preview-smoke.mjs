@@ -249,6 +249,8 @@ try {
  assert.equal(origin.task.status,'blocked');
  const proposal=origin.evidence.find(e=>e.kind==='managed-delegation')?.payload;
  assert.equal(proposal?.targetTaskId,targetLink.taskId);
+ assert.equal(origin.delegation.canApprove,true);
+ assert.equal(origin.delegation.verified,false);
  assert.equal((await call('/api/preview/status',targetLink)).attempts.length,0);
  assert.equal(await call('/api/preview/verify',{...sourceLink,id:origin.attempts[0].id,accepted:true,rationale:'Too early'}),false);
  await page.goto(base+'/preview.html?board='+sourceTask.id);
@@ -266,10 +268,39 @@ try {
  assert.equal(targetState.task.status,'blocked');
  assert.equal(targetState.attempts.length,1);
  assert.equal(targetState.attempts[0].agent_id,proposal.targetWorkerId);
+ const pendingDelegation=(await call('/api/preview/status',sourceLink)).delegation;
+ assert.equal(pendingDelegation.canApprove,false);
+ assert.equal(pendingDelegation.targetStatus,'blocked');
+ assert.equal(pendingDelegation.verified,false);
  assert.equal(await call('/api/preview/verify',{...sourceLink,id:origin.attempts[0].id,accepted:true,rationale:'Target still needs review'}),false);
  assert.equal(await call('/api/preview/verify',{...targetLink,id:targetState.attempts[0].id,accepted:true,rationale:'Independently reviewed delegated output'}),true);
+ assert.equal((await call('/api/preview/status',sourceLink)).delegation.verified,true);
  assert.equal(await call('/api/preview/verify',{...sourceLink,id:origin.attempts[0].id,accepted:true,rationale:'Verified delegated work and source'}),true);
  console.log('DP5 controlled agent-to-agent delegation and one-time scheduled execution passed');
+ // Routine operations belong in the real task details, not a diagnostic page.
+ const queueTask=await call('/api/tasks',{title:'DP6 inline queue controls'},201);
+ const queueLink=(await call('/api/preview/board',{legacyTaskId:queueTask.id})).link;
+ await page.goto(base+'/#/task/'+queueTask.id);
+ const queuePanel=page.getByRole('region',{name:'PostgreSQL execution'});
+ await queuePanel.getByLabel('Execution worker').selectOption(agent.id);
+ const localDate=new Date(Date.now()+3600000);
+ const localInput=new Date(localDate.getTime()-localDate.getTimezoneOffset()*60000).toISOString().slice(0,16);
+ await queuePanel.getByLabel('Scheduled execution time',{exact:true}).fill(localInput);
+ await queuePanel.getByRole('button',{name:'Schedule execution',exact:true}).click();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="PostgreSQL execution"] [role="status"]')?.textContent==='Execution scheduled');
+ assert.equal(await queuePanel.getByRole('button',{name:'Run with selected agent',includeHidden:true}).isVisible(),false);
+ const queueState=await call('/api/preview/status',queueLink);
+ assert.equal(queueState.schedules[0].state,'queued');
+ await call('/api/preview/run',{...queueLink,realAgentId:agent.id},409);
+ await page.reload();
+ await queuePanel.getByRole('button',{name:'Cancel queued execution'}).waitFor({state:'visible'});
+ page.once('dialog',d=>d.accept());
+ await queuePanel.getByRole('button',{name:'Cancel queued execution'}).click();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="PostgreSQL execution"] [role="status"]')?.textContent==='Ready to execute');
+ const cancelled=await call('/api/preview/status',queueLink);
+ assert.equal(cancelled.schedules[0].state,'cancelled');
+ assert.equal(cancelled.attempts.length,0);
+ console.log('DP6 normal task scheduling, persistent queue display, cancellation and manual-run fencing passed');
  // A future intent remains queued through the process stop/restart.
  const scheduled=await call('/api/tasks',{title:'DP5 restart schedule fixture'},201);
  const scheduledLink=(await call('/api/preview/board',{legacyTaskId:scheduled.id})).link;

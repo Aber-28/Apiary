@@ -227,7 +227,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           const lease={organisationId,id:job.id,leaseToken:job.lease_token};
           const t=managed({taskId:job.task_id});
           const agent=t&&t.postgresLink.organisationId===organisationId&&previewWorkers(t).find(a=>workerIdentity(organisationId,a.id)===job.worker_id);
-          if(!agent){await preview.dispatch('interruptSchedule',lease);continue;}
+          if(!agent){if(await preview.dispatch('interruptSchedule',lease)&&t)engine.emit('event',{type:'task',taskId:t.id});continue;}
           if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(job.task_id)||(engine.chains.get(agent.id)&&['working','waiting'].includes(engine.agents[agent.id]?.status))){
             await preview.dispatch('releaseSchedule',lease);
             continue;
@@ -519,13 +519,16 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             const delegate=engine.agents[proposal.targetRealAgentId];
             if(!target||target.project!==t.project||target.postgresLink.organisationId!==link.organisationId||!delegate||delegate.retired||!previewWorkers(target).some(a=>a.id===delegate.id))return json(res,409,{error:'Delegation target or worker is no longer authorised'});
             const result=await preview.dispatch(operation,{...link,id:attempt.id,targetTaskId:proposal.targetTaskId,targetWorkerId:proposal.targetWorkerId});
+            if(result){engine.emit('event',{type:'task',taskId:t.id});engine.emit('event',{type:'task',taskId:target.id});}
             return json(res,200,{result});
           }
           if(operation==='listSchedules')return json(res,200,{result:await preview.dispatch(operation,link)});
           if(operation==='cancelSchedule'){
             const history=await preview.dispatch('listSchedules',link);
             if(!history.some(s=>s.id===b.id))return json(res,404,{error:'Schedule not found'});
-            return json(res,200,{result:await preview.dispatch(operation,{...link,id:b.id})});
+            const result=await preview.dispatch(operation,{...link,id:b.id});
+            if(result)engine.emit('event',{type:'task',taskId:t.id});
+            return json(res,200,{result});
           }
           const agent=engine.agents[b.realAgentId];
           if(!agent||agent.retired||!previewWorkers(t).some(a=>a.id===agent.id))return json(res,400,{error:'Choose an authorised project worker'});
@@ -535,11 +538,15 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             const workspace=await realpath(agent.cwd).catch(()=>null);
             if(!workspace||workspace===path.parse(workspace).root)return json(res,400,{error:'Invalid worker workspace'});
             const contract={workerId,workspace,relativePath:b.relativePath,expectedSha256:typeof b.expectedSha256==='string'?b.expectedSha256.toLowerCase():''};
-            return json(res,200,{result:await preview.dispatch(operation,{...link,contract})});
+            const result=await preview.dispatch(operation,{...link,contract});
+            if(result)engine.emit('event',{type:'task',taskId:t.id});
+            return json(res,200,{result});
           }
           const dueAt=b.dueAt;
           if(typeof dueAt!=='string'||!Number.isFinite(Date.parse(dueAt))||Date.parse(dueAt)<=Date.now())return json(res,400,{error:'Choose a future execution time'});
-          return json(res,200,{result:await preview.dispatch('schedule',{...link,workerId,dueAt})});
+          const result=await preview.dispatch('schedule',{...link,workerId,dueAt});
+          if(result)engine.emit('event',{type:'task',taskId:t.id});
+          return json(res,200,{result});
         }
         if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify','status','recover'].includes(operation)) {
           try {

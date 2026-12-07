@@ -269,6 +269,10 @@ jobs:
   populated-upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [DP4, DP8]
     services:
       postgres:
         image: postgres:17
@@ -289,7 +293,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Upgrade populated DP4 installation to exact DP5 commit
+      - name: Upgrade populated preview to exact candidate commit
         shell: bash
         env:
           APIARY_MOCK: '1'
@@ -298,7 +302,12 @@ jobs:
           APIARY_PREVIEW_DATABASE_URL: postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview
         run: |
           set -euo pipefail
-          DP4=76ceca93dffdcdf2d87e5d86cdb8c955281dc594
+          export PREVIEW_UPGRADE_BASELINE=${{ matrix.baseline }}
+          case "$PREVIEW_UPGRADE_BASELINE" in
+            DP4) OLD=76ceca93dffdcdf2d87e5d86cdb8c955281dc594 ;;
+            DP8) OLD=b166426a3190a5d4177333cecbf51a8e314d3062 ;;
+            *) exit 1 ;;
+          esac
           git switch --detach HEAD
           git branch -f Gpt-branch HEAD
           export APIARY_PREVIEW_REPO="$PWD"
@@ -309,7 +318,7 @@ jobs:
           trap 'if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi; cat "$LOG"; rm -rf "$TEST_HOME"' EXIT
           export PREVIEW_UPGRADE_RECORD="$TEST_HOME/upgrade-record.json"
           export PREVIEW_UPGRADE_TEST_PASSWORD="UpgradeTest$(openssl rand -hex 16)"
-          git show "$DP4:install-preview.sh" >"$TEST_HOME/old-installer.sh"
+          git show "$OLD:install-preview.sh" >"$TEST_HOME/old-installer.sh"
           wait_ready(){
             for i in $(seq 1 120); do
               code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:7793/api/preview/health || true)
@@ -319,10 +328,10 @@ jobs:
             done
             return 1
           }
-          HOME="$TEST_HOME" APIARY_PREVIEW_COMMIT="$DP4" bash "$TEST_HOME/old-installer.sh" >"$LOG" 2>&1 &
+          HOME="$TEST_HOME" APIARY_PREVIEW_COMMIT="$OLD" bash "$TEST_HOME/old-installer.sh" >"$LOG" 2>&1 &
           PID=$!
           wait_ready 200
-          test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$DP4"
+          test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$OLD"
           printf '%s\n' "$PREVIEW_UPGRADE_TEST_PASSWORD" | HOME="$TEST_HOME" APIARY_HOME="$TEST_HOME/.apiary-preview" node "$TEST_HOME/.local/share/apiary-preview/bin/apiary.js" user set upgrade-user
           node db/preview-upgrade-smoke.mjs before
           kill "$PID"; wait "$PID"; PID=

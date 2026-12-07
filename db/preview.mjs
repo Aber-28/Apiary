@@ -1,10 +1,10 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { migrate } from './migrate.mjs';
-import { claimTask, renewClaim, recordEvidence, finishAttempt, verifyAttempt } from './claims.mjs';
+import { claimTask, renewClaim, recordEvidence, finishAttempt, verifyAttempt, recoverExpired } from './claims.mjs';
 // Internal single-owner bridge: IDs are stable across retries and server restarts.
 function boardIds(namespace,legacyTaskId) {
  const uuid=kind=>{
-  const h=createHash('sha256').update(JSON.stringify([namespace,legacyTaskId,kind])).digest('hex');
+  const h=createHash('sha256').update(JSON.stringify([namespace,namespace.endsWith(':managed-v2')&&kind!=='taskId'?'shared':legacyTaskId,kind])).digest('hex');
   return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
  };
  return Object.fromEntries(['organisationId','projectId','agentId','verifierId','taskId'].map(kind=>[kind,uuid(kind)]));
@@ -29,7 +29,17 @@ export async function openPreview(connectionString) {
      await c.query('INSERT INTO organisations VALUES ($1,$2) ON CONFLICT DO NOTHING',[organisationId,'Preview']);
      await c.query('INSERT INTO projects VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',[organisationId,projectId,'Preview']);
      await c.query('INSERT INTO agents VALUES ($1,$2,$3),($1,$4,$5) ON CONFLICT DO NOTHING',[organisationId,agentId,'Worker',verifierId,'Verifier']);
-     await c.query('INSERT INTO tasks (organisation_id,id,project_id,title) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',[organisationId,taskId,projectId,String(body.title||'Preview task').slice(0,linked?4300:500)]);
+     const inserted=await c.query('INSERT INTO tasks (organisation_id,id,project_id,title) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING',[organisationId,taskId,projectId,String(body.title||'Preview task').slice(0,linked?4300:500)]);
+     if(linked&&body.namespace.endsWith(':managed-v2')){
+      const ids=[...new Set(body.prerequisiteIds||[])].sort();
+      if(ids.includes(taskId))throw Error('Self dependency');
+      if(inserted.rowCount){
+       for(const prerequisite of ids)await c.query('INSERT INTO task_dependencies (organisation_id,task_id,prerequisite_id) VALUES ($1,$2,$3)',[organisationId,taskId,prerequisite]);
+      }else{
+       const existing=(await c.query('SELECT prerequisite_id FROM task_dependencies WHERE organisation_id=$1 AND task_id=$2 ORDER BY prerequisite_id',[organisationId,taskId])).rows.map(r=>r.prerequisite_id);
+       if(JSON.stringify(ids)!==JSON.stringify(existing))throw Error('Managed dependencies cannot be changed');
+      }
+     }
      await c.query('COMMIT');
      return {organisationId,projectId,agentId,verifierId,taskId};
     }catch(e){await c.query('ROLLBACK');throw e;}
@@ -43,9 +53,12 @@ export async function openPreview(connectionString) {
      const attempts=(await c.query('SELECT id,generation,status FROM attempts WHERE organisation_id=$1 AND task_id=$2 ORDER BY generation DESC',[body.organisationId,body.taskId])).rows;
      const evidence=(await c.query('SELECT e.attempt_id,e.kind,e.payload FROM evidence e JOIN attempts a ON a.organisation_id=e.organisation_id AND a.id=e.attempt_id WHERE a.organisation_id=$1 AND a.task_id=$2',[body.organisationId,body.taskId])).rows;
      const verifications=(await c.query('SELECT v.attempt_id,v.accepted,v.rationale,v.verified_at FROM verifications v JOIN attempts a ON a.organisation_id=v.organisation_id AND a.id=v.attempt_id WHERE a.organisation_id=$1 AND a.task_id=$2',[body.organisationId,body.taskId])).rows;
-     await c.query('COMMIT');return {task,attempts,evidence,verifications};
+     const dependencies=(await c.query('SELECT p.id,p.title,p.status FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=$1 AND d.task_id=$2 ORDER BY p.id',[body.organisationId,body.taskId])).rows;
+     const lease=(await c.query('SELECT expires_at,expires_at<=clock_timestamp() AS expired FROM task_claims WHERE organisation_id=$1 AND task_id=$2',[body.organisationId,body.taskId])).rows[0]||null;
+     await c.query('COMMIT');return {task,attempts,evidence,verifications,dependencies,lease};
     }catch(e){await c.query('ROLLBACK');throw e;}
    }
+   if(method==='recover')return recoverExpired(c,body);
    if(method==='claim')return claimTask(c,body);
    if(method==='renew')return renewClaim(c,body);
    if(method==='evidence')return recordEvidence(c,body,body.kind,body.payload);

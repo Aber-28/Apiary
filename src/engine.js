@@ -1038,6 +1038,7 @@ export class Engine extends EventEmitter {
 
   async remove(agentId) {
     if (this.agents[agentId]?.kind === 'general') throw httpErr(400, 'The main chat cannot be deleted');
+    if(this.tasks.list.some(t=>t.postgresLink&&t.project===agentId))throw httpErr(409,'Cannot delete a project with PostgreSQL-managed tasks; close the project instead');
     this.stop(agentId);
     const ids = this.tree(agentId);
     for (const id of ids) {
@@ -1770,7 +1771,14 @@ export class Engine extends EventEmitter {
     return a ? { id: a.id, name: a.name } : null;
   }
   createTask(b = {}) {
-    return this.tasks.add({ title: b.title, notes: b.notes, status: ['todo', 'backburner'].includes(b.status) ? b.status : 'todo', labels: b.labels, project: b.project || null, assignee: this._assignee(b.assignee), images: this.images.resolve(b.images) });
+    const parent=b.parent?this.tasks.get(b.parent):null;
+    const project=parent?parent.project:b.project||null;
+    if(parent&&b.project&&b.project!==project)throw httpErr(400,'Subtask must belong to its parent project');
+    if(parent?.postgresLink)throw httpErr(409,'Managed task structure is locked; create subtasks before activation');
+    const root=project?this.agents[project]:null;
+    if(parent&&project&&(!root||root.parentId||root.kind==='general'))throw httpErr(400,'Choose an existing project');
+    if(parent&&project&&b.assignee&&(!this.agents[b.assignee]||this.rootOf(this.agents[b.assignee]).id!==project))throw httpErr(400,'Choose a worker in the parent project');
+    return this.tasks.add({ title: b.title, notes: b.notes, status: ['todo', 'backburner'].includes(b.status) ? b.status : 'todo', labels: b.labels, project, parent:parent?.id||null, assignee: this._assignee(b.assignee||(parent&&project?project:null)), images: this.images.resolve(b.images) });
   }
   updateTask(id, b = {}) {
     const patch = { ...b };

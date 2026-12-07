@@ -66,6 +66,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   engine.backups.version = VERSION;
   const clients = new Set();
   const projectionQueues=new Map();
+  const activePreviewAgents=new Set(), activePreviewTasks=new Set();
   const managed=(b)=>engine.tasks.list.find(t=>t.postgresLink?.taskId===b.taskId);
   const managedOrganisation=b=>engine.tasks.list.some(t=>t.postgresLink?.organisationId===b.organisationId);
   const canonicalUuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x);
@@ -338,7 +339,11 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           }
           const agent=engine.agents[b.realAgentId];
           if (!agent || agent.retired || !engine.assignable().some(a=>a.id===agent.id)) return json(res,400,{error:'Choose an active agent'});
-          if (engine.chains.get(agent.id) && agent.status==='working') return json(res,409,{error:'Agent is busy'});
+          if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(b.taskId)||(engine.chains.get(agent.id)&&['working','waiting'].includes(agent.status)))return json(res,409,{error:'Agent or task is already executing'});
+          // Reserve synchronously before any database await; two concurrent HTTP
+          // requests must not queue multiple managed turns onto the same agent.
+          activePreviewAgents.add(agent.id);activePreviewTasks.add(b.taskId);
+          try {
           const state=await preview.dispatch('status',b);
           if (!state) return json(res,404,{error:'Task not found'});
           if(state.dependencies?.some(d=>d.status!=='done'))return json(res,409,{error:'Waiting for independently verified prerequisites'});
@@ -369,6 +374,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             if(!lost) await preview.dispatch('finish',{...ctx,outcome:'failed'}).catch(()=>{});
             return json(res,500,{error:'Agent execution failed; inspect agent logs'});
           } finally {clearInterval(timer);if(linked)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
+          } finally {activePreviewAgents.delete(agent.id);activePreviewTasks.delete(b.taskId);}
         }
         if (req.method==='POST' && ['seed','claim','renew','evidence','finish','verify','status','recover'].includes(operation)) {
           try {
@@ -381,6 +387,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
               if(!['status','verify','recover'].includes(operation))return json(res,409,{error:'Manual execution is disabled for managed tasks'});
               if(operation==='status')return json(res,200,{result:await projectTask(linked)});
               if(operation==='recover'){
+                if(activePreviewTasks.has(linked.postgresLink.taskId))return json(res,409,{error:'The local worker is still active; stop it and wait for execution to exit before recovery'});
                 const result=await preview.dispatch('recover',linked.postgresLink);
                 await projectTask(linked);
                 return json(res,200,{result});

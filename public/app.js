@@ -507,13 +507,25 @@ async function openReview(agent) {
 
 // ---------- projects ----------
 function stagePicker(a) {
+  const hint=h('small',{class:'hint',role:'status'});
+  const refresh=async()=>{
+    if(!S.previewEnabled)return;
+    try{
+      const {result}=await api('/api/preview/project?project='+encodeURIComponent(a.id));
+      if(!result.managed)return;
+      hint.textContent=result.ready?'All project tasks independently verified':result.verified+' / '+result.total+' project tasks verified'+(result.unmanaged?' · '+result.unmanaged+' not managed':'')+(result.unverifiedPlanSteps?' · '+result.unverifiedPlanSteps+' unverified plan steps':'');
+    }catch{hint.textContent='Project verification unavailable; refresh before completing.';}
+  };
   const sel = h('select', { 'aria-label': 'Project stage', class: 'model-pick', onchange: guard(async (e) => {
     const to = e.target.value;
-    if (to === 'closed' && !confirm(`Close "${a.name}"? Running work stops. Nothing is deleted and you can reopen it at any time.`)) { e.target.value = stageOf(a); return; }
-    await api(`/api/projects/${a.id}/stage`, 'PUT', { stage: to });
-    toast(`Moved to ${STAGES[to][0]}`);
+    if (to === 'closed' && !confirm('Close "'+a.name+'"? Nothing is deleted and you can reopen it any time.')) { e.target.value = stageOf(a); return; }
+    e.target.disabled=true;
+    try{await api('/api/projects/'+a.id+'/stage', 'PUT', { stage: to });toast('Moved to '+STAGES[to][0]);}
+    catch(error){e.target.value=stageOf(a);throw error;}
+    finally{e.target.disabled=false;refresh();}
   }) }, Object.entries(STAGES).map(([k, [label]]) => h('option', { value: k, selected: stageOf(a) === k }, label)));
-  return h('label', { class: 'model-box' }, h('small', {}, 'Stage'), sel);
+  refresh();
+  return h('label', { class: 'model-box' }, h('small', {}, 'Stage'), sel,hint);
 }
 // Who is responsible for a project: the CEO unless you choose someone else.
 function ownerOf(a) { return S.agents.find((x) => x.id === a.ownerId) || S.agents.find((x) => x.kind === 'general'); }
@@ -2120,6 +2132,7 @@ async function pageTask(id) {
   };
   const addPlannedSubtask=guard(async()=>{
     const parent=t;
+    const delegationRequestId=crypto.randomUUID();
     const {result:workers}=await api('/api/preview/agents?board='+encodeURIComponent(parent.id));
     if(!workers.length)throw Error('No eligible workers in this project');
     const title=h('input',{required:true,maxlength:140,'aria-label':'Subtask title'});
@@ -2136,7 +2149,7 @@ async function pageTask(id) {
     form.onsubmit=async e=>{
       e.preventDefault();submit.disabled=true;cancel.disabled=true;message.textContent='';
       try{
-        const child=await api('/api/tasks','POST',{parent:parent.id,title:title.value.trim(),notes:notes.value,assignee:worker.value});
+        const child=await api('/api/tasks','POST',{parent:parent.id,title:title.value.trim(),notes:notes.value,assignee:worker.value,delegationRequestId});
         dlg.close();location.hash='#/task/'+child.id;
       }catch(e){message.textContent=e.message;submit.disabled=false;cancel.disabled=false;}
     };

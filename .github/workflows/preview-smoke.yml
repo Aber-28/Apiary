@@ -2,7 +2,7 @@ name: Developer preview smoke
 on:
   push:
     branches: [Gpt-branch]
-    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-backup.sh','scripts/preview-verify-backup.py','.github/workflows/preview-smoke.yml']
+    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-backup.sh','scripts/preview-verify-backup.py','scripts/preview-restore.py','.github/workflows/preview-smoke.yml']
 permissions:
   contents: read
 jobs:
@@ -124,6 +124,31 @@ jobs:
             python3 db/preview-backup-test.py
             python3 scripts/preview-verify-backup.py "$bundle"
             echo "Offline backup locked out running server, verified checksums, restored local state and restored PostgreSQL execution records into an isolated database"
+            # Fresh VM simulation: only this disposable CI job's resources are
+            # removed, never an operator's source installation.
+            export BUNDLE="$bundle"
+            if HOME="$TEST_HOME" script -qec 'python3 scripts/preview-restore.py "$BUNDLE"' /dev/null >"$TEST_HOME/restore-existing.log" 2>&1; then
+              echo "Restoration accepted existing installation"; exit 1
+            fi
+            grep -q 'Existing Apiary installation' "$TEST_HOME/restore-existing.log"
+            mv "$TEST_HOME/.apiary-preview" "$TEST_HOME/original-state"
+            mv "$TEST_HOME/.local/share/apiary-preview" "$TEST_HOME/original-checkout"
+            docker rm -f apiary-preview-db
+            docker volume rm apiary-preview-db
+            printf 'RESTORE FRESH VM\n' | HOME="$TEST_HOME" script -qec 'python3 scripts/preview-restore.py "$BUNDLE"' /dev/null
+            cmp "$TEST_HOME/original-state/state.json" "$TEST_HOME/.apiary-preview/state.json"
+            cmp "$TEST_HOME/original-state/db-url" "$TEST_HOME/.apiary-preview/db-url"
+            grep -q verified-restoration-staged "$TEST_HOME/.apiary-preview/recovery-hold"
+            test "$(docker inspect -f '{{.State.Running}}' apiary-preview-db)" = false
+            if HOME="$TEST_HOME" bash install-preview.sh >"$TEST_HOME/held-install.log" 2>&1; then
+              echo "Installer bypassed recovery hold"; exit 1
+            fi
+            grep -q 'Recovery hold is active' "$TEST_HOME/held-install.log"
+            if HOME="$TEST_HOME" APIARY_HOME="$TEST_HOME/.apiary-preview" node "$TEST_HOME/original-checkout/src/server.js" >"$TEST_HOME/held-server.log" 2>&1; then
+              echo "Server bypassed recovery hold"; exit 1
+            fi
+            grep -q 'Recovery hold is active' "$TEST_HOME/held-server.log"
+            echo "Fresh VM restoration staged without overwriting existing state or starting scheduled work"
           fi
   clean-ubuntu:
     runs-on: ubuntu-latest

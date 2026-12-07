@@ -1793,12 +1793,37 @@ export class Engine extends EventEmitter {
   createTask(b = {}) {
     const parent=b.parent?this.tasks.get(b.parent):null;
     const project=parent?parent.project:b.project||null;
+    const key=b.delegationRequestId;
+    let fingerprint=null, requests=null;
+    if(key!==undefined){
+      if(!parent||typeof key!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(key)||b.images?.length)
+        throw httpErr(400,'A planned subtask requires a valid delegation request ID and no attachments');
+      fingerprint=JSON.stringify([parent.id,project,String(b.title??'').trim(),String(b.notes??'').trim(),b.assignee||null,b.status||'todo',b.labels||[]]);
+      requests=this.store.data.delegationRequests||=(Object.create(null));
+      const prior=requests[key];
+      if(prior){
+        if(prior.fingerprint!==fingerprint)throw httpErr(409,'Delegation request ID was already used with different instructions');
+        const existing=this.tasks.all[prior.taskId];
+        if(!existing)throw httpErr(409,'The original delegated task was removed; use a new request ID');
+        this.store.flush();return existing;
+      }
+    }
     if(parent&&b.project&&b.project!==project)throw httpErr(400,'Subtask must belong to its parent project');
     if(parent?.postgresLink)throw httpErr(409,'Managed task structure is locked; create subtasks before activation');
     const root=project?this.agents[project]:null;
-    if(parent&&project&&(!root||root.parentId||root.kind==='general'))throw httpErr(400,'Choose an existing project');
-    if(parent&&project&&b.assignee&&(!this.agents[b.assignee]||this.rootOf(this.agents[b.assignee]).id!==project))throw httpErr(400,'Choose a worker in the parent project');
-    return this.tasks.add({ title: b.title, notes: b.notes, status: ['todo', 'backburner'].includes(b.status) ? b.status : 'todo', labels: b.labels, project, parent:parent?.id||null, assignee: this._assignee(b.assignee||(parent&&project?project:null)), images: this.images.resolve(b.images) });
+    if(parent&&project&&(!root||root.parentId||root.kind==='general'||root.retired||this.stageOf(root)==='closed'))throw httpErr(400,'Choose an open project');
+    if(parent&&project&&b.assignee&&(!this.agents[b.assignee]||this.agents[b.assignee].retired||this.rootOf(this.agents[b.assignee]).id!==project))throw httpErr(400,'Choose an active worker in the parent project');
+    if(key!==undefined){
+      const seen=new Set();let ancestor=parent;
+      while(ancestor){
+        if(seen.has(ancestor.id)||ancestor.postgresLink||!['todo','backburner'].includes(ancestor.status)||ancestor.project!==project)
+          throw httpErr(409,'Plan delegated work before any ancestor starts or becomes managed');
+        seen.add(ancestor.id);ancestor=ancestor.parent?this.tasks.get(ancestor.parent):null;
+      }
+    }
+    const task=this.tasks.add({ title: b.title, notes: b.notes, status: ['todo', 'backburner'].includes(b.status) ? b.status : 'todo', labels: b.labels, project, parent:parent?.id||null, assignee: this._assignee(b.assignee||(parent&&project?project:null)), images: this.images.resolve(b.images) });
+    if(requests){requests[key]={fingerprint,taskId:task.id};this.store.flush();}
+    return task;
   }
   updateTask(id, b = {}) {
     const patch = { ...b };

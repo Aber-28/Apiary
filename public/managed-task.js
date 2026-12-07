@@ -25,6 +25,9 @@ export function managedTaskPanel({h,api,onChange}) {
  const scheduleControls=h('div',{class:'formrow',style:'flex-wrap:wrap'},dueLabel,schedule,reschedule,cancel);
  const activeSchedule=()=>state?.schedules?.find(s=>['queued','leased'].includes(s.state));
  const interrupted=()=>!activeSchedule()&&state?.schedules?.[0]?.state==='interrupted';
+ const failedAttempt=()=>['failed','interrupted'].includes(state?.attempts?.[0]?.status);
+ const retryNeedsReview=()=>interrupted()||failedAttempt();
+ const failureLabels={auth:'The provider could not authenticate. Check Connections and sign in again.',limit:'The provider reported a usage or quota limit. Check available quota before retrying.',stuck:'The provider stopped responding. Inspect the worker before retrying.',transient:'The provider connection failed. Check connectivity before retrying.',other:'The provider stopped with an error. Inspect the agent log.',unknown:'Execution stopped with an unclassified error. Inspect the agent log.'};
  const canAccept=()=>loaded&&!busy&&!!rationale.value.trim()&&(!state?.delegation||state.delegation.verified)&&(!state?.task?.artifact_contract||state.evidence.some(e=>e.attempt_id===state.attempts[0]?.id&&e.kind==='independent-artifact'&&e.payload.accepted));
  const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
  const post=async(op,body)=>(await api('/api/preview/'+op,'POST',body)).result;
@@ -35,6 +38,7 @@ export function managedTaskPanel({h,api,onChange}) {
   if(!task)return;
   const linked=!!task.postgresLink,pg=safeState(),latest=state?.attempts?.[0];
   const reports=(state?.evidence||[]).filter(e=>e.attempt_id===latest?.id&&e.kind==='agent-report');
+  const failure=(state?.evidence||[]).find(e=>e.attempt_id===latest?.id&&e.kind==='execution-failure')?.payload;
   const proposal=(state?.evidence||[]).find(e=>e.attempt_id===latest?.id&&e.kind==='managed-delegation')?.payload;
   const artifact=(state?.evidence||[]).find(e=>e.attempt_id===latest?.id&&e.kind==='independent-artifact')?.payload;
   const reviewable=linked&&pg==='blocked'&&latest?.status==='succeeded'&&reports.length>0;
@@ -53,7 +57,7 @@ export function managedTaskPanel({h,api,onChange}) {
   schedule.hidden=!!queued;schedule.disabled=busy||!loaded||!worker.value||!due.value;
   reschedule.hidden=queued?.state!=='queued';reschedule.disabled=busy||!loaded||!due.value||!editBase;
   cancel.hidden=queued?.state!=='queued';cancel.disabled=busy||!loaded;
-  run.textContent='Run with selected agent';
+  run.textContent=failedAttempt()?'Retry with selected agent':'Run with selected agent';
   reviewLabel.hidden=!reviewable; rationale.disabled=busy;
   accept.hidden=reject.hidden=!reviewable;
   approve.hidden=!reviewable||!proposal||!delegated?.canApprove;approve.disabled=busy||!loaded;
@@ -70,6 +74,7 @@ export function managedTaskPanel({h,api,onChange}) {
    proposal?h('p',{},'Agent proposes delegating '+proposal.targetTitle+' to '+(workers.find(a=>a.id===proposal.targetRealAgentId)?.label||proposal.targetRealAgentId)+'. Approval schedules the existing task; this result cannot be accepted until that work is verified.'):null,
    state?h('p',{class:'hint'},'Attempts: '+state.attempts.length+' / '+state.task.max_attempts):null,
    latest?h('p',{},'Latest attempt: '+latest.status):null,
+   failedAttempt()?h('p',{class:'hint',role:'alert'},(failure&&Object.hasOwn(failureLabels,failure.category)?failureLabels[failure.category]:'The previous execution failed or was interrupted.')+' Review external effects before explicitly retrying. Failed attempts are not proof of completion.'):null,
    ...(state?.dependencies||[]).map(d=>h('p',{class:'hint'},(d.status==='done'?'Verified prerequisite: ':'Waiting for: ')+d.title)),
    state?.lease?h('p',{class:'hint'},'Lease '+(state.lease.expired?'expired':'expires at '+new Date(state.lease.expires_at).toLocaleString())):null,
    ...reports.map(e=>h('div',{class:'card',style:'margin:8px 0'},h('b',{},'Agent execution report'),h('pre',{style:'white-space:pre-wrap;overflow-wrap:anywhere;max-height:400px;overflow:auto'},String(e.payload?.report||'')))),
@@ -100,7 +105,7 @@ export function managedTaskPanel({h,api,onChange}) {
   task={...task,postgresLink:linked.link,postgresStatus:linked.state.task.status};state=linked.state;
  });};
  refresh.onclick=()=>act(async()=>{if(task.postgresStatus==='pending')await post('board',{legacyTaskId:task.id});});
- run.onclick=()=>{if(interrupted()&&!confirm('The previous schedule was interrupted. Have you checked for external side effects and confirmed it is safe to start new work?'))return;act(async()=>{state=await post('run',{...context(),realAgentId:worker.value});});};
+ run.onclick=()=>{if(retryNeedsReview()&&!confirm('The previous execution or schedule failed or was interrupted. Have you checked for external side effects and confirmed it is safe to start new work?'))return;act(async()=>{state=await post('run',{...context(),realAgentId:worker.value});});};
  recover.onclick=()=>act(async()=>{if(!await post('recover',context()))throw Error('The lease has not expired or execution is no longer running. Refresh and check.');});
  const review=accepted=>act(async()=>{
   const id=state?.attempts?.[0]?.id,notes=rationale.value.trim();
@@ -113,7 +118,7 @@ export function managedTaskPanel({h,api,onChange}) {
  approve.onclick=()=>{if(confirm('Approve the proposed delegation and schedule its authorised worker now?'))act(async()=>{
   if(!await post('approveDelegation',{...context(),id:state?.attempts?.[0]?.id}))throw Error('Delegation could not be approved. Check the target task, its prerequisites, worker and active schedule.');
  });};
- schedule.onclick=()=>{if(interrupted()&&!confirm('The previous schedule was interrupted. Have you confirmed it is safe to schedule new work?'))return;act(async()=>{
+ schedule.onclick=()=>{if(retryNeedsReview()&&!confirm('The previous execution or schedule failed or was interrupted. Have you checked external effects and confirmed it is safe to schedule new work?'))return;act(async()=>{
   const date=new Date(due.value);
   if(!Number.isFinite(date.getTime())||date.getTime()<=Date.now())throw Error('Choose a future execution time.');
   if(!await post('schedule',{...context(),realAgentId:worker.value,dueAt:date.toISOString()}))throw Error('Could not schedule this task. Refresh and check its execution state.');

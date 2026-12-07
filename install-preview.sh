@@ -14,7 +14,19 @@ say(){ printf '%s\n' "$*"; }
 die(){ say "Setup stopped: $*" >&2; exit 1; }
 ask(){ local answer; if [ "$TTY" = 1 ]; then printf '%s [%s]: ' "$1" "$2" >&3; IFS= read -r answer <&3 || die "Input cancelled"; printf '%s' "${answer:-$2}"; else printf '%s' "$2"; fi; }
 confirm(){ local answer; answer=$(ask "$1" "$2"); case "$answer" in y|Y|yes|YES) return 0;; *) return 1;; esac; }
-secret(){ local answer; [ "$TTY" = 1 ] || die "Supply the database URL through APIARY_PREVIEW_DATABASE_URL for unattended setup"; printf '%s: ' "$1" >&3; IFS= read -rs answer <&3 || die "Input cancelled"; printf '\n' >&3; printf '%s' "$answer"; }
+secret() (
+ local answer saved
+ [ "$TTY" = 1 ] || die "Interactive credential input requires a terminal"
+ saved=$(stty -g <&3) || die "Cannot read terminal settings"
+ trap 'stty "$saved" <&3 2>/dev/null || true' EXIT
+ trap 'exit 130' INT
+ trap 'exit 143' TERM
+ stty -echo <&3 || die "Cannot hide terminal input"
+ printf '%s: ' "$1" >&3
+ IFS= read -r answer <&3 || die "Input cancelled"
+ printf '\n' >&3
+ printf '%s' "$answer"
+)
 [ "$(id -u)" != 0 ] || die "Run as your normal Ubuntu user, not sudo/root. The installer will request sudo when needed."
 [ "$TTY" = 1 ] || [ "$YES" = 1 ] || die "Use an interactive terminal or explicitly set APIARY_PREVIEW_YES=1 for unattended setup."
 if [ -n "$PIN" ] && ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then die "APIARY_PREVIEW_COMMIT must be a full Git commit SHA"; fi
@@ -26,7 +38,7 @@ if [ -e "$DIR" ] || [ -e "$DATA" ]; then
 fi
 mkdir -p "$DATA"; chmod 700 "$DATA"
 nodeok(){ command -v node >/dev/null && node -e 'process.exit(+process.versions.node.split(".")[0]>=20?0:1)'; }
-sudo_ready(){ command -v sudo >/dev/null || die "sudo is required to install missing Ubuntu packages"; sudo -v || die "Administrator permission was not granted"; }
+sudo_ready(){ command -v sudo >/dev/null || die "sudo is required to install missing Ubuntu packages"; sudo -v </dev/tty || die "Administrator permission was not granted"; }
 apt_ready(){ command -v apt-get >/dev/null || die "Automatic prerequisites are supported on Ubuntu/Debian; use a supported test VM"; sudo_ready; }
 missing=()
 for cmd in git curl flock; do command -v "$cmd" >/dev/null || missing+=("$cmd"); done
@@ -145,7 +157,15 @@ if [ "$TTY" = 1 ]; then
   say "Create the preview web login. Your password must be at least 10 characters and will not be displayed."
   while true; do
    username=$(ask "Web login username" apiary)
-   if node bin/apiary.js user set "$username" <&3 >&3 2>&3; then break; fi
+   first=$(secret "Password") || die "Password entry cancelled"
+   again=$(secret "Type it again") || die "Password entry cancelled"
+   if [ "$first" != "$again" ]; then
+    say "The passwords do not match."
+   elif printf '%s\n' "$first" | node bin/apiary.js user set "$username"; then
+    unset first again
+    break
+   fi
+   unset first again
    confirm "Try entering the web login again?" y || die "Web login setup cancelled"
   done
  else say "Existing preview web login retained."; fi

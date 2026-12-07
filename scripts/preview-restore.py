@@ -139,7 +139,7 @@ def main():
         finally:
             command(docker + ["stop", "apiary-preview-db"], stdout=subprocess.DEVNULL)
         hold.write_text(json.dumps({"status": "verified-restoration-staged", "commit": manifest["commit"],
-            "counts": counts, "schedule_states": schedules}, indent=2) + "\n")
+            "counts": counts, "schedule_states": schedules, "restore_id": label.split("=")[1]}, indent=2) + "\n")
         print(hold.read_text())
         print("Restoration staged. Apiary and its database are stopped. Review all schedules, external workspaces, credentials and integrations before activating.")
         print("Do not remove the recovery hold until you have reviewed the recovery documentation.")

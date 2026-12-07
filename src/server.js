@@ -308,9 +308,18 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if(typeof b.legacyTaskId!=='string') return json(res,400,{error:'Choose an existing board task'});
           const t=engine.tasks.get(b.legacyTaskId);
           const settings=engine.store.data.settings;
-          const eligible=()=>engine.tasks.all[t.id]===t&&['todo','backburner'].includes(t.status)&&t.source==='human'&&!t.ref&&!t.images?.length&&(!t.project||previewWorkers(t).length>0)&&(!t.parent||engine.tasks.all[t.parent]?.project===t.project);
+          const inactiveAncestors=()=>{
+            const seen=new Set([t.id]);let current=t;
+            while(current.parent){
+              const parent=engine.tasks.all[current.parent];
+              if(!parent||seen.has(parent.id)||parent.project!==t.project||parent.postgresLink||!['todo','backburner'].includes(parent.status))return false;
+              seen.add(parent.id);current=parent;
+            }
+            return true;
+          };
+          const eligible=()=>engine.tasks.all[t.id]===t&&['todo','backburner'].includes(t.status)&&t.source==='human'&&!t.ref&&!t.images?.length&&(!t.project||previewWorkers(t).length>0)&&inactiveAncestors();
           if(!t.postgresLink){
-            if(!eligible())return json(res,409,{error:'Managed preview supports not-started human tasks in open projects, without image or ticket attachments'});
+            if(!eligible())return json(res,409,{error:'Managed preview supports not-started human tasks with not-started ancestors in open projects, without image or ticket attachments'});
             if(!settings.previewNamespace)settings.previewNamespace=randomBytes(16).toString('hex');
             const namespace=settings.previewNamespace+':managed-v2';
             const projectKey=t.project||null;

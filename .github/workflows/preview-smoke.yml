@@ -2,7 +2,7 @@ name: Developer preview smoke
 on:
   push:
     branches: [Gpt-branch]
-    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-backup.sh','scripts/preview-verify-backup.py','scripts/preview-restore.py','.github/workflows/preview-smoke.yml']
+    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-backup.sh','scripts/preview-verify-backup.py','scripts/preview-restore.py','scripts/preview-activate-recovery.py','.github/workflows/preview-smoke.yml']
 permissions:
   contents: read
 jobs:
@@ -92,6 +92,8 @@ jobs:
               echo "Backup unexpectedly ran with an active application"; exit 1
             fi
             grep -q 'backup requires exclusive access' "$TEST_HOME/backup-active.log"
+            # Preserve a future intent to prove that activation quarantines it.
+            node --input-type=module -e 'import fs from "node:fs";const record=JSON.parse(fs.readFileSync(process.env.PREVIEW_RESTART_RECORD));async function call(path,body){const r=await fetch("http://127.0.0.1:7790"+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});if(!r.ok)throw Error(path+" "+r.status);const d=await r.json();return d.result??d;}const t=await call("/api/tasks",{title:"Recovery quarantine fixture"});const b=await call("/api/preview/board",{legacyTaskId:t.id});const s=await call("/api/preview/schedule",{...b.link,realAgentId:record.agentId,dueAt:new Date(Date.now()+3600000).toISOString()});if(s.state!=="queued")throw Error("Expected queued recovery fixture");fs.writeFileSync(process.env.PREVIEW_RESTART_RECORD,JSON.stringify({...record,quarantineId:s.id}));'
             kill "$PID"; wait "$PID"; PID=
             if HOME="$TEST_HOME" bash scripts/preview-backup.sh "$TEST_HOME/.apiary-preview" >"$TEST_HOME/backup-nested.log" 2>&1; then
               echo "Backup accepted a recursive destination"; exit 1
@@ -149,6 +151,24 @@ jobs:
             fi
             grep -q 'Recovery hold is active' "$TEST_HOME/held-server.log"
             echo "Fresh VM restoration staged without overwriting existing state or starting scheduled work"
+            printf 'CANCEL\n' | HOME="$TEST_HOME" script -qec 'python3 scripts/preview-activate-recovery.py' /dev/null
+            test -f "$TEST_HOME/.apiary-preview/recovery-hold"
+            test "$(docker inspect -f '{{.State.Running}}' apiary-preview-db)" = false
+            printf 'QUARANTINE AND RELEASE\n' | HOME="$TEST_HOME" script -qec 'python3 scripts/preview-activate-recovery.py' /dev/null
+            test ! -e "$TEST_HOME/.apiary-preview/recovery-hold"
+            test "$(docker inspect -f '{{.State.Running}}' apiary-preview-db)" = false
+            python3 - "$TEST_HOME/.apiary-preview" <<'PY'
+          import json, pathlib, sys
+          receipts = list(pathlib.Path(sys.argv[1]).glob('recovery-activation-*.json'))
+          assert len(receipts) == 1
+          receipt = json.loads(receipts[0].read_text())
+          assert receipt['schedule_states_before']['queued'] >= 1
+          assert not receipt['schedule_states_after'].get('queued')
+          assert not receipt['schedule_states_after'].get('leased')
+          assert receipt['schedule_states_after']['interrupted'] >= receipt['schedule_states_before']['queued']
+          assert receipt['schedule_states_after']['dispatched'] == receipt['schedule_states_before']['dispatched']
+          PY
+            echo "Activation cancellation retained hold; explicit review quarantined queued schedules while preserving dispatched history and leaving server stopped"
           fi
   clean-ubuntu:
     runs-on: ubuntu-latest

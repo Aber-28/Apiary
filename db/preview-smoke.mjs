@@ -138,7 +138,15 @@ try {
  const project=await call('/api/agents',{name:'Managed project smoke',provider:'mock'},201);
  const otherProject=await call('/api/agents',{name:'Different managed project',provider:'mock'},201);
  const parent=await call('/api/tasks',{title:'Managed project parent',project:project.id,assignee:project.id},201);
- const child=await call('/api/tasks',{title:'Managed project child',parent:parent.id,assignee:project.id},201);
+ await page.goto(base+'/#/task/'+parent.id);
+ await page.getByRole('button',{name:'Add planned subtask'}).click();
+ const subtaskDialog=page.getByRole('dialog',{name:'Plan a subtask'});
+ await subtaskDialog.getByLabel('Subtask title').fill('Managed project child');
+ await subtaskDialog.getByLabel('Subtask instructions').fill('Execute this planned project work.');
+ await subtaskDialog.getByLabel('Subtask worker').selectOption(project.id);
+ await subtaskDialog.getByRole('button',{name:'Create planned subtask'}).click();
+ await page.waitForFunction(id=>location.hash.startsWith('#/task/')&&location.hash!=='#/task/'+id,parent.id);
+ const child=await call('/api/tasks/'+new URL(page.url()).hash.split('/').pop());
  assert.equal(child.parent,parent.id);
  assert.equal(child.project,project.id);
  await call('/api/preview/board',{legacyTaskId:parent.id},409);

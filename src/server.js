@@ -212,6 +212,52 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   // Only service-owned schedule leases enter the common execution path.
   // Claim and dispatch acknowledgement commit together; an interrupted claim
   // is never silently replayed after a restart.
+  // Reconcile reservation -> local protected task -> atomic DB publication.
+  // Local staging is persisted before any runnable intent exists. Both steps
+  // are replay-safe following a process restart, without replaying execution.
+  async function reconcileRecurrence(organisationId,rule,occurrence,workerIdentity){
+    const template=managed({taskId:rule.template_task_id});
+    const pending=engine.tasks.all['rec-'+occurrence.id];
+    const valid=template&&template.postgresLink.organisationId===organisationId&&template.postgresNamespace?.endsWith(':managed-v2')&&template.postgresStatus==='done'&&
+      previewWorkers(template).some(a=>workerIdentity(organisationId,a.id)===rule.worker_id);
+    let task=pending;
+    if(valid&&rule.enabled&&!task)task=engine.tasks.stageRecurrence(template,occurrence);
+    else if(valid&&task)task=engine.tasks.stageRecurrence(template,occurrence);
+    const result=await preview.dispatch('publishOccurrence',{organisationId,recurrenceId:rule.id,id:occurrence.id,authorize:!!(valid&&task)});
+    if(!result)throw Error('Missing recurring reservation');
+    if(result.state==='cancelled'){
+      if(task&&engine.tasks.discardCancelledRecurrence(task))engine.emit('event',{type:'task',taskId:task.id});
+      return;
+    }
+    if(result.state==='linked'&&task){
+      await projectTask(task);engine.emit('event',{type:'task',taskId:task.id});
+    }
+  }
+  async function recurrenceTick(organisationId,workerIdentity){
+    const rules=await preview.dispatch('listRecurrences',{organisationId});
+    const byId=new Map(rules.map(r=>[r.id,r]));
+    const handled=new Set();
+    // Pending local records can survive a crash after the DB transaction,
+    // including cancelled reservations that have not yet been removed.
+    for(const t of engine.tasks.list.filter(t=>t.postgresLink?.organisationId===organisationId&&t.postgresStatus==='pending'&&t.recurrenceOccurrence)){
+      const o=t.recurrenceOccurrence,rule=byId.get(o.recurrenceId);
+      if(!rule)continue;
+      try{await reconcileRecurrence(organisationId,rule,{id:o.id,recurrence_id:o.recurrenceId,due_at:o.dueAt},workerIdentity);handled.add(o.id);}
+      catch(e){console.error('Recurring pending reconciliation failed:',e.code||'UNKNOWN');}
+    }
+    for(const occurrence of await preview.dispatch('listReservedOccurrences',{organisationId})){
+      const rule=byId.get(occurrence.recurrence_id);
+      if(!rule||handled.has(occurrence.id))continue;
+      try{await reconcileRecurrence(organisationId,rule,occurrence,workerIdentity);}
+      catch(e){console.error('Recurring reservation reconciliation failed:',e.code||'UNKNOWN');}
+    }
+    for(const rule of rules.filter(r=>r.enabled&&Date.parse(r.next_due_at)<=Date.now()).slice(0,16)){
+      try{
+        const occurrence=await preview.dispatch('reserveDueOccurrence',{organisationId,id:rule.id});
+        if(occurrence)await reconcileRecurrence(organisationId,rule,occurrence,workerIdentity);
+      }catch(e){console.error('Recurring reservation failed:',e.code||'UNKNOWN');}
+    }
+  }
   let schedulerBusy=false;
   // Limit concurrency across scheduled jobs, not across the whole application.
   // runPreview still synchronously reserves each individual worker and task.
@@ -224,6 +270,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       const organisations=[...new Set(engine.tasks.list.filter(t=>t.postgresLink&&t.postgresStatus!=='pending').map(t=>t.postgresLink.organisationId))];
       const {workerIdentity}=await import('../db/preview.mjs');
       for(const organisationId of organisations){
+        try{await recurrenceTick(organisationId,workerIdentity);}catch(e){console.error('Recurring scheduler tick failed:',e.code||'UNKNOWN');}
         const interrupted=await preview.dispatch('reapSchedules',{organisationId});
         for(const taskId of interrupted){const t=managed({taskId});if(t&&t.postgresLink.organisationId===organisationId)engine.emit('event',{type:'task',taskId:t.id});}
         const excludeIds=[];
@@ -504,6 +551,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           }
           // Guard and immutable prerequisite list must survive before the DB record is executable.
           engine.store.flush();
+          if(t.postgresStatus==='pending'&&t.recurrenceOccurrence)return json(res,409,{error:'Recurring task is awaiting scheduler reconciliation'});
           if(t.postgresStatus==='pending'){
             await preview.dispatch('seedBoard',{namespace:t.postgresNamespace||settings.previewNamespace+':managed-v1',legacyTaskId:t.id,title:t.postgresSnapshot,prerequisiteIds:t.postgresPrerequisites||[],projectKey:t.postgresProjectKey||null,projectName:t.postgresProjectName});
           }

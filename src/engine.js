@@ -859,6 +859,8 @@ export class Engine extends EventEmitter {
     const t = a.title && a.title !== a.name ? a.title : '';
     if (a.kind === 'general') return a.name === 'CEO' ? 'CEO' : `${a.name} (CEO)`;
     if (a.member) return t ? `${a.name} (${t})` : a.name;
+    // A sub-agent works inside a project; only the project's own root agent leads it.
+    if (a.parentId) return `${a.name} (sub-agent)`;
     return `${a.name} (project lead)`;
   }
   eligibleAgents() {

@@ -39,4 +39,12 @@ await check('D-5: a delegation proposal is not discarded when the agent also ask
   assert.match(src, /Apiary asks them for you, so do not ask them yourself/);
 });
 
+await check('D-4: a sub-agent is not labelled as the project lead', async () => {
+  const p = await engine.createLead({ name: 'D4 project', provider: 'mock', approvals: false });
+  const kid = await engine._makeChild(p, { name: 'D4 worker', role: 'Does test work', provider: 'mock' });
+  assert.equal(engine._agentLabel(p), 'D4 project (project lead)');
+  assert.equal(engine._agentLabel(kid), 'D4 worker (sub-agent)');
+  await engine.remove(p.id);
+});
+
 console.log('beta1 defect checks passed'); t.done();

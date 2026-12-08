@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (Beta 1 acceptance fixes)
+## 0.106.0-beta.2
+
+Fixes from the Beta 1 browser acceptance run on 8 December 2026.
 
 - Controlled delegation: a valid proposal is no longer thrown away when the agent also asks you to approve it. Apiary asks you for it.
 - New task form: you can put a task in a project and give it to one of that project's own agents.

@@ -336,6 +336,19 @@ try {
  assert.equal((await call('/api/preview/status',sourceLink)).delegation.verified,true);
  assert.equal(await call('/api/preview/verify',{...sourceLink,id:origin.attempts[0].id,accepted:true,rationale:'Verified delegated work and source'}),true);
  console.log('DP5 controlled agent-to-agent delegation and one-time scheduled execution passed');
+ // Beta 1 D-5: a valid proposal that also asks the human (needs-you) must still be recorded, not failed.
+ const askProject=await call('/api/agents',{name:'D5 delegation ask project',provider:'mock',team:team.id},201);
+ const askSource=await call('/api/tasks',{title:'dp5-delegation-ask-fixture',project:askProject.id},201);
+ const askTarget=await call('/api/tasks',{title:'D5 delegated work',project:askProject.id},201);
+ const askSourceLink=(await call('/api/preview/board',{legacyTaskId:askSource.id})).link;
+ const askTargetLink=(await call('/api/preview/board',{legacyTaskId:askTarget.id})).link;
+ const asked=await call('/api/preview/run',{...askSourceLink,realAgentId:askProject.id});
+ assert.equal(asked.attempts[0].status,'succeeded');
+ assert.equal(asked.task.status,'blocked');
+ assert.equal(asked.evidence.find(e=>e.kind==='managed-delegation')?.payload?.targetTaskId,askTargetLink.taskId);
+ assert.equal(asked.delegation.canApprove,true);
+ assert.equal((await call('/api/preview/status',askTargetLink)).attempts.length,0);
+ console.log('D5 delegation proposal with a needs-you status passed');
  // Routine operations belong in the real task details, not a diagnostic page.
  const queueTask=await call('/api/tasks',{title:'DP6 inline queue controls'},201);
  const queueLink=(await call('/api/preview/board',{legacyTaskId:queueTask.id})).link;

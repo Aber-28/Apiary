@@ -174,12 +174,16 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             // members are offered. The agent may propose one, never dispatch it.
             const targets=linked?.project?engine.tasks.list.filter(t=>t!==linked&&t.project===linked.project&&t.postgresLink?.organisationId===b.organisationId&&t.postgresLink.projectId===linked.postgresLink.projectId&&t.postgresStatus==='todo').slice(0,20):[];
             const teammates=linked?.project?previewWorkers(linked).filter(a=>a.id!==agent.id).slice(0,20):[];
-            const delegationPrompt=targets.length&&teammates.length?'\n\nControlled delegation: you may propose assigning ONE already-planned task to another listed teammate. Do not send legacy delegation directives. If needed, put exactly one standalone line APIARY_DELEGATE {"taskId":"<listed task UUID>","agentId":"<listed teammate ID>"} in your final report. The human must approve; your task cannot complete until the delegated task is independently verified. Existing task instructions are immutable. If no delegation is necessary, omit the line.\nTasks: '+JSON.stringify(targets.map(t=>({taskId:t.postgresLink.taskId,title:t.title})))+'\nTeammates: '+JSON.stringify(teammates):'';
+            const delegationPrompt=targets.length&&teammates.length?'\n\nControlled delegation: you may propose assigning ONE already-planned task to another listed teammate. Do not send legacy delegation directives. If needed, put exactly one standalone line APIARY_DELEGATE {"taskId":"<listed task UUID>","agentId":"<listed teammate ID>"} in your final report. The human must approve; Apiary asks them for you, so do not ask them yourself and end with an apiary-status of done, not needs-you. Your task cannot complete until the delegated task is independently verified. Existing task instructions are immutable. If no delegation is necessary, omit the line.\nTasks: '+JSON.stringify(targets.map(t=>({taskId:t.postgresLink.taskId,title:t.title})))+'\nTeammates: '+JSON.stringify(teammates):'';
             lease.check();
             const opts={noQuick:true,noTask:true,managedExecution:true,signal:lease.signal};
             const reply=await engine.send(agent.id,state.task.title+delegationPrompt,null,opts);
             lease.check();
-            if(engine.stopped.has(agent.id)||['blocked','needs-you','working'].includes(opts.status?.state)){
+            // A single controlled-delegation line is itself the request for the human's approval.
+            // Agents are told to end with needs-you whenever the human must decide, so that status
+            // must not discard the proposal; Apiary validates the line below and asks the human.
+            const proposing=String(reply||'').split(/\r?\n/).filter(line=>line.trim().startsWith('APIARY_DELEGATE')).length===1&&targets.length>0&&teammates.length>0;
+            if(engine.stopped.has(agent.id)||['blocked','working'].includes(opts.status?.state)||(opts.status?.state==='needs-you'&&!proposing)){
               if(!await finish('failed'))return leaseLost();
               return respond(409,{error:'Agent did not finish; task not completed'});
             }

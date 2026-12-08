@@ -1997,10 +1997,19 @@ function pageTasks() {
     const title = h('input', { type: 'text', placeholder: 'Task title', 'aria-label': 'New task title', onkeydown: (e) => { if (e.key === 'Enter') add.click(); } }), notes = h('textarea', { rows: '5', placeholder: 'More detail (optional). Write as much as you need; new lines and paragraphs are kept.', 'aria-label': 'Details', style: 'width:100%;resize:vertical;min-height:110px' }), labels = h('input', { type: 'text', placeholder: 'Labels, e.g. website, money', 'aria-label': 'Labels' });
     const st = h('select', { 'aria-label': 'Where does it go' }, h('option', { value: 'backburner' }, 'Back burner (unfinished idea)'), h('option', { value: 'todo' }, 'To do (ready to start)'));
     const who = agentSel(agents.find((a) => a.ceo)?.id, 'Who does it');
+    // A task can belong to a project: it then runs in that project's folder, by one of its own agents.
+    const openProjects = () => leads().filter((a) => !a.member && !a.retired && a.stage !== 'closed');
+    const proj = h('select', { 'aria-label': 'Project' }, h('option', { value: '' }, 'No project'), openProjects().map((a) => h('option', { value: a.id }, a.name)));
+    proj.onchange = () => {
+      const pid = proj.value;
+      if (!pid) { who.replaceChildren(...agentSel(agents.find((a) => a.ceo)?.id, 'Who does it').children); return; }
+      const members = S.agents.filter((a) => !a.retired && rootOf(a).id === pid);
+      who.replaceChildren(...members.map((a) => h('option', { value: a.id, selected: a.id === pid }, a.id === pid ? `${a.name} (lead)` : a.name)));
+    };
     const att = attacher(); notes.onpaste = att.onPaste; title.onpaste = att.onPaste; ACTIVE_ATTACH = att;
     const clearForm = () => { title.value = ''; notes.value = ''; labels.value = ''; att.clear(); title.focus(); };
-    const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items() }); clearForm(); load(); }) }, 'Submit');
-      form = (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })();
+    const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, ...(proj.value ? { project: proj.value } : {}), images: att.items() }); clearForm(); load(); }) }, 'Submit');
+      form = (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, proj, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })();
     }
     if (!board) { board = h('div', { class: 'board' }); const adder = h('details', { class: 'new-task', open: !tasks.length }, h('summary', { class: 'btn primary' }, svg(ICON.plus, 16, 2.2), 'New task'), form);
       view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Tasks'), h('p', { class: 'sub-title' }, 'What your team is working on, and what needs you.')), adder), board); }

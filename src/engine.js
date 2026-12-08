@@ -797,7 +797,6 @@ export class Engine extends EventEmitter {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 180000);
     try {
       const res = await providers.pick(agent).run({ agent, prompt, system, signal: ctl.signal, history: [], conn: agent.method === 'api' ? this.connections.get(provider) : null, onText() {}, onActivity() {}, onLog() {} });
-      executionSignal?.throwIfAborted();
       this._usage(agent, res, system, prompt);
       return res.text;
     } finally { clearTimeout(timer); }
@@ -965,7 +964,7 @@ export class Engine extends EventEmitter {
 
   // Work that is running or waiting on the person. An update waits for this to reach zero.
   busy() {
-    const ids = new Set([...this.ctls.keys(), ...Object.values(this.agents).filter((a) => a.status === 'working' || a.status === 'waiting').map((a) => a.id)]);
+    const ids = new Set([...this.chains.keys(), ...this.ctls.keys(), ...Object.values(this.agents).filter((a) => a.status === 'working' || a.status === 'waiting').map((a) => a.id)]);
     const pend = Object.values(this.store.data.approvals).filter((r) => r.status === 'pending');
     // An agent that is waiting for its own approval is one piece of work, not two.
     const extra = pend.filter((r) => !ids.has(r.agentId)).length;
@@ -986,6 +985,8 @@ export class Engine extends EventEmitter {
     const prev = this.chains.get(agentId) || Promise.resolve();
     const run = prev.catch(() => {}).then(() => this._converse(agent, text, from, opts));
     this.chains.set(agentId, run);
+    const clear = () => { if(this.chains.get(agentId)===run)this.chains.delete(agentId); };
+    run.then(clear,clear);
     return run;
   }
 

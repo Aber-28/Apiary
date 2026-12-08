@@ -406,10 +406,16 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   }
 
   // Updates: an install waits, without starting anything new, until the work already running has finished.
+  const unavailableUpdate = preview
+    ? 'Managed installations use a pinned offline upgrade with a database backup.'
+    : 'Updates are not available here.';
   const startUpdate = () => {
     if (!updater) return;
-    engine.holdNewWork(false); updater.s.queued = false; updater.s.busy = 0;
-    updater.install().then(() => { updater.markRestarting(); setTimeout(restart, 1800); }).catch((e) => console.error('Update failed:', e.message));
+    engine.holdNewWork(true); updater.s.queued = false; updater.s.busy = 0;
+    updater.install().then(() => { updater.markRestarting(); setTimeout(()=>{restart();engine.holdNewWork(false);},1800); }).catch((e) => {
+      if(updater.s.state==='ready')engine.holdNewWork(false);
+      console.error('Update failed:', e.message);
+    });
   };
   const runQueuedUpdate = () => {
     if (!updater || !updater.s.queued || updater.s.state === 'installing') return;
@@ -500,7 +506,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         return res.end(body);
       }
       if (req.method === 'GET' && url.pathname === '/api/state') {
-        return json(res, 200, { previewEnabled: !!preview, recur: engine.recur, handover: engine.handoverOn, modelAuto: engine.modelAutoOn, agents: Object.values(engine.agents), providers: engine.available, limits: engine.limits, defs: Object.values(engine.defs), teams: Object.values(engine.teams), memory: { enabled: engine.memoryEnabled, count: engine.memory.items.length }, account: { exists: auth.exists, username: auth.username }, approvals: engine.approvals(), approvalsDefault: engine.approvalsDefault, reviewWork: engine.reviewWork, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, vault: { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto }, update: updater ? updater.status : { state: 'unsupported' }, tasks: engine.tasks.counts(), health: engine.health.summary, runbookDrafts: engine.runbooks.draftCount, usageLimits: engine.usage.limits, version: VERSION });
+        return json(res, 200, { previewEnabled: !!preview, recur: engine.recur, handover: engine.handoverOn, modelAuto: engine.modelAutoOn, agents: Object.values(engine.agents), providers: engine.available, limits: engine.limits, defs: Object.values(engine.defs), teams: Object.values(engine.teams), memory: { enabled: engine.memoryEnabled, count: engine.memory.items.length }, account: { exists: auth.exists, username: auth.username }, approvals: engine.approvals(), approvalsDefault: engine.approvalsDefault, reviewWork: engine.reviewWork, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, vault: { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto }, update: updater ? updater.status : { state: 'unsupported', error: unavailableUpdate }, tasks: engine.tasks.counts(), health: engine.health.summary, runbookDrafts: engine.runbooks.draftCount, usageLimits: engine.usage.limits, version: VERSION });
       }
       if (url.pathname === '/api/settings') {
         if (req.method === 'GET') return json(res, 200, { limits: engine.limits, reviewWork: engine.reviewWork, approvalsDefault: engine.approvalsDefault, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, recur: engine.recur });
@@ -1083,26 +1089,27 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if (req.method === 'DELETE') { v.remove(r[1]); return json(res, 200, { ok: true }); }
         }
       }
-      if (url.pathname === '/api/update' && req.method === 'GET') { if (updater?.s.queued) runQueuedUpdate(); } if (url.pathname === '/api/update' && req.method === 'GET') return json(res, 200, updater ? { ...updater.status, busyNow: engine.busy().total } : { state: 'unsupported', error: 'Updates are not available here.' });
-      if (url.pathname === '/api/update/check' && req.method === 'POST') { if (!updater) throw Object.assign(new Error('Updates are not available here.'), { status: 409 }); engine.markUpdateChecked(); return json(res, 200, await updater.check()); }
+      if (url.pathname === '/api/update' && req.method === 'GET') { if (updater?.s.queued) runQueuedUpdate(); } if (url.pathname === '/api/update' && req.method === 'GET') return json(res, 200, updater ? { ...updater.status, busyNow: engine.busy().total } : { state: 'unsupported', error: unavailableUpdate });
+      if (url.pathname === '/api/update/check' && req.method === 'POST') { if (!updater) throw Object.assign(new Error(unavailableUpdate), { status: 409 }); engine.markUpdateChecked(); return json(res, 200, await updater.check()); }
       if (url.pathname === '/api/update/install' && req.method === 'POST') {
-        if (!updater) throw Object.assign(new Error('Updates are not available here.'), { status: 409 });
-        const ub = await readBody(req);
+        if (!updater) throw Object.assign(new Error(unavailableUpdate), { status: 409 });
+        await readBody(req);
         if (updater.s.state === 'installing') return json(res, 202, { started: true });
         if (updater.s.state !== 'ready') throw Object.assign(new Error('There is no downloaded update to install. Check for updates first.'), { status: 409 });
         const b = engine.busy();
-        if (b.total && !ub.force) {
+        if (b.total) {
           // Queue it: nothing new starts, and the update installs by itself once the work in progress has finished.
           updater.s.queued = true; updater.s.busy = b.total; engine.holdNewWork(true);
           return json(res, 202, { queued: true, busy: b.total, runs: b.runs, approvals: b.approvals });
         }
         startUpdate();
-        return json(res, 202, { started: true, forced: !!(b.total && ub.force) });
+        return json(res, 202, { started: true });
       }
       if (url.pathname === '/api/whatsnew' && req.method === 'GET') return json(res, 200, whatsNew(engine));
       if (url.pathname === '/api/whatsnew/seen' && req.method === 'POST') { (engine.store.data.whatsNew ||= {}).seen = VERSION; engine.store.save(); return json(res, 200, { ok: true, version: VERSION }); }
       if (url.pathname === '/api/update/cancel' && req.method === 'POST') {
-        if (!updater) throw Object.assign(new Error('Updates are not available here.'), { status: 409 });
+        if (!updater) throw Object.assign(new Error(unavailableUpdate), { status: 409 });
+        if(updater.s.state==='installing')throw Object.assign(new Error('The update is already installing'),{status:409});
         updater.s.queued = false; updater.s.busy = 0; engine.holdNewWork(false);
         return json(res, 200, { ok: true });
       }
@@ -1176,6 +1183,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
 }
 
 export async function main(links = []) {
+  if(existsSync(path.join(HOME,'upgrade-hold')))throw Error('Upgrade hold is active; leave Apiary stopped');
   if(existsSync(path.join(HOME,'recovery-hold')))throw Error('Recovery hold is active; review the restored installation before enabling Apiary');
   if (!LOOPBACK.has(HOST) && !TOKEN && !new Auth(path.join(HOME, 'auth.json')).exists) {
     console.error('Refusing to listen on a non-local address without APIARY_TOKEN set or a sign-in account (apiary user set <name>).');

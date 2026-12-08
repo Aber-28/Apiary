@@ -7,6 +7,7 @@ DIR="$HOME/.local/share/apiary-preview"
 die(){ printf 'Apiary preview service: %s\n' "$*" >&2; exit 1; }
 [ "$(id -u)" != 0 ] || die "Run as the installing user"
 [ -d "$DATA" ] && [ -d "$DIR" ] || die "Missing preview installation"
+[ ! -e "$DATA/upgrade-hold" ] && [ ! -L "$DATA/upgrade-hold" ] || die "Upgrade hold is active; leave Apiary stopped"
 exec 9>"$DATA/install.lock"
 flock -n 9 || die "Another preview or installer holds the lock"
 for name in db-url service-node service-port service-commit access-mode access-fqdn access-proxy; do

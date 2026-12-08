@@ -1,7 +1,7 @@
 // Isolated spike: accepts a dedicated connected pg-compatible client.
 import { readdir, readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-export async function migrate(client, directory = new URL('./migrations/',import.meta.url)) {
+export async function migrate(client, directory = new URL('./migrations/',import.meta.url), { validateOnly = false } = {}) {
  const files = (await readdir(directory)).filter(n=>/^\d+_[a-z0-9_]+\.sql$/.test(n)).sort();
  await client.query('BEGIN');
  try {
@@ -17,6 +17,6 @@ export async function migrate(client, directory = new URL('./migrations/',import
    await client.query(sql);
    await client.query('INSERT INTO apiary_migrations(name,checksum) VALUES ($1,$2)',[name,checksum]);
   }
-  await client.query('COMMIT');
+  await client.query(validateOnly?'ROLLBACK':'COMMIT');
  } catch(error) { await client.query('ROLLBACK'); throw error; }
 }

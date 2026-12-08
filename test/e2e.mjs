@@ -865,7 +865,17 @@ let orgIds;
   const st = await up.check();
   assert.equal(st.state, 'ready'); assert.equal(st.latest, '0.2.0'); assert.match(st.notes, /shiny new thing/); assert.doesNotMatch(st.notes, /first/);
   assert.equal(JSON.parse(fsm.readFileSync(path.join(app, 'package.json'), 'utf8')).version, '0.1.0', 'downloading changes nothing that is running');
+  fsm.appendFileSync(path.join(app, 'CHANGELOG.md'), 'local edit');
+  await assert.rejects(() => up.install(), /local changes/);
+  assert.match(fsm.readFileSync(path.join(app, 'CHANGELOG.md'), 'utf8'), /local edit$/);
+  gitc(app, 'restore', 'CHANGELOG.md');
+  // Another process fetching a newer branch tip must not swap in a release
+  // the user never reviewed.
+  gitc(work, 'commit', '--allow-empty', '-qm', 'Unreviewed branch tip');
+  gitc(work, 'push', '-q', 'origin', 'HEAD:main');
+  gitc(app, 'fetch', '-q', 'origin', 'main');
   const r1 = await up.install(); assert.equal(r1.version, '0.2.0');
+  assert.equal(gitc(app,'rev-parse','HEAD').trim(),gitc(work,'rev-parse','HEAD~1').trim());
   assert.deepEqual(up.status.progress.steps.map((x) => x.state), ['done', 'done', 'skip', 'done', 'wait'], 'every step is recorded for the screen'); assert.ok(up.status.progress.pct >= 80 && up.status.progress.log.length >= 5);
   assert.equal(JSON.parse(fsm.readFileSync(path.join(app, 'package.json'), 'utf8')).version, '0.2.0');
   assert.equal((await new Updater({ dir: app, current: '0.2.0' }).check()).state, 'uptodate');
@@ -1754,7 +1764,7 @@ let orgIds;
     await df;
     assert.equal(engine.vault.byName('Example Denied Login'), undefined, 'nothing saved on deny');
   }
-  { // updates wait for the work in progress, hold new messages meanwhile, install by themselves once idle, and can be cancelled or forced
+  { // updates hold new messages while waiting for work to finish and require confirmation while idle
     // start from an idle team with nothing waiting: wait for background work from earlier tests to finish, then put everything back afterwards
     for (let i = 0; i < 150 && engine.busy().total > 0; i++) await new Promise((r) => setTimeout(r, 40));
     const savedStatus = Object.values(engine.agents).map((a) => [a, a.status]);
@@ -1779,7 +1789,8 @@ let orgIds;
     await tickUp();
     assert.equal(installs, 0, 'waits for the person to press Update now!'); assert.equal(engine.updateHold, true, 'new work stays on hold until then');
     assert.equal((await post('/api/update/install'))[0], 202); await tickUp();
-    assert.equal(installs, 1, 'installs when Update now! is pressed'); assert.equal(engine.updateHold, false, 'new messages are accepted again');
+    assert.equal(installs, 1, 'installs when Update now! is pressed'); assert.equal(engine.updateHold, true, 'new messages stay on hold until restart');
+    await until(()=>!engine.updateHold,4000);
     // cancel while waiting
     fake.s.state = 'ready';
     engine.ctls.set('example-run-2', new AbortController());
@@ -1788,10 +1799,11 @@ let orgIds;
     const [cs] = await post('/api/update/cancel');
     assert.equal(cs, 200); assert.equal(fake.s.queued, false); assert.equal(engine.updateHold, false, 'cancel lifts the hold');
     engine.ctls.delete('example-run-2');
-    // install now anyway
+    // Older clients cannot bypass the active-work check.
     engine.ctls.set('example-run-3', new AbortController());
     const [fs2, fb] = await post('/api/update/install', { force: true });
-    assert.equal(fs2, 202); assert.equal(fb.forced, true); assert.equal(installs, 2, 'forced install runs at once');
+    assert.equal(fs2, 202); assert.equal(fb.queued, true); assert.equal(installs, 1, 'force cannot interrupt active work');
+    await post('/api/update/cancel');
     engine.ctls.delete('example-run-3');
     usrv.close();
     for (const [a, st] of savedStatus) a.status = st;

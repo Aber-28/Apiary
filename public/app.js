@@ -1211,18 +1211,14 @@ function pageUpdates() {
         if (r.queued) { S.update = await api('/api/update'); renderUpdateChip(); draw(); return; }
         updateOverlay(S.version);
       }) }, `Install ${u.latest}`)) : null;
-    const forceNow = u.queued && !readyNow ? h('button', { class: 'btn danger big', onclick: guard(async () => {
-      if (!confirm('Install now? Agents still working will be stopped, and anything they are doing on other machines may be cut off part way.')) return;
-      await api('/api/update/install', 'POST', { force: true }); updateOverlay(S.version);
-    }) }, 'Install now anyway') : null;
     const cancelQueue = u.queued ? h('button', { class: 'btn', onclick: guard(async () => { await api('/api/update/cancel', 'POST', {}); S.update = await api('/api/update'); renderUpdateChip(); toast('Waiting cancelled. New messages are accepted again.'); draw(); }) }, 'Cancel waiting') : null;
     const auto = h('select', { 'aria-label': 'How often to check for updates', onchange: guard(async (e) => { const r = await api('/api/settings', 'PUT', { updateCheck: e.target.value }); S.updateCheck = r.updateCheck; S.autoUpdate = r.autoUpdate; toast(e.target.value === 'manual' ? 'Apiary will only check when you press the button' : `Apiary will check ${e.target.value}`); }) }, [['daily', 'Every day'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['manual', 'Only when I press the button']].map(([v, l]) => h('option', { value: v, selected: S.updateCheck === v }, l)));
-    view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Updates'), h('p', { class: 'sub-title' }, 'Apiary checks GitHub for a new version and downloads it without installing. You decide when to install; it then restarts and your browser refreshes.'))),
+    view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Updates'), h('p', { class: 'sub-title' }, S.previewEnabled ? 'Use the release upgrade instructions for this PostgreSQL installation.' : 'Apiary downloads updates for review. Installation waits for active work to finish.'))),
       h('div', { class: 'card' }, h('p', {}, h('b', {}, `Installed: ${S.version}`), u.latest && u.state === 'ready' ? ` · Available: ${u.latest}` : ''), h('p', {}, msg), u.checkedAt ? h('p', { class: 'hint' }, `Last checked ${new Date(u.checkedAt).toLocaleString()}`) : null,
         u.notes?.length ? h('details', { open: true }, h('summary', {}, 'What is new'), h('pre', { class: 'diffstat mono', style: 'white-space:pre-wrap' }, [].concat(u.notes).join('\n'))) : null,
         queuedMsg ? h('p', { class: 'hint', role: 'status', style: 'margin-top:10px' }, queuedMsg) : null,
-        h('div', { class: 'kv', style: 'margin-top:12px' }, check, install, forceNow, cancelQueue), busy,
-        h('label', { class: 'f', style: 'margin-top:12px;max-width:340px' }, 'Look for new versions', auto, h('small', {}, 'A new version is only downloaded. It is never installed until you press Install.'))));
+        h('div', { class: 'kv', style: 'margin-top:12px' }, u.state==='unsupported'?null:check, install, cancelQueue), busy,
+        u.state==='unsupported'?null:h('label', { class: 'f', style: 'margin-top:12px;max-width:340px' }, 'Look for new versions', auto, h('small', {}, 'A new version is only downloaded. It is never installed until you press Install.'))));
   };
   draw(); refreshUpdate().then(() => { if (cur() === '#/updates') draw(); if (S.update?.state === 'installing') updateOverlay(S.version); }); page = { shows: () => true, redraw: draw };
 }

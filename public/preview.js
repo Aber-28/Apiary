@@ -40,7 +40,7 @@ action('seed',async()=>{
  if(linked.preferredAgent){await agents();if([...$('agents').options].some(o=>o.value===linked.preferredAgent))$('agents').value=linked.preferredAgent;}
  return linked;
 });
-action('run',async()=>{if(!$('agents').value)throw Error('Configure an agent in Apiary first');const state=await api('run',{...taskContext(),realAgentId:$('agents').value,retryReview:await reviewRetry()});claim=state.attempts[0];return state});
+action('run',async()=>{if(!$('agents').value)throw Error('Configure an agent in Apiary first');await api('run',{...taskContext(),realAgentId:$('agents').value,retryReview:await reviewRetry(),background:true});let state=await status();for(let i=0;i<1200&&(state?.attempts?.[0]?.status==='running'||state?.task?.status==='running');i++){$('result').textContent=JSON.stringify(state,null,2);await new Promise(r=>setTimeout(r,2000));state=await status();}claim=state.attempts[0];return state});
 action('status',status);
 action('claim',async()=>{claim=await api('claim',taskContext());return claim});
 action('evidence',()=>api('evidence',{...context(),kind:'manual-demo',payload:{sample:true}}));

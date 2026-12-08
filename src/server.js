@@ -121,7 +121,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   }
 
 
-  async function runPreview(b,respond,scheduled=null){
+  async function runPreview(b,respond,scheduled=null,{started=null}={}){
           if(shuttingDown)return respond(503,{error:'Apiary is shutting down'});
           if(!canonicalUuid(b.organisationId)||!canonicalUuid(b.taskId))return respond(400,{error:'Invalid task identity'});
           const linked=managed(b);
@@ -152,6 +152,9 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           });
           activeLeases.add(lease);
           if(shuttingDown)lease.cancel();
+          // Background runs answer as soon as the attempt holds its claim; the page then follows
+          // the attempt through status. A proxy timeout (Beta 1 D-7, Cloudflare: 100 s) cannot cut it off.
+          if(started)await Promise.resolve(started(await preview.dispatch('status',ctx).catch(()=>null))).catch(()=>{});
           let projected=false, finishing=false;
           const leaseLost=()=>respond(409,{error:'Execution lease could not be confirmed. Review the workspace before retrying.'});
           const finish=async(outcome,evidence=[])=>{
@@ -640,7 +643,13 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           engine.emit('event',{type:'task',taskId:t.id});
           return json(res,200,{result});
         }
-        if(req.method==='POST'&&operation==='run')return await runPreview(await readBody(req),(status,data)=>json(res,status,data));
+        if(req.method==='POST'&&operation==='run'){
+          const body=await readBody(req);
+          if(body.background!==true)return await runPreview(body,(status,data)=>json(res,status,data));
+          // Errors before the claim still come back as usual; after it, only the 202.
+          let sent=false;const send=(status,data)=>{if(sent)return;sent=true;json(res,status,data);};
+          return await runPreview(body,send,null,{started:(state)=>send(202,{result:state,started:true})});
+        }
         if(req.method==='POST'&&['artifactContract','schedule','reschedule','listSchedules','cancelSchedule','approveDelegation'].includes(operation)){
           const b=await readBody(req);
           const t=managed(b);

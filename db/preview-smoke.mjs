@@ -349,6 +349,15 @@ try {
  assert.equal(asked.delegation.canApprove,true);
  assert.equal((await call('/api/preview/status',askTargetLink)).attempts.length,0);
  console.log('D5 delegation proposal with a needs-you status passed');
+ // Beta 1 D-7: a background run answers 202 once claimed and completes on its own.
+ const bgTask=await call('/api/tasks',{title:'D7 background run',project:askProject.id},201);
+ const bgLink=(await call('/api/preview/board',{legacyTaskId:bgTask.id})).link;
+ const bgRes=await fetch(base+'/api/preview/run',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...bgLink,realAgentId:askProject.id,background:true})});
+ assert.equal(bgRes.status,202);assert.equal((await bgRes.json()).started,true);
+ let bgState=await call('/api/preview/status',bgLink);
+ for(let i=0;i<120&&bgState.attempts[0]?.status==='running';i++){await new Promise(r=>setTimeout(r,250));bgState=await call('/api/preview/status',bgLink);}
+ assert.equal(bgState.attempts[0].status,'succeeded');assert.equal(bgState.task.status,'blocked');
+ console.log('D7 background run passed');
  // Routine operations belong in the real task details, not a diagnostic page.
  const queueTask=await call('/api/tasks',{title:'DP6 inline queue controls'},201);
  const queueLink=(await call('/api/preview/board',{legacyTaskId:queueTask.id})).link;

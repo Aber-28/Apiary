@@ -54,4 +54,14 @@ await check('D-6: every module app.js imports is stamped with the version', asyn
   assert.ok(!/from '\.\/[\w-]+\.js'/.test(body));
 });
 
+await check('D-7: managed runs from the page start in the background and are followed through status', () => {
+  const server = readFileSync(new URL('../src/server.js', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../public/managed-task.js', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('../public/preview.js', import.meta.url), 'utf8');
+  assert.match(server, /if\(body\.background!==true\)return await runPreview/);
+  assert.match(server, /send\(202,\{result:state,started:true\}\)/);
+  assert.match(panel, /background:true\}\);state=await followRun\(\)/);
+  assert.match(page, /background:true\}\);let state=await status\(\)/);
+});
+
 console.log('beta1 defect checks passed'); t.done();

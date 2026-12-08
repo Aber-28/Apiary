@@ -23,7 +23,7 @@ import os from 'node:os';
 import { Store, HOME } from './store.js';
 import { Auth, COOKIE, maxAge } from './auth.js';
 import { Engine } from './engine.js';
-import { Updater } from './updater.js';
+import { Updater, cmpVer } from './updater.js';
 import { search as globalSearch } from './search.js';
 import { KINDS, ACTIONS } from './policy.js';
 import { authArgs } from './github.js';
@@ -40,13 +40,11 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=u
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 // ---- "What is new" shown after an update ----
-const vnum = (v) => String(v).split('.').map((n) => parseInt(n, 10) || 0);
-const vcmp = (a, b) => { const x = vnum(a), y = vnum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0); } return 0; };
 function changelogEntries() {
   let txt = ''; try { txt = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8'); } catch { return []; }
   const out = []; let cur = null;
   for (const line of txt.split('\n')) {
-    const h = line.match(/^## (\d+\.\d+\.\d+)\s*$/);
+    const h = line.match(/^## (\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)\s*$/);
     if (h) { cur = { version: h[1], items: [] }; out.push(cur); continue; }
     const b = cur && line.match(/^[-*] (.+)$/); if (b) cur.items.push(b[1].trim());
   }
@@ -56,7 +54,7 @@ function whatsNew(engine) {
   const d = (engine.store.data.whatsNew ||= {});
   let from = d.seen;
   if (!from) { if (!engine.store.data.settings?.onboardingDone) { d.seen = VERSION; engine.store.save(); return { version: VERSION, entries: [] }; } from = null; }
-  const entries = changelogEntries().filter((e) => vcmp(e.version, VERSION) <= 0 && (from ? vcmp(e.version, from) > 0 : e.version === VERSION)).slice(0, 12);
+  const entries = changelogEntries().filter((e) => cmpVer(e.version, VERSION) <= 0 && (from ? cmpVer(e.version, from) > 0 : e.version === VERSION)).slice(0, 12);
   return { version: VERSION, from, entries: from === VERSION ? [] : entries };
 }
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');

@@ -340,3 +340,22 @@ jobs:
           wait_ready 401
           test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$APIARY_PREVIEW_COMMIT"
           node db/preview-upgrade-smoke.mjs after
+  dp9-offline-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Back up and upgrade a populated DP9 installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach HEAD
+          git branch -f Gpt-branch HEAD
+          docker pull postgres:16
+          bash db/beta1-upgrade-smoke.sh

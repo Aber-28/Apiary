@@ -849,6 +849,8 @@ let orgIds;
 // ---- update check: download first, install on request ----
 {
   const { Updater, cmpVer } = await import('../src/updater.js');
+  assert.equal(cmpVer('0.106.0-beta.1', '0.106.0'), -1);
+  assert.equal(cmpVer('0.106.0-beta.10', '0.106.0-beta.2'), 1);
   assert.equal(cmpVer('0.5.0', '0.4.9'), 1); assert.equal(cmpVer('1.0.0', '0.99.9'), 1); assert.equal(cmpVer('0.4.0', '0.4.0'), 0); assert.equal(cmpVer('v0.3.1', '0.4.0'), -1);
   const gitc = (cwd, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd, encoding: 'utf8' });
   const rem = path.join(tmp, 'upd-remote.git'), work = path.join(tmp, 'upd-work'), app = path.join(tmp, 'upd-app');

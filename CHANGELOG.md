@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.106.0-beta.1
+
+- Managed execution stops when its PostgreSQL lease cannot be confirmed. Reports and delegation proposals are committed with the attempt outcome.
+- Interrupted work is reconciled without replay. Operators can close a failed recurring occurrence after reviewing its effects and keep the recurrence running.
+- Updates wait for active work and apply the reviewed commit. Managed installations have an offline upgrade command with verified backup and migration checks.
+- An unreadable sign-in configuration blocks access until repaired. HTTPS preview requests must match the configured origin.
+
 ## 0.105.1
 
 - Setup guide: the question "What should your agents be called?" (comics, films, cartoons, manga, or your own titles) now comes before you create the CEO. Your CEO step then has a "Suggest names" button with clickable names taken from your choice, or you can type your own. The team's names are filled in from the same choice, and you can ask again or change any of them.

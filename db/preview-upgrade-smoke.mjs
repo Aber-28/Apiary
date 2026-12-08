@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 const phase=process.argv[2], file=process.env.PREVIEW_UPGRADE_RECORD;
 const baseline=process.env.PREVIEW_UPGRADE_BASELINE||'DP4';
-assert.ok(['DP4','DP8'].includes(baseline));
-const base='http://127.0.0.1:7793';
+assert.ok(['DP4','DP8','DP9'].includes(baseline));
+const base=process.env.PREVIEW_BASE||'http://127.0.0.1:7793';
 const password=process.env.PREVIEW_UPGRADE_TEST_PASSWORD;
 assert.ok(file&&password);
 let cookie='';
 async function call(path,body,expected=200,method=body===undefined?'GET':'POST'){
- const res=await fetch(base+path,{method,headers:{'content-type':'application/json',...(cookie?{cookie}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+ const res=await fetch(base+path,{method,signal:AbortSignal.timeout(20000),headers:{'content-type':'application/json',...(cookie?{cookie}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})});
  assert.equal(res.status,expected,await res.clone().text());
  if(path==='/api/login')cookie=res.headers.get('set-cookie').split(';',1)[0];
  const data=await res.json();return Object.hasOwn(data,'result')?data.result:data;
@@ -29,12 +29,16 @@ if(phase==='before'){
  const completed=await call('/api/preview/status',link);
  assert.equal(completed.task.status,'done');
  const extra={};
- if(baseline==='DP8'){
-  const queued=await call('/api/tasks',{title:'Existing queued DP8 task'},201);
+ if(baseline==='DP9'){
+  const interrupted=await call('/api/tasks',{title:'Crash recovery fixture'},201);
+  extra.recoveryLink=(await call('/api/preview/board',{legacyTaskId:interrupted.id})).link;
+ }
+ if(baseline!=='DP4'){
+  const queued=await call('/api/tasks',{title:'Existing queued '+baseline+' task'},201);
   extra.queuedLink=(await call('/api/preview/board',{legacyTaskId:queued.id})).link;
   extra.schedule=await call('/api/preview/schedule',{...extra.queuedLink,realAgentId:agent.id,dueAt:new Date(Date.now()+3600000).toISOString()});
   assert.equal(extra.schedule.state,'queued');
-  const failed=await call('/api/tasks',{title:'recover-flaky DP8 upgrade fixture'},201);
+  const failed=await call('/api/tasks',{title:'recover-flaky '+baseline+' upgrade fixture'},201);
   extra.failedLink=(await call('/api/preview/board',{legacyTaskId:failed.id})).link;
   await call('/api/preview/run',{...extra.failedLink,realAgentId:agent.id},500);
   extra.failedState=await call('/api/preview/status',extra.failedLink);
@@ -53,6 +57,21 @@ if(phase==='before'){
  assert.ok(state.verifications.some(v=>v.accepted&&v.rationale===baseline+' independent review'));
  assert.equal(state.task.artifact_contract,null);
  assert.equal((await call('/api/tasks/'+record.task.id)).postgresStatus,'done');
+ if(baseline==='DP9'){
+  const link=record.extra.recoveryLink;
+  let recovered;
+  for(let i=0;i<20;i++){
+   recovered=await call('/api/preview/status',link);
+   if(recovered.attempts[0]?.status==='interrupted')break;
+   await new Promise(resolve=>setTimeout(resolve,300));
+  }
+  assert.equal(recovered.attempts.length,1);
+  assert.equal(recovered.attempts[0].status,'interrupted');
+  assert.equal(recovered.evidence.length,0);
+  await call('/api/preview/run',{...link,realAgentId:record.agentId},409);
+  assert.equal((await call('/api/preview/status',link)).attempts.length,1);
+  console.log('Expired attempt reconciled after application and database restart without replay');
+ }
  const dependent=await call('/api/preview/status',record.dep);
  assert.equal(dependent.task.status,'todo');
  assert.equal(dependent.dependencies[0].id,record.link.taskId);
@@ -60,7 +79,7 @@ if(phase==='before'){
  const run=await call('/api/preview/run',{...record.dep,realAgentId:record.agentId});
  assert.equal(run.task.status,'blocked');
  assert.equal(await call('/api/preview/verify',{...record.dep,id:run.attempts[0].id,accepted:true,rationale:'Verified after upgrade'}),true);
- if(baseline==='DP8'){
+ if(baseline!=='DP4'){
   const {queuedLink,schedule,failedLink,failedState}=record.extra;
   const queued=await call('/api/preview/status',queuedLink);
   assert.equal(queued.attempts.length,0);
@@ -79,7 +98,7 @@ if(phase==='before'){
   const created=await call('/api/preview/createRecurrence',{...record.link,realAgentId:record.agentId,rule:{frequency:'daily',time:'08:00',timezone:'Europe/Malta'}});
   assert.equal(created.enabled,false);
   assert.equal((await call('/api/preview/status',record.link)).attempts[0].id,record.attempt);
-  console.log('DP8 to DP9 preserved queued work, failure evidence, retry fencing and created a paused recurrence from historical verified work');
+  console.log('Upgrade preserved queued work, failure evidence and retry fencing, and created a paused recurrence from historical verified work');
  }
  console.log(baseline+' populated upgrade retained login, verified evidence, dependencies and successfully executed new work');
 }else throw Error('Expected before or after');

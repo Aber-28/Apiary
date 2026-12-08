@@ -12,9 +12,25 @@ import { run } from './exec.js';
 const G = (dir, args, o = {}) => run('git', args, { cwd: dir, env: { GIT_TERMINAL_PROMPT: '0', ...(o.env || {}) }, timeout: o.timeout ?? 120000 });
 
 export function cmpVer(a, b) {
-  const p = (s) => String(s || '0').replace(/^v/, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
-  const x = p(a), y = p(b);
-  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0) ? 1 : -1;
+  const parse = value => String(value || '0').replace(/^v/, '').split('+',1)[0].split(/-(.*)/);
+  const [coreA, preA] = parse(a), [coreB, preB] = parse(b);
+  const number = core => core.split('.').map(n => parseInt(n,10)||0);
+  const x = number(coreA), y = number(coreB);
+  for (let i=0;i<3;i++) {
+    if((x[i]||0)!==(y[i]||0))return (x[i]||0)>(y[i]||0)?1:-1;
+  }
+  if(preA===preB)return 0;
+  if(preA===undefined)return 1;
+  if(preB===undefined)return -1;
+  const left=preA.split('.'),right=preB.split('.');
+  for(let i=0;i<Math.max(left.length,right.length);i++){
+    const l=left[i],r=right[i];
+    if(l===r)continue;
+    if(l===undefined)return -1;
+    if(r===undefined)return 1;
+    const ln=/^\d+$/.test(l),rn=/^\d+$/.test(r);
+    return ln&&rn?(BigInt(l)>BigInt(r)?1:-1):ln!==rn?(ln?-1:1):(l>r?1:-1);
+  }
   return 0;
 }
 

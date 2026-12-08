@@ -1164,6 +1164,11 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   });
   let scheduleTimer=null;
   if(preview){
+    server.stopManagedExecutions=()=>{
+      shuttingDown=true;
+      for(const lease of activeLeases)lease.cancel();
+      return Promise.allSettled([...activePreviewAgents].map(id=>engine.chains.get(id)));
+    };
     server.on('listening',()=>{scheduleTimer=setInterval(()=>void schedulerTick(),2000);scheduleTimer.unref();});
     server.on('close',()=>clearInterval(scheduleTimer));
   }

@@ -1959,10 +1959,20 @@ function pageTasks() {
   let tasks = [], showAllDone = false, agents = [], form = null, board = null;
   const taskOpen = (S.taskOpen ||= {}), narrow = matchMedia('(max-width:760px)');
   const load = async () => { [tasks, agents] = [(await api('/api/tasks')).tasks, await api('/api/tasks/agents').catch(() => [])]; draw(); };
-  const agentSel = (value, label) => h('select', { 'aria-label': label }, agents.map((a) => h('option', { value: a.id, selected: a.id === value }, a.label + (a.ceo ? ' (default)' : ''))));
+  const agentSel = (value, label, project = null, current = null) => {
+    const choices = project
+      ? S.agents.filter((a) => !a.retired && rootOf(a).id === project)
+        .map((a) => ({ id: a.id, label: a.id === project ? `${a.name} (lead)` : a.name }))
+      : agents.map((a) => ({ id: a.id, label: a.label + (a.ceo ? ' (default)' : '') }));
+    // Preserve an existing assignment even if that worker is no longer selectable.
+    if (current && !choices.some((a) => a.id === current.id)) {
+      choices.unshift({ id: current.id, label: current.name });
+    }
+    return h('select', { 'aria-label': label }, choices.map((a) => h('option', { value: a.id, selected: a.id === value }, a.label)));
+  };
   const edit = (t) => {
     const title = h('input', { type: 'text', value: t.title, 'aria-label': 'Title' }), notes = h('textarea', { rows: '5', 'aria-label': 'Details' }); notes.value = t.notes || '';
-    const labels = h('input', { type: 'text', value: t.labels.join(', '), 'aria-label': 'Labels' }), st = h('select', { 'aria-label': 'Status' }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), who = agentSel(t.assignee?.id, 'Who does it');
+    const labels = h('input', { type: 'text', value: t.labels.join(', '), 'aria-label': 'Labels' }), st = h('select', { 'aria-label': 'Status' }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), who = agentSel(t.assignee?.id, 'Who does it', t.project, t.assignee);
     const att = attacher(t.images || []); notes.onpaste = att.onPaste;
     const d = dlgOpen('Edit task', h('label', { class: 'f' }, 'Title', title), h('label', { class: 'f' }, 'Details', notes), h('div', { class: 'f' }, h('span', {}, 'Pictures'), h('div', { class: 'kv' }, att.btn, att.file, h('small', { class: 'hint' }, 'Screenshots help the AI see what you mean.')), att.strip), h('label', { class: 'f' }, 'Labels (comma separated)', labels), h('label', { class: 'f' }, 'Status', st), h('label', { class: 'f' }, 'Who does it', who),
       t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null,
@@ -1987,7 +1997,7 @@ function pageTasks() {
     t.closure ? h('small', { style: 'display:block;color:var(--ok-text);font-weight:600' }, t.closure) : null, t.notes ? rich(t.notes, 'hint tnote') : null, picStrip(t.images),
     t.labels.length ? h('div', { class: 'chips' }, t.labels.map((l) => h('span', { class: 'chip' }, l))) : null,
     h('small', { class: 'hint tmeta' }, [t.source === 'human' ? '' : t.source === 'system' ? 'Added by Apiary' : t.source === 'ticket' ? 'From a ticket' : `Added by ${t.source}`, t.projectName ? `Project ${t.projectName}` : '', ago(t.updatedAt)].filter(Boolean).join(' · ')),
-    h('label', { class: 'tresp', title: 'Responsible' }, (() => { const x = agentSel(t.assignee?.id, `Who does "${t.title}"`); x.disabled=!!t.postgresLink; x.onchange = guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { assignee: x.value }); load(); }); return x; })()),
+    h('label', { class: 'tresp', title: 'Responsible' }, (() => { const x = agentSel(t.assignee?.id, `Who does "${t.title}"`, t.project, t.assignee); x.disabled=!!t.postgresLink; x.onchange = guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { assignee: x.value }); load(); }); return x; })()),
     h('div', { class: 'kv tctl' }, t.postgresLink ? h('a', {class:'btn',href:'#/task/'+encodeURIComponent(t.id)}, 'Open execution and review') : h('select', { 'aria-label': `Move "${t.title}"`, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); load(); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Send this task to the agent now', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST', {}); toast(`Sent to ${r.agent}. Follow it in their chat.`); load(); }) }, 'Start') : null, !t.postgresLink && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load(); }) }, 'Cancel') : null, !t.postgresLink ? h('button', { class: 'btn', onclick: () => edit(t) }, 'Edit') : null)),
     st.key === 'needs' ? h('a', { class: 'btn primary tgo', href: `#/task/${t.id}` }, 'Open and answer') : null);
   };
@@ -2001,10 +2011,9 @@ function pageTasks() {
     const openProjects = () => leads().filter((a) => !a.member && !a.retired && a.stage !== 'closed');
     const proj = h('select', { 'aria-label': 'Project' }, h('option', { value: '' }, 'No project'), openProjects().map((a) => h('option', { value: a.id }, a.name)));
     proj.onchange = () => {
-      const pid = proj.value;
-      if (!pid) { who.replaceChildren(...agentSel(agents.find((a) => a.ceo)?.id, 'Who does it').children); return; }
-      const members = S.agents.filter((a) => !a.retired && rootOf(a).id === pid);
-      who.replaceChildren(...members.map((a) => h('option', { value: a.id, selected: a.id === pid }, a.id === pid ? `${a.name} (lead)` : a.name)));
+      const project = proj.value;
+      const defaultWorker = project || agents.find((a) => a.ceo)?.id;
+      who.replaceChildren(...agentSel(defaultWorker, 'Who does it', project).children);
     };
     const att = attacher(); notes.onpaste = att.onPaste; title.onpaste = att.onPaste; ACTIVE_ATTACH = att;
     const clearForm = () => { title.value = ''; notes.value = ''; labels.value = ''; att.clear(); title.focus(); };

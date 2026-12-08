@@ -52,6 +52,8 @@ await check('D-6: every module app.js imports is stamped with the version', asyn
   const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
   for (const m of ['state.js', 'managed-task.js', 'map.js', 'needs.js', 'depgraph.js']) assert.ok(body.includes(`from './${m}?v=${version}'`), m);
   assert.ok(!/from '\.\/[\w-]+\.js'/.test(body));
+  const preview = await fetch(t.base + '/preview.html').then((r) => r.text());
+  assert.ok(preview.includes(`src="/preview.js?v=${version}"`));
 });
 
 await check('D-7: managed runs from the page start in the background and are followed through status', () => {

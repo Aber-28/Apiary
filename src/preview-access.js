@@ -40,3 +40,8 @@ export function checkPreviewRequest(config,req,authExists){
  if(source!==config.proxy||host!==config.fqdn||!previewSecure(config,req))return [403,'Use the configured HTTPS address through the trusted reverse proxy'];
  return null;
 }
+
+export function previewOriginMatches(config, req, origin) {
+ if(origin.host!==req.headers.host)return false;
+ return !config||origin.protocol===(previewSecure(config,req)?'https:':'http:');
+}

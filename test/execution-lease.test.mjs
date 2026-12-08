@@ -52,7 +52,7 @@ try {
       await delay(500, undefined, { signal });
       return { text: 'unrelated finished' };
     }
-    if (prompt.includes('reject') || prompt.includes('error') || prompt.includes('hang')) {
+    if (prompt.includes('reject') || prompt.includes('error') || prompt.includes('hang') || prompt.includes('shutdown')) {
       // Ignore cancellation while returning a late result. The engine must
       // discard it even if the provider thinks the turn succeeded.
       if (!signal.aborted) await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
@@ -85,6 +85,13 @@ try {
   const fenced = execute('fenced');
   assert.equal((await fenced.response).status, 409, 'the final database fence still decides ownership');
   assert.equal(writes.length, 2, 'a fenced result does not trigger a second finish');
+
+  const shutdown = execute('shutdown');
+  await until(() => starts.some(start => start.prompt === shutdown.title));
+  await server.stopManagedExecutions();
+  assert.equal((await shutdown.response).status, 409);
+  assert.equal(writes.length, 2, 'shutdown leaves the interrupted attempt for reconciliation');
+  assert.equal((await execute('healthy').response).status, 503, 'shutdown refuses new managed work');
 } finally {
   providers.pick = originalPick;
   server.close();

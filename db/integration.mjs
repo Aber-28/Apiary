@@ -112,6 +112,7 @@ try {
   await expire();
   assert.deepEqual(await listExpiredClaims(worker,{organisationId:b,taskIds:[recoverId]}),[]);
   assert.deepEqual(await listExpiredClaims(worker,{organisationId:a,taskIds:[recoverId]}),[recoverId]);
+  assert.equal(await claimTask(worker,{...recovery,retryReview:null}),null,'managed claim cannot take over an expired attempt');
   assert.equal(await recoverExpired(worker,recovery),true);
   assert.equal(await recoverExpired(worker,recovery),false);
   assert.equal(await finishAttempt(client,oldClaim,'succeeded'),false);

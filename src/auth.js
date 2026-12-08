@@ -29,9 +29,27 @@ export class Auth {
     this.file = file; this.fails = new Map(); this._mtime = 0; this.data = null; this._load();
   }
   _load() {
-    try { const st = statSync(this.file); if (st.mtimeMs === this._mtime && this.data) return; this._mtime = st.mtimeMs; this.data = JSON.parse(readFileSync(this.file, 'utf8')); }
-    catch { this.data = null; this._mtime = 0; }
+    try {
+      const st = statSync(this.file);
+      if (st.mtimeMs === this._mtime && this.data) return;
+      const data = JSON.parse(readFileSync(this.file, 'utf8'));
+      const empty = data && !Array.isArray(data) && typeof data === 'object' && Object.keys(data).length === 0;
+      if (!empty && !(data?.v === 1 && typeof data.username === 'string' && data.username
+        && typeof data.salt === 'string' && Buffer.from(data.salt, 'base64').length === 16
+        && typeof data.hash === 'string' && Buffer.from(data.hash, 'base64').length === 32
+        && typeof data.secret === 'string' && Buffer.from(data.secret, 'base64').length === 32)) {
+        throw new Error('Invalid account file');
+      }
+      this.data = data;
+      this._mtime = st.mtimeMs;
+      this._unavailable = false;
+    } catch (error) {
+      this.data = null;
+      this._mtime = 0;
+      this._unavailable = error.code !== 'ENOENT';
+    }
   }
+  get unavailable() { this._load(); return this._unavailable; }
   // Changes made from the command line while Apiary runs are picked up here.
   get exists() { this._load(); return !!this.data?.hash; }
   get username() { this._load(); return this.data?.username || ''; }
@@ -40,6 +58,7 @@ export class Auth {
     const tmp = this.file + '.tmp'; writeFileSync(tmp, JSON.stringify(this.data), { mode: 0o600 }); renameSync(tmp, this.file);
     try { chmodSync(this.file, 0o600); } catch { /* best effort */ }
     this._mtime = statSync(this.file).mtimeMs;
+    this._unavailable = false;
   }
 
   async set(username, password) {

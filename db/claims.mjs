@@ -16,7 +16,9 @@ export async function claimTask(client,{organisationId,taskId,agentId,leaseMs=60
   const unmet=await client.query("SELECT 1 FROM task_dependencies d JOIN tasks p ON p.organisation_id=d.organisation_id AND p.id=d.prerequisite_id WHERE d.organisation_id=$1 AND d.task_id=$2 AND p.status<>'done' LIMIT 1",args);
   if(unmet.rowCount){await client.query('ROLLBACK');return null;}
   const old=(await client.query('SELECT *, expires_at > clock_timestamp() AS live FROM task_claims WHERE organisation_id=$1 AND task_id=$2',args)).rows[0];
-  if(old?.live){await client.query('ROLLBACK');return null;}
+  // Managed callers must reconcile an expired attempt first, even if a
+  // status read saw a fresh task before a concurrent claim was created.
+  if(old&&(old.live||retryReview!==undefined)){await client.query('ROLLBACK');return null;}
   if(old) await client.query("UPDATE attempts SET status='interrupted' WHERE organisation_id=$1 AND id=$2 AND status='running'",[organisationId,old.attempt_id]);
   const generation=(await client.query('SELECT coalesce(max(generation),0)+1 AS generation FROM attempts WHERE organisation_id=$1 AND task_id=$2',args)).rows[0].generation;
   if(BigInt(generation)>BigInt(task.max_attempts)){

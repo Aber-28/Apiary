@@ -3,7 +3,7 @@
 import { typeOf } from './vault.js';
 import { watchExecutionLease } from './execution-lease.js';
 import { verifyArtifact } from './artifact-verification.js';
-import { previewAccess, previewSecure, checkPreviewRequest } from './preview-access.js';
+import { previewAccess, previewSecure, previewOriginMatches, checkPreviewRequest } from './preview-access.js';
 import { realpath } from 'node:fs/promises';
 import * as gmail from './gmail.js';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
@@ -146,7 +146,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if(linked)b={...b,agentId:await preview.dispatch('workerRef',{organisationId:b.organisationId,realAgentId:agent.id,name:agent.name})};
           if(state.task.artifact_contract && (!linked||state.task.artifact_contract.workerId!==b.agentId||state.task.artifact_contract.workspace!==await realpath(agent.cwd).catch(()=>null)))return respond(409,{error:'Artifact contract requires the original approved worker and workspace'});
           const startedAt=performance.now();
-          const claim=await preview.dispatch('claim',{...b,leaseMs:executionLeaseMs,scheduleId:scheduled?.id||null,scheduleToken:scheduled?.lease_token||null});
+          const claim=await preview.dispatch('claim',{...b,retryReview:b.retryReview??null,leaseMs:executionLeaseMs,scheduleId:scheduled?.id||null,scheduleToken:scheduled?.lease_token||null});
           if (!claim) {if(linked)await projectTask(linked);return respond(409,{error:'Task is not available or retry review is outdated; refresh and review before retrying'});}
           const ctx={...b,...claim};
           const lease=watchExecutionLease({
@@ -379,6 +379,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   const ipOf = (req) => req.socket.remoteAddress || '?';
 
   function guard(req, url) {
+    if(auth.unavailable)return [503,'The sign-in configuration could not be read. Repair it locally before using Apiary.'];
     // Stops other websites (CSRF) and DNS-rebinding from driving a local agent runner.
     const remoteCheck=checkPreviewRequest(PREVIEW_ACCESS,req,auth.exists);
     if(remoteCheck)return remoteCheck;
@@ -387,8 +388,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
     const ipHost = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostName) || /^\[[0-9a-fA-F:]+\]$/.test(hostName);
     if (!LOOPBACK.has(hostName) && !EXTRA_HOSTS.has(hostName) && !(PREVIEW_ACCESS?.mode==='fqdn'&&PREVIEW_ACCESS.fqdn===hostName.toLowerCase()) && !((TOKEN || auth.exists) && ipHost)) return [403, (TOKEN || auth.exists) ? 'Host not allowed. Use the server\'s IP address, or set APIARY_ALLOWED_HOSTS=<name>' : 'Host not allowed. To open Apiary from another device, start it with: apiary start --lan'];
     if (req.headers.origin) {
-      let o; try { o = new URL(req.headers.origin).host; } catch { return [403, 'Bad origin']; }
-      if (o !== req.headers.host) return [403, 'Cross-origin request blocked'];
+      let o; try { o = new URL(req.headers.origin); } catch { return [403, 'Bad origin']; }
+      if (!previewOriginMatches(PREVIEW_ACCESS,req,o)) return [403, 'Cross-origin request blocked'];
     }
     if (TOKEN || auth.exists) {
       const cookies = req.headers.cookie || '';

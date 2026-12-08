@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {previewAccess,checkPreviewRequest,previewSecure,validFqdn} from '../src/preview-access.js';
+import {previewAccess,checkPreviewRequest,previewSecure,previewOriginMatches,validFqdn} from '../src/preview-access.js';
 const env={APIARY_PREVIEW_DATABASE_URL:'postgresql://test'};
 const req=(remoteAddress,host,proto)=>({socket:{remoteAddress},headers:{host,'x-forwarded-proto':proto}});
 assert.equal(previewAccess({}),null);
@@ -21,4 +21,9 @@ assert.equal(checkPreviewRequest(fqdn,req('10.10.28.10','other.example.com','htt
 assert.equal(checkPreviewRequest(fqdn,req('127.0.0.1','localhost:7790'),true),null);
 assert.equal(checkPreviewRequest(fqdn,req('127.0.0.1','localhost:7790'),false)[0],503);
 assert.throws(()=>previewAccess({...env,APIARY_HOST:'0.0.0.0',APIARY_PREVIEW_ACCESS:'fqdn',APIARY_PREVIEW_FQDN:'apiary.example.com',APIARY_PREVIEW_PROXY_IP:'8.8.8.8'}));
+const proxied=req('10.10.28.10','apiary.example.com','https');
+assert.equal(previewOriginMatches(fqdn,proxied,new URL('https://apiary.example.com')),true);
+assert.equal(previewOriginMatches(fqdn,proxied,new URL('http://apiary.example.com')),false);
+assert.equal(previewOriginMatches(fqdn,proxied,new URL('https://else.example.com')),false);
+assert.equal(checkPreviewRequest(fqdn,req('10.10.28.10','apiary.example.com','https, http'),true)[0],403);
 console.log('Preview access policy passed');

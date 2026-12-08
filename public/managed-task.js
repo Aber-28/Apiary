@@ -143,6 +143,16 @@ export function managedTaskPanel({h,api,onChange}) {
   if(!workers.some(a=>a.id===previous)&&workers.length)worker.value=workers[0].id;
   loaded=!!state;
  };
+ // A run answers once it has started; follow it until the attempt is no longer running.
+ const followRun=async()=>{
+  for(let i=0;i<1200;i++){
+   const next=await post('status',context());
+   if(next?.attempts?.[0]?.status!=='running'&&next?.task?.status!=='running')return next;
+   state=next;draw();
+   await new Promise(r=>setTimeout(r,3000));
+  }
+  return post('status',context());
+ };
  const act=async(fn)=>{
   if(busy)return;
   busy=true;error='';draw();
@@ -157,7 +167,7 @@ export function managedTaskPanel({h,api,onChange}) {
   task={...task,postgresLink:linked.link,postgresStatus:linked.state.task.status};state=linked.state;
  });};
  refresh.onclick=()=>act(async()=>{if(task.postgresStatus==='pending')await post('board',{legacyTaskId:task.id});});
- run.onclick=()=>{if(retryNeedsReview()&&!confirm('The previous execution or schedule failed or was interrupted. Have you checked for external side effects and confirmed it is safe to start new work?'))return;act(async()=>{state=await post('run',{...context(),realAgentId:worker.value,retryReview:retryReview()});});};
+ run.onclick=()=>{if(retryNeedsReview()&&!confirm('The previous execution or schedule failed or was interrupted. Have you checked for external side effects and confirmed it is safe to start new work?'))return;act(async()=>{state=await post('run',{...context(),realAgentId:worker.value,retryReview:retryReview(),background:true});state=await followRun();});};
  recover.onclick=()=>act(async()=>{if(!await post('recover',context()))throw Error('The lease has not expired or execution is no longer running. Refresh and check.');});
  const review=accepted=>act(async()=>{
   const id=state?.attempts?.[0]?.id,notes=rationale.value.trim();

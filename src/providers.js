@@ -317,10 +317,12 @@ const mock = {
       writeFileSync(path.join(agent.cwd,'dp5-artifact.txt'),'Apiary verified artifact\n');
       out='Created the deterministic test artifact.';
     } else if (prompt.includes('Controlled delegation: you may propose assigning ONE')) {
-      if(prompt.includes('dp5-delegation-fixture')){
+      if(prompt.includes('dp5-delegation-fixture')||prompt.includes('dp5-delegation-ask-fixture')){
         const tasks=JSON.parse(prompt.split('\nTasks: ').at(-1).split('\nTeammates: ')[0]);
         const teammates=JSON.parse(prompt.split('\nTeammates: ').at(-1));
         out='Requesting preplanned work.\nAPIARY_DELEGATE '+JSON.stringify({taskId:tasks[0].taskId,agentId:teammates[0].id});
+        // Real agents often also ask the human to approve (Beta 1 defect D-5).
+        if(prompt.includes('dp5-delegation-ask-fixture'))out+='\n\n```apiary-status\n{"state":"needs-you","reason":"Approve the delegation?","choices":["Approve delegation","Reject delegation"]}\n```';
       }else out='Completed my own assigned work without requesting delegation.';
     } else if (!agent.parentId && agent.kind !== 'general' && /plan-it/i.test(prompt) && !/Notes from Apiary:|^Nothing was run/m.test(prompt) && !(system || '').includes('PROJECT PLAN (')) {
       out = 'Here is the plan.\n\n```apiary-plan\n{"goal":"Launch the site","phases":[{"title":"Plan and design","goal":"Know what to build","steps":["Gather requirements","Draft the design"]},{"title":"Build","goal":"Make it work","steps":["Build the pages","Test everything"]}]}\n```';

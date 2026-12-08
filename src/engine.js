@@ -859,6 +859,8 @@ export class Engine extends EventEmitter {
     const t = a.title && a.title !== a.name ? a.title : '';
     if (a.kind === 'general') return a.name === 'CEO' ? 'CEO' : `${a.name} (CEO)`;
     if (a.member) return t ? `${a.name} (${t})` : a.name;
+    // A sub-agent works inside a project; only the project's own root agent leads it.
+    if (a.parentId) return `${a.name} (sub-agent)`;
     return `${a.name} (project lead)`;
   }
   eligibleAgents() {
@@ -1839,6 +1841,9 @@ export class Engine extends EventEmitter {
     const root=project?this.agents[project]:null;
     if(parent&&project&&(!root||root.parentId||root.kind==='general'||root.retired||this.stageOf(root)==='closed'))throw httpErr(400,'Choose an open project');
     if(parent&&project&&b.assignee&&(!this.agents[b.assignee]||this.agents[b.assignee].retired||this.rootOf(this.agents[b.assignee]).id!==project))throw httpErr(400,'Choose an active worker in the parent project');
+    // A top-level task placed in a project must name an open project and, if it names a worker, one of that project's own.
+    if(!parent&&project&&(!root||root.parentId||root.kind==='general'||root.retired||this.stageOf(root)==='closed'))throw httpErr(400,'Choose an open project');
+    if(!parent&&project&&b.assignee&&(!this.agents[b.assignee]||this.agents[b.assignee].retired||this.rootOf(this.agents[b.assignee]).id!==project))throw httpErr(400,'Choose an active worker in that project');
     if(key!==undefined){
       const seen=new Set();let ancestor=parent;
       while(ancestor){

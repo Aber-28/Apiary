@@ -1,8 +1,20 @@
 # Apiary Beta 1 candidate
 
-Version `0.106.0-beta.1` is a review candidate for single-owner installations on `Gpt-branch`. The approved DP9 pin is `05876ee6ce2194383fb732f91547e331bb4c0cde`. The operator reported 24 DP9 acceptance checks passed. Those results are the baseline for this candidate's additional acceptance checks. [Draft PR #5](https://github.com/Aber-28/Apiary/pull/5)
+Version `0.106.0-beta.2` is a review candidate for single-owner installations on `Gpt-branch`. The approved DP9 pin is `05876ee6ce2194383fb732f91547e331bb4c0cde`. The operator reported 24 DP9 acceptance checks passed. Those results are the baseline for this candidate's additional acceptance checks. [Draft PR #5](https://github.com/Aber-28/Apiary/pull/5)
 
-## What changed
+## What changed in beta.2
+
+The browser acceptance run of `0.106.0-beta.1` (`d1264b6`) found these, fixed here:
+
+- A valid controlled-delegation proposal was recorded as a failed attempt whenever the agent also asked the human to approve it. It is now kept, and the agent is told Apiary asks the human.
+- The New task form could not place a task in a project. It now has a Project field limited to that project's own agents.
+- Through Cloudflare, managed runs longer than 100 seconds showed a 504 in the browser. The page now starts them in the background and follows them.
+- Page modules other than `map.js` were not version-stamped, so a caching proxy served old copies after an upgrade.
+- Sub-agents were labelled "(project lead)" in worker lists.
+
+Not changed: hires proposed by a project that is led by the CEO join the CEO's team, as designed, so they cannot be managed workers for that project. Use a project sub-agent for managed project work. Operators running behind Cloudflare should bypass its cache for the Apiary host.
+
+## What changed in beta.1
 
 - A managed worker stops when its PostgreSQL lease cannot be confirmed. Apiary blocks stale reports and delegation proposals with the same database fence that guards completion. It keeps concurrent workers running.
 - The scheduler reconciles expired claims after restart. A failed or interrupted turn requires explicit retry review. For a failed, interrupted or cancelled recurring occurrence, the operator can review its effects and close the occurrence without verification. Its history stays available and future calendar slots become eligible.

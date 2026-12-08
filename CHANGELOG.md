@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.106.0-beta.2
+
+Fixes from the Beta 1 browser acceptance run on 8 December 2026.
+
+- Controlled delegation: a valid proposal is no longer thrown away when the agent also asks you to approve it. Apiary asks you for it.
+- New task form: you can put a task in a project and give it to one of that project's own agents.
+- Managed runs started from the page answer as soon as they begin and the page follows them, so a proxy timeout (Cloudflare's 100 seconds) no longer shows an error for long work.
+- Every page module is stamped with the version, so a proxy or browser that keeps old copies picks up the new ones after an update.
+- Sub-agents are labelled "(sub-agent)" in worker lists instead of "(project lead)".
+
 ## 0.106.0-beta.1
 
 - Managed execution stops when its PostgreSQL lease cannot be confirmed. Reports and delegation proposals are committed with the attempt outcome.

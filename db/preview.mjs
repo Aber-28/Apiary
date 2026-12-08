@@ -93,13 +93,15 @@ export async function openPreview(connectionString) {
      const proposal=evidence.find(e=>e.attempt_id===latest?.id&&e.kind==='managed-delegation')?.payload;
      if(proposal){
       const target=(await c.query(`SELECT t.id,t.title,t.status,s.state AS schedule_state,s.worker_id,
-       a.agent_id AS latest_worker,a.status AS latest_attempt_status
+       a.agent_id AS latest_worker,a.status AS latest_attempt_status,recent.state AS latest_schedule_state
        FROM tasks t LEFT JOIN execution_schedule s ON s.organisation_id=t.organisation_id AND s.task_id=t.id AND s.id=$3
        LEFT JOIN LATERAL (SELECT agent_id,status FROM attempts WHERE organisation_id=t.organisation_id AND task_id=t.id ORDER BY generation DESC LIMIT 1) a ON TRUE
+       LEFT JOIN LATERAL (SELECT state FROM execution_schedule WHERE organisation_id=t.organisation_id AND task_id=t.id ORDER BY created_at DESC,id LIMIT 1) recent ON TRUE
        WHERE t.organisation_id=$1 AND t.id=$2 AND t.project_id=$4`,[body.organisationId,proposal.targetTaskId,latest.id,task.project_id])).rows[0];
       const verified=!!target&&target.status==='done'&&target.schedule_state==='dispatched'&&target.worker_id===proposal.targetWorkerId&&target.latest_worker===proposal.targetWorkerId&&target.latest_attempt_status==='succeeded';
-      delegation={targetTaskId:proposal.targetTaskId,targetRealAgentId:proposal.targetRealAgentId,targetTitle:proposal.targetTitle,targetStatus:target?.status||null,scheduleState:target?.schedule_state||null,verified,
-       canApprove:task.status==='blocked'&&latest.status==='succeeded'&&target?.status==='todo'&&!target.schedule_state};
+      const retryReviewRequired=!!target&&(['failed','interrupted'].includes(target.latest_attempt_status)||target.latest_schedule_state==='interrupted');
+      delegation={retryReviewRequired,targetTaskId:proposal.targetTaskId,targetRealAgentId:proposal.targetRealAgentId,targetTitle:proposal.targetTitle,targetStatus:target?.status||null,scheduleState:target?.schedule_state||null,verified,
+       canApprove:task.status==='blocked'&&latest.status==='succeeded'&&target?.status==='todo'&&!target.schedule_state&&!retryReviewRequired};
      }
      await c.query('COMMIT');return {task,attempts,evidence,verifications,dependencies,lease,schedules,delegation};
     }catch(e){await c.query('ROLLBACK');throw e;}

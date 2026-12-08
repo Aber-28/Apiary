@@ -102,7 +102,7 @@ export function managedTaskPanel({h,api,onChange}) {
    interrupted()&&pg==='todo'?h('p',{class:'hint',role:'alert'},'Previous schedule was interrupted. It will not be replayed automatically. Inspect the worker and any external effects before explicitly starting or scheduling new work.'):null,
    queued?h('p',{class:'hint'},'Scheduled worker: '+queued.worker_name+' — '+new Date(queued.due_at).toLocaleString()+ (waiting.length?' (waiting for verified prerequisites)':'')):null,
    ...(state?.schedules||[]).slice(0,5).map(s=>h('p',{class:'hint'},'Schedule: '+new Date(s.due_at).toLocaleString()+' · '+s.worker_name+' · '+s.state+(s.state==='dispatched'?' (not proof of completion)':''))),
-   delegated?h('p',{},delegated.verified?'Delegated work independently verified':!delegated.scheduleState?'Delegation awaiting approval':('Delegation: '+delegated.scheduleState+' · target '+(delegated.targetStatus||'unavailable'))):null,
+   delegated?h('p',{},delegated.verified?'Delegated work independently verified':delegated.retryReviewRequired&&!delegated.scheduleState?'Delegation blocked: the target has a failed or interrupted execution. Inspect its external effects and reject or replan this proposal; generic approval cannot authorize a retry.':!delegated.scheduleState?'Delegation awaiting approval':('Delegation: '+delegated.scheduleState+' · target '+(delegated.targetStatus||'unavailable'))):null,
    proposal?h('p',{},'Agent proposes delegating '+proposal.targetTitle+' to '+(workers.find(a=>a.id===proposal.targetRealAgentId)?.label||proposal.targetRealAgentId)+'. Approval schedules the existing task; this result cannot be accepted until that work is verified.'):null,
    state?h('p',{class:'hint'},'Attempts: '+state.attempts.length+' / '+state.task.max_attempts):null,
    latest?h('p',{},'Latest attempt: '+latest.status):null,
@@ -155,7 +155,7 @@ export function managedTaskPanel({h,api,onChange}) {
  });
  accept.onclick=()=>review(true);reject.onclick=()=>review(false);
  approve.onclick=()=>{if(confirm('Approve the proposed delegation and schedule its authorised worker now?'))act(async()=>{
-  if(!await post('approveDelegation',{...context(),id:state?.attempts?.[0]?.id}))throw Error('Delegation could not be approved. Check the target task, its prerequisites, worker and active schedule.');
+  if(!await post('approveDelegation',{...context(),id:state?.attempts?.[0]?.id}))throw Error('Delegation could not be approved. Check the target task, its prerequisites, worker, active schedule and previous execution history.');
  });};
  schedule.onclick=()=>{if(retryNeedsReview()&&!confirm('The previous execution or schedule failed or was interrupted. Have you checked external effects and confirmed it is safe to schedule new work?'))return;act(async()=>{
   const date=new Date(due.value);

@@ -24,14 +24,13 @@ It shows you everything it will remove, including Claude Code and Codex if Apiar
 
 ### If nothing is running
 
-Press **Install**. Apiary restarts and shows a progress screen. If anything goes wrong the old version is put back automatically and you are told.
+Press **Install**. Apiary restarts and shows a progress screen. If applying the update fails, Apiary reports whether it restored the previous checkout. Inspect the installation before restarting if rollback could not finish.
 
 ### If agents are working
 
-You are asked first: **wait for the jobs to finish, or install now anyway**.
+Apiary holds new work while existing jobs finish. When the count reaches zero, press **Update now!** to install the reviewed commit. New work resumes after the restart. You can cancel while waiting.
 
-* **Wait:** the button reads **Waiting for N jobs to finish…**, and N counts down live as jobs finish. **New work is held** while you wait, so the update cannot be delayed forever. When the count reaches zero the button becomes **Update now!**. Press it to install. Held work resumes after Apiary restarts. You can **Cancel** the queued update at any time.
-* **Install now anyway:** agents still working are stopped, and anything they were doing on other machines may be cut off part way.
+PostgreSQL-managed installations use the [offline upgrade procedure](../development/beta-1-release.md#upgrade-a-dp9-installation-on-installer-managed-docker) with a coordinated backup.
 
 ### After the update: What's new
 

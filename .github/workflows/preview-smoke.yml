@@ -2,7 +2,7 @@ name: Developer preview smoke
 on:
   push:
     branches: [Gpt-branch, main]
-    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-backup.sh','scripts/preview-verify-backup.py','scripts/preview-restore.py','scripts/preview-activate-recovery.py','.github/workflows/preview-smoke.yml']
+    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-upgrade.sh','scripts/preview-backup.sh','scripts/preview-verify-backup.py','scripts/preview-restore.py','scripts/preview-activate-recovery.py','.github/workflows/preview-smoke.yml']
 permissions:
   contents: read
 jobs:

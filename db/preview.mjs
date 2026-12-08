@@ -137,9 +137,9 @@ export async function openPreview(connectionString) {
    if(method==='listSchedules')return await listSchedules(c,body);
    if(method==='recover')return await recoverExpired(c,body);
    if(method==='claim')return await claimTask(c,body);
-   if(method==='renew')return await renewClaim(c,body);
+   if(method==='renew')return await renewClaim(c,body,body.leaseMs);
    if(method==='evidence')return await recordEvidence(c,body,body.kind,body.payload);
-   if(method==='finish')return await finishAttempt(c,body,body.outcome);
+   if(method==='finish')return await finishAttempt(c,body,body.outcome,body.evidence);
    if(method==='verify')return await verifyAttempt(c,body);
    throw Object.assign(Error('Unknown preview operation'),{status:404});
   }catch(e){failure=e;throw e;}finally{c.release(failure);}

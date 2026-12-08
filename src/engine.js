@@ -247,6 +247,8 @@ export class Engine extends EventEmitter {
     return null;
   }
   _ask(agent, fields, ctx = {}) {
+    const { signal } = ctx;
+    signal?.throwIfAborted();
     const id = id8();
     const tkt = fields.ticketId ? null : this._ticketOfWork(agent);
     const rec = this._approvalNo({ id, agentId: agent.id, agentName: agent.name, projectId: this.rootOf(agent).id, status: 'pending', createdAt: Date.now(), ...(tkt ? { ticketId: tkt } : {}), ...fields });
@@ -269,7 +271,19 @@ export class Engine extends EventEmitter {
     this.audit.add('approval', { actor: agent.name, project: this._pname(agent), action: `asked: ${rec.title}`, detail: rec.kind || '' });
     this._log(agent, `? waiting for your approval: ${rec.title}`);
     this.store.save();
-    return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
+    let cancel;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      cancel = () => {
+        if (!this.pending.delete(id)) return;
+        rec.status = 'cancelled';
+        this.store.save();
+        this.emit('event', { type: 'approval', approval: rec });
+        reject(signal.reason);
+      };
+      signal?.addEventListener('abort', cancel, { once: true });
+      if (signal?.aborted) cancel();
+    }).finally(() => signal?.removeEventListener('abort', cancel));
   }
   decide(id, { decision, note, only, names, mode, models, secret, phases, pick } = {}) {
     const rec = this.store.data.approvals[id];
@@ -783,6 +797,7 @@ export class Engine extends EventEmitter {
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 180000);
     try {
       const res = await providers.pick(agent).run({ agent, prompt, system, signal: ctl.signal, history: [], conn: agent.method === 'api' ? this.connections.get(provider) : null, onText() {}, onActivity() {}, onLog() {} });
+      executionSignal?.throwIfAborted();
       this._usage(agent, res, system, prompt);
       return res.text;
     } finally { clearTimeout(timer); }
@@ -1247,7 +1262,7 @@ export class Engine extends EventEmitter {
   }
   async requestCommandApproval(token, body = {}) {
     const run = this.approvalRuns.get(token);
-    if (!run) return { behavior: 'deny', message: 'This run is no longer active.' };
+    if (!run || run.signal?.aborted) return { behavior: 'deny', message: 'This run is no longer active.' };
     const { agent, signal } = run;
     const input = body.input && typeof body.input === 'object' ? body.input : {};
     const tool = String(body.tool_name || 'a tool').slice(0, 80);
@@ -1258,9 +1273,6 @@ export class Engine extends EventEmitter {
     const parsed = isShell ? parseCommand(command) : null;
     // "Always allow this exact command" is offered only when the text holds no secret value and is short.
     const canExact = !!parsed && shown === command && command.length <= 500;
-    // If the run is stopped while the person is deciding, the request is denied rather than left hanging.
-    const cancel = () => { for (const r of Object.values(this.store.data.approvals)) if (r.status === 'pending' && r.kind === 'command' && r.agentId === agent.id) this.decide(r.id, { decision: 'deny', note: 'The run was stopped.' }); };
-    signal?.addEventListener('abort', cancel, { once: true });
     try {
       // Explicit deny and ask rules take precedence over automatic trust.
       const action = this.policy.match({ kind: 'command', title, project: this.rootOf(agent).id, agent: agent.id, command: isShell ? command : '' }, { includeAsk: true })?.action;
@@ -1270,14 +1282,13 @@ export class Engine extends EventEmitter {
         return { behavior: 'allow', updatedInput: input };
       }
       const fields = { kind: 'command', title, detail: shown, tool, canExact, program: parsed?.program || '' };
-      const ans = await this._ask(agent, fields, { command: isShell ? command : '' });
+      const ans = await this._ask(agent, fields, { command: isShell ? command : '', signal });
+      signal?.throwIfAborted();
       if (ans.decision !== 'approve') return { behavior: 'deny', message: ans.note || 'The person did not allow this command.' };
       if (ans.mode && ans.mode !== 'once' && isShell) this._rememberCommand(agent, ans.mode, command, parsed, canExact);
       return { behavior: 'allow', updatedInput: input };
     } catch {
       return { behavior: 'deny', message: 'The command was not approved.' };
-    } finally {
-      signal?.removeEventListener('abort', cancel);
     }
   }
   // A decision made without asking (trust setting or rule) is kept on the Approvals page and shown in the chat.
@@ -1302,8 +1313,11 @@ export class Engine extends EventEmitter {
       this._log(agent, `! could not save that rule: ${e.message}`);   // e.g. a duplicate: the answer still applies to this request
     }
   }
-  async _exec(agent, prompt, images = [], managedExecution = false) {
+  async _exec(agent, prompt, images = [], managedExecution = false, executionSignal) {
+    executionSignal?.throwIfAborted();
     const ctl = new AbortController();
+    const abort = () => ctl.abort(executionSignal.reason);
+    executionSignal?.addEventListener('abort', abort, { once: true });
     this.ctls.set(agent.id, ctl);
     this._setStatus(agent, 'working');
     this._log(agent, `── ${new Date().toLocaleTimeString()} ${agent.name} (${agent.provider}, ${agent.method === 'api' ? 'web' : 'terminal'}) ──`);
@@ -1312,6 +1326,7 @@ export class Engine extends EventEmitter {
       const runner = providers.pick(agent);
       const system = this._system(agent) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '');
       const res = await this._runRecovering(agent, ctl, { prompt, system, approval, runner, images: this.images.files(images), managedExecution });
+      executionSignal?.throwIfAborted();
       this._usage(agent, res, system, prompt);
       if (res.sessionId && !res.switchedProvider) agent.sessionId = res.sessionId;
       if (agent.method === 'api') {
@@ -1322,6 +1337,7 @@ export class Engine extends EventEmitter {
       if (e.name !== 'AbortError' && !e.recorded) { this.health.noteLoginFailure(agent.provider, e.message); this._log(agent, `! ${e.message}`); if (looksLikeLimit(e.message)) { this.usage.markLimit(agent.provider); this._log(agent, `! ${agent.provider} looks like it has reached its usage limit. See Usage.`); } }
       throw e;
     } finally {
+      executionSignal?.removeEventListener('abort', abort);
       this.endApprovalBridge(approval);
       this.ctls.delete(agent.id);
       this.emit('event', { type: 'activity', agentId: agent.id, text: '' });
@@ -1362,13 +1378,15 @@ export class Engine extends EventEmitter {
         const res = await run.run({
           agent: cur, prompt: cur.hint ? `${prompt}\n\n${cur.hint}` : prompt, system: cur.switchedFrom && this.handoverOn ? system + this.handover.switchNote(agent.id, label(cur.switchedFrom)) : system, images, dirs: [...this.repos.dirsFor(agent), ...this._projectDirs(agent), ...(this.handoverOn ? [this.handover.dir] : []), ...(images.length ? [this.images.dir] : [])], signal: rctl.signal, managedExecution, approval: bridge, connectors: this._connectorsFor(agent),
           history: agent.history || [], conn: cur.method === 'api' ? this.connections.get(cur.provider) : null,
-          onText: (text) => { ping(); const room = this.msgRoom.get(agent.id); this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text), ...(room ? { room } : {}) }); },
-          onActivity: (text) => { ping(); this.emit('event', { type: 'activity', agentId: agent.id, text }); },
-          onLog: (line) => { ping(); this._log(agent, line); }, env: this._leaseEnv(agent),
+          onText: (text) => { if (rctl.signal.aborted) return; ping(); const room = this.msgRoom.get(agent.id); this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text), ...(room ? { room } : {}) }); },
+          onActivity: (text) => { if (rctl.signal.aborted) return; ping(); this.emit('event', { type: 'activity', agentId: agent.id, text }); },
+          onLog: (line) => { if (rctl.signal.aborted) return; ping(); this._log(agent, line); }, env: this._leaseEnv(agent),
         });
+        if (ctl.signal.aborted) throw abortError();
         if (cur.provider !== agent.provider) res.switchedProvider = cur.provider;
         return res;
       } catch (e) {
+        if (ctl.signal.aborted) throw abortError();
         if (e.name === 'AbortError' && !stuck) throw e;
         e.recorded = true;
         const kind = this._failKind(e, stuck), why = stuck ? `no sign of life for ${Math.round(stuckMs / 60000) || '<1'} minute(s)` : String(e.message || e).slice(0, 200);
@@ -2011,24 +2029,26 @@ export class Engine extends EventEmitter {
     else this.tasks.update(t.id, { status: 'blocked', reason: stopped ? 'Stopped' : clipText(e?.message || 'It did not finish', 160) }, 'Apiary');
   }
   async _converse(agent, userText, from, opts = {}) {
+    opts.signal?.throwIfAborted();
     const w = this._openWork(agent, userText, from, opts);
     if (opts.replyTo) this.replyTurns.add(agent.id);
     // Work for a standalone task or a ticket is kept in that room: it does not show in the agent's chat (the general chat for the CEO).
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
     const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
     this.turnStatus.delete(agent.id); if (w?.lazy) this.lazyWork.set(agent.id, w);
-    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
+    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true, opts.signal); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
     finally { this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
   }
-  async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false) {
+  async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal) {
     this.stopped.delete(agent.id);
     this._msg(agent, { role: 'user', text: userText, from: from ? { id: from.id, name: from.name } : null, ...(images?.length ? { images } : {}), ...(via ? { via } : {}) });
     // A message from a teammate (not the parent handing over a task) is labelled so the agent knows who is asking.
     let prompt = from && from.id !== agent.parentId && from.id !== 'meeting' ? `Message from teammate ${from.name}:\n\n${userText}` : userText, final = '';
     try {
       for (let round = 0; round <= this.limits.maxRounds; round++) {
-        const raw = await this._exec(agent, prompt, round === 0 ? images : [], managedExecution);
+        const raw = await this._exec(agent, prompt, round === 0 ? images : [], managedExecution, signal);
+        signal?.throwIfAborted();
         const mem = parseRemember(raw);
         const { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status } = parseSpawns(mem.clean);
         // Managed execution cannot create untracked legacy jobs or alter the
@@ -2077,8 +2097,9 @@ export class Engine extends EventEmitter {
         }
         if (hires.length) await this._hire(agent, hires, notes);
         if (retires.length) await this._retireAsk(agent, retires, notes);
-        if (secrets.length) await this._secrets(agent, secrets, notes);
-        if (newSecrets.length) await this._newSecret(agent, newSecrets, notes);
+        if (secrets.length) await this._secrets(agent, secrets, notes, signal);
+        if (newSecrets.length) await this._newSecret(agent, newSecrets, notes, signal);
+        signal?.throwIfAborted();
         if (agent.git) await this._commit(agent, 'work before delegating');
         this._setStatus(agent, 'waiting');
 
@@ -2110,13 +2131,20 @@ export class Engine extends EventEmitter {
         prompt = body;
       }
       this._clearLease(agent.id);   // a secret lasts for one task only
+      signal?.throwIfAborted();
       await this._commit(agent, userText);
+      signal?.throwIfAborted();
       this._record(agent, userText, from, final);
       this._setStatus(agent, 'idle');
       return final;
     } catch (e) {
       this._clearLease(agent.id);
       this.waitingOn.delete(agent.id);
+      if (signal?.aborted) {
+        this._msg(agent, { role: 'system', text: 'Execution stopped because its database lease could not be confirmed. Review the workspace before retrying.' });
+        this._setStatus(agent, 'idle');
+        throw signal.reason;
+      }
       if (e.name === 'AbortError') {
         await this._commit(agent, 'stopped');
         this._msg(agent, { role: 'system', text: 'Stopped.' });

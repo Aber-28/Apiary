@@ -23,15 +23,16 @@ export class SecretMethods {
   }
   // An agent asked for secrets with apiary-secret. Needs: vault unlocked, secret assigned to this agent, and the human's yes.
   // An agent asks to save a secret it made. The person types the value on the approval card; the agent never sees it.
-  async _newSecret(agent, reqs, notes) {
+  async _newSecret(agent, reqs, notes, signal) {
     for (const r of reqs.slice(0, 3)) {
       if (this.vault.exists && this.vault.byName(r.name)) { notes.push(`There is already a secret called "${r.name}". Use it by name, or ask to save this one under another name.`); continue; }
-      const d = await this._ask(agent, { kind: 'newsecret', title: `${agent.name} wants to save a secret "${r.name}"`, detail: r.why || `A ${r.type} for ${agent.name}.`, secretName: r.name, secretType: r.type, username: r.username, host: r.host, port: r.port, auth: r.auth });
+      const d = await this._ask(agent, { kind: 'newsecret', title: `${agent.name} wants to save a secret "${r.name}"`, detail: r.why || `A ${r.type} for ${agent.name}.`, secretName: r.name, secretType: r.type, username: r.username, host: r.host, port: r.port, auth: r.auth }, { signal });
+      signal?.throwIfAborted();
       if (d.decision === 'deny') notes.push(`The person did not save "${r.name}"${d.note ? ': ' + d.note : ''}.`);
       else notes.push(`The person saved "${r.name}" in the vault. Ask to use it by name when you need it.`);
     }
   }
-  async _secrets(agent, reqs, notes) {
+  async _secrets(agent, reqs, notes, signal) {
     for (const r of reqs) {
       let it = this.vault.byName(r.name), picked = false;
       if (!this.vault.unlocked) { notes.push(`The secrets vault is locked, so "${r.name}" is not available. Ask the human to unlock it (Secrets page).`); continue; }
@@ -39,7 +40,8 @@ export class SecretMethods {
         // No secret has that name: the person picks the right one from a list, once or always, instead of looking up names.
         this._setStatus(agent, 'waiting');
         this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for you to choose a secret' });
-        const d = await this._ask(agent, { kind: 'pickSecret', title: `${agent.name} needs a secret called "${r.name}"`, detail: `${r.why ? `Reason given: ${r.why}. ` : ''}No secret has that exact name. Choose the one it means, and whether it may use it once or always. Only names are shown here, never values.`, secret: r.name, choices: this.vault.list().map((x) => ({ id: x.id, name: x.name })) });
+        const d = await this._ask(agent, { kind: 'pickSecret', title: `${agent.name} needs a secret called "${r.name}"`, detail: `${r.why ? `Reason given: ${r.why}. ` : ''}No secret has that exact name. Choose the one it means, and whether it may use it once or always. Only names are shown here, never values.`, secret: r.name, choices: this.vault.list().map((x) => ({ id: x.id, name: x.name })) }, { signal });
+        signal?.throwIfAborted();
         if (d.decision === 'deny') { this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `denied a secret for "${r.name}"` }); notes.push(`The human did not give you a secret for "${r.name}"${d.note ? ': ' + d.note : ''}. Do not look for it elsewhere.`); continue; }
         it = Object.values(this.vault.data?.items || {}).find((x) => x.id === d.pick);
         if (!it) { notes.push(`There is no secret called "${r.name}" that you can use.`); continue; }
@@ -55,7 +57,8 @@ export class SecretMethods {
         // Not assigned to this agent yet (for example you gave it to the CEO and the project's lead is asking). Ask the human on the spot.
         this._setStatus(agent, 'waiting');
         this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for your approval to use a secret' });
-        const d = await this._ask(agent, { kind: 'secret', title: `${agent.name} wants to use the secret "${it.name}"`, detail: `${it.name} is NOT assigned to ${agent.name} yet. "Allow once" lets it use the secret this one time. "Always allow" also gives it permanent access (you can take it away on the Secrets page).${r.why ? ` Reason given: ${r.why}` : ''}`, secret: it.name, unassigned: true });
+        const d = await this._ask(agent, { kind: 'secret', title: `${agent.name} wants to use the secret "${it.name}"`, detail: `${it.name} is NOT assigned to ${agent.name} yet. "Allow once" lets it use the secret this one time. "Always allow" also gives it permanent access (you can take it away on the Secrets page).${r.why ? ` Reason given: ${r.why}` : ''}`, secret: it.name, unassigned: true }, { signal });
+        signal?.throwIfAborted();
         if (d.decision === 'deny') { notes.push(`The human did not give you access to "${it.name}"${d.note ? ': ' + d.note : ''}. Do not look for it elsewhere.`); continue; }
         if (d.mode === 'always') this.vault.assign(it.id, key, this._agentLabel(agent), 'always');
         asgd = { grant: d.mode === 'always' ? 'always' : 'ask' };
@@ -64,7 +67,8 @@ export class SecretMethods {
       if (!allowed) {
         this._setStatus(agent, 'waiting');
         this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for your approval to use a secret' });
-        const d = await this._ask(agent, { kind: 'secret', title: `${agent.name} wants to use the secret "${it.name}"`, detail: r.why ? `Reason given: ${r.why}` : 'No reason was given.', secret: it.name });
+        const d = await this._ask(agent, { kind: 'secret', title: `${agent.name} wants to use the secret "${it.name}"`, detail: r.why ? `Reason given: ${r.why}` : 'No reason was given.', secret: it.name }, { signal });
+        signal?.throwIfAborted();
         if (d.decision === 'deny') { this.audit.add('secret', { actor: agent.name, project: this._pname(agent), action: `denied secret "${it.name}"` }); notes.push(`The human did not allow use of "${it.name}"${d.note ? ': ' + d.note : ''}.`); continue; }
         allowed = true;
         if (d.mode === 'always') this.vault.setGrant(it.id, key, 'always');

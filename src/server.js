@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // HTTP + SSE server. Binds to localhost by default because agents can run commands on this machine.
 import { typeOf } from './vault.js';
+import { watchExecutionLease } from './execution-lease.js';
 import { verifyArtifact } from './artifact-verification.js';
 import { previewAccess, previewSecure, checkPreviewRequest } from './preview-access.js';
 import { realpath } from 'node:fs/promises';
@@ -66,7 +67,7 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const PREVIEW_ACCESS=previewAccess(process.env);
 const EXTRA_HOSTS = new Set((process.env.APIARY_ALLOWED_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean));
 
-export function createServer(engine, { updater = null, restart = () => {}, preview = null, auth = new Auth(path.join(HOME, 'auth.json')) } = {}) {
+export function createServer(engine, { updater = null, restart = () => {}, preview = null, executionLeaseMs = 60000, auth = new Auth(path.join(HOME, 'auth.json')) } = {}) {
   engine.backups.version = VERSION;
   const clients = new Set();
   const projectionQueues=new Map();
@@ -142,17 +143,29 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if(linked&&state.task.status==='running')return respond(409,{error:'Reconcile the expired execution before retrying'});
           if(linked)b={...b,agentId:await preview.dispatch('workerRef',{organisationId:b.organisationId,realAgentId:agent.id,name:agent.name})};
           if(state.task.artifact_contract && (!linked||state.task.artifact_contract.workerId!==b.agentId||state.task.artifact_contract.workspace!==await realpath(agent.cwd).catch(()=>null)))return respond(409,{error:'Artifact contract requires the original approved worker and workspace'});
-          const claim=await preview.dispatch('claim',{...b,scheduleId:scheduled?.id||null,scheduleToken:scheduled?.lease_token||null});
+          const startedAt=performance.now();
+          const claim=await preview.dispatch('claim',{...b,leaseMs:executionLeaseMs,scheduleId:scheduled?.id||null,scheduleToken:scheduled?.lease_token||null});
           if (!claim) {if(linked)await projectTask(linked);return respond(409,{error:'Task is not available or retry review is outdated; refresh and review before retrying'});}
           const ctx={...b,...claim};
-          let lost=false, projected=false, renewing=Promise.resolve();
-          const timer=setInterval(()=>{renewing=renewing.then(async()=>{if(!await preview.dispatch('renew',ctx))lost=true;}).catch(()=>{lost=true;});},15000);
-          timer.unref();
+          const lease=watchExecutionLease({
+            startedAt,leaseMs:executionLeaseMs,renew:()=>preview.dispatch('renew',ctx),
+          });
+          let projected=false, finishing=false;
+          const leaseLost=()=>respond(409,{error:'Execution lease could not be confirmed. Review the workspace before retrying.'});
+          const finish=async(outcome,evidence=[])=>{
+            lease.check();
+            // The final transaction checks the database fence. A renewal
+            // queued behind that transaction would see the completed claim.
+            lease.close();
+            finishing=true;
+            return preview.dispatch('finish',{...ctx,outcome,evidence});
+          };
           try {
             if(linked)await projectTask(linked);
+            lease.check();
             const contract=claim.artifactContract;
             if(contract&&(!linked||contract.workerId!==b.agentId||contract.workspace!==await realpath(agent.cwd).catch(()=>null))){
-              await preview.dispatch('finish',{...ctx,outcome:'failed'});
+              if(!await finish('failed'))return leaseLost();
               return respond(409,{error:'Artifact contract workspace or worker changed'});
             }
             // Only already planned tasks in this project and existing team
@@ -160,18 +173,17 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             const targets=linked?.project?engine.tasks.list.filter(t=>t!==linked&&t.project===linked.project&&t.postgresLink?.organisationId===b.organisationId&&t.postgresLink.projectId===linked.postgresLink.projectId&&t.postgresStatus==='todo').slice(0,20):[];
             const teammates=linked?.project?previewWorkers(linked).filter(a=>a.id!==agent.id).slice(0,20):[];
             const delegationPrompt=targets.length&&teammates.length?'\n\nControlled delegation: you may propose assigning ONE already-planned task to another listed teammate. Do not send legacy delegation directives. If needed, put exactly one standalone line APIARY_DELEGATE {"taskId":"<listed task UUID>","agentId":"<listed teammate ID>"} in your final report. The human must approve; your task cannot complete until the delegated task is independently verified. Existing task instructions are immutable. If no delegation is necessary, omit the line.\nTasks: '+JSON.stringify(targets.map(t=>({taskId:t.postgresLink.taskId,title:t.title})))+'\nTeammates: '+JSON.stringify(teammates):'';
-            const opts={noQuick:true,noTask:true,managedExecution:!!linked};
+            lease.check();
+            const opts={noQuick:true,noTask:true,managedExecution:true,signal:lease.signal};
             const reply=await engine.send(agent.id,state.task.title+delegationPrompt,null,opts);
-            clearInterval(timer); await renewing;
-            if(lost) return respond(409,{error:'Execution lease lost; outcome not recorded'});
+            lease.check();
             if(engine.stopped.has(agent.id)||['blocked','needs-you','working'].includes(opts.status?.state)){
-              await preview.dispatch('finish',{...ctx,outcome:'failed'});
+              if(!await finish('failed'))return leaseLost();
               return respond(409,{error:'Agent did not finish; task not completed'});
             }
             const report=engine._redact(String(reply||'')).trim().slice(0,16000);
-            if(!report){await preview.dispatch('finish',{...ctx,outcome:'failed'});return respond(409,{error:'No execution report received'});}
-            const recorded=await preview.dispatch('evidence',{...ctx,kind:'agent-report',payload:{agent:agent.id,report}});
-            if(!recorded)return respond(409,{error:'Execution lease lost'});
+            if(!report){if(!await finish('failed'))return leaseLost();return respond(409,{error:'No execution report received'});}
+            const evidence=[{kind:'agent-report',payload:{agent:agent.id,report}}];
             const proposals=String(reply||'').split(/\r?\n/).filter(line=>line.trim().startsWith('APIARY_DELEGATE'));
             if(proposals.length){
               let proposal;
@@ -179,33 +191,34 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
               const target=targets.find(t=>t.postgresLink.taskId===proposal?.taskId);
               const delegate=teammates.find(a=>a.id===proposal?.agentId);
               if(!target||!delegate||!previewWorkers(target).some(a=>a.id===delegate.id)){
-                await preview.dispatch('finish',{...ctx,outcome:'failed'});
+                if(!await finish('failed'))return leaseLost();
                 return respond(409,{error:'Invalid controlled delegation proposal'});
               }
+              lease.check();
               const targetWorkerId=await preview.dispatch('workerRef',{organisationId:b.organisationId,realAgentId:delegate.id,name:engine.agents[delegate.id].name});
-              if(!await preview.dispatch('evidence',{...ctx,kind:'managed-delegation',payload:{targetTaskId:target.postgresLink.taskId,targetWorkerId,targetRealAgentId:delegate.id,targetTitle:target.title,requestedBy:agent.id}}))return respond(409,{error:'Execution lease lost'});
+              evidence.push({kind:'managed-delegation',payload:{targetTaskId:target.postgresLink.taskId,targetWorkerId,targetRealAgentId:delegate.id,targetTitle:target.title,requestedBy:agent.id}});
             }
             let artifact=null;
             if(contract){
+              lease.check();
               artifact=await realpath(contract.workspace).catch(()=>null)===contract.workspace?await verifyArtifact(contract):{accepted:false,reason:'Approved workspace identity changed'};
-              if(!await preview.dispatch('evidence',{...ctx,kind:'independent-artifact',payload:{...artifact,contract}}))return respond(409,{error:'Execution lease lost'});
+              evidence.push({kind:'independent-artifact',payload:{...artifact,contract}});
             }
-            if(!await preview.dispatch('finish',{...ctx,outcome:'succeeded'})) return respond(409,{error:'Execution lease lost'});
+            if(!await finish('succeeded',evidence))return leaseLost();
             if(artifact&&!proposals.length)await preview.dispatch('verify',{...linked.postgresLink,id:ctx.id,accepted:artifact.accepted,rationale:artifact.reason});
             const result=linked?await projectTask(linked):await preview.dispatch('status',ctx);
             projected=!!linked;
             return respond(200,{result});
           } catch(e) {
-            clearInterval(timer); await renewing;
-            if(!lost){
+            if(lease.signal.aborted)return leaseLost();
+            if(!finishing){
               const category=['auth','limit','stuck','transient','other'].includes(e?.managedFailureKind)?e.managedFailureKind:'unknown';
-              // Only an enumerated category is persisted, never provider stderr,
-              // credentials, prompts, or arbitrary exception messages.
-              await preview.dispatch('evidence',{...ctx,kind:'execution-failure',payload:{category}}).catch(()=>{});
-              await preview.dispatch('finish',{...ctx,outcome:'failed'}).catch(()=>{});
+              // Persist only the category, never provider stderr or prompts.
+              const failed=await finish('failed',[{kind:'execution-failure',payload:{category}}]).catch(()=>null);
+              if(failed===false||lease.signal.aborted)return leaseLost();
             }
-            return respond(500,{error:'Agent execution failed; inspect the task and agent logs before retrying'});
-          } finally {clearInterval(timer);if(linked&&!projected)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
+            return respond(500,{error:'Execution outcome could not be confirmed. Inspect the task and agent logs before retrying.'});
+          } finally {lease.close();if(linked&&!projected)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
           } finally {activePreviewAgents.delete(agent.id);activePreviewTasks.delete(b.taskId);}
         }
 

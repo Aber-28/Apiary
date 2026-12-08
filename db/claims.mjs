@@ -56,18 +56,23 @@ export async function renewClaim(client,claim,leaseMs=60000) {
  return withClaim(client,claim,args=>client.query("UPDATE task_claims SET expires_at=clock_timestamp()+$5::bigint*interval '1 millisecond' WHERE organisation_id=$1 AND task_id=$2 AND attempt_id=$3 AND generation=$4",[...args,leaseMs]));
 }
 // Execution outcome is not task verification. Successful execution leaves task blocked for verification.
-export async function finishAttempt(client,claim,outcome) {
+export async function finishAttempt(client,claim,outcome,evidence=[]) {
  if(!['succeeded','failed'].includes(outcome))throw Error('Invalid attempt outcome');
  return withClaim(client,claim,async args=>{
+  for(const {kind,payload} of evidence)await insertEvidence(client,args,kind,payload);
   await client.query('UPDATE attempts SET status=$5 WHERE organisation_id=$1 AND task_id=$2 AND id=$3 AND generation=$4',[...args,outcome]);
   await client.query('DELETE FROM task_claims WHERE organisation_id=$1 AND task_id=$2 AND attempt_id=$3 AND generation=$4',args);
   await client.query("UPDATE tasks SET status=CASE WHEN $3='succeeded' THEN 'blocked' WHEN max_attempts <= $4::bigint THEN 'failed' ELSE 'todo' END WHERE organisation_id=$1 AND id=$2",[args[0],args[1],outcome,args[3]]);
  });
 }
 
-export async function recordEvidence(client,claim,kind,payload) {
+function insertEvidence(client,args,kind,payload) {
  if(typeof kind!=='string'||!kind.trim()||payload==null)throw Error('Evidence required');
- return withClaim(client,claim,args=>client.query('INSERT INTO evidence VALUES ($1,$2,$3,$4,$5::jsonb)',[args[0],randomUUID(),args[2],kind,JSON.stringify(payload)]));
+ return client.query('INSERT INTO evidence VALUES ($1,$2,$3,$4,$5::jsonb)',[args[0],randomUUID(),args[2],kind,JSON.stringify(payload)]);
+}
+
+export async function recordEvidence(client,claim,kind,payload) {
+ return withClaim(client,claim,args=>insertEvidence(client,args,kind,payload));
 }
 // Trusted service must authenticate verifier and authorize its role before calling.
 export async function verifyAttempt(client,{organisationId,taskId,id,verifierId,accepted,rationale}) {

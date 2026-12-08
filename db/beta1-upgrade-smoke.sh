@@ -41,7 +41,17 @@ start(){
  done
  return 1
 }
+if env HOME="$TEST_HOME" APIARY_PREVIEW_COMMIT= bash "$ROOT/install-preview.sh" >"$TEST_HOME/no-pin.log" 2>&1; then
+ echo 'An unpinned install unexpectedly succeeded.' >&2
+ exit 1
+fi
+grep -q 'full commit SHA' "$TEST_HOME/no-pin.log"
 start "$DP9"
+if env HOME="$TEST_HOME" APIARY_PREVIEW_COMMIT="$PIN" bash "$ROOT/install-preview.sh" >"$TEST_HOME/unsafe-upgrade.log" 2>&1; then
+ echo 'The guided installer unexpectedly bypassed the offline upgrade.' >&2
+ exit 1
+fi
+grep -q 'pinned offline upgrade' "$TEST_HOME/unsafe-upgrade.log"
 node "$ROOT/db/preview-upgrade-smoke.mjs" before
 if env HOME="$TEST_HOME" bash "$ROOT/scripts/preview-upgrade.sh" "$PIN" "$TEST_HOME/backups"; then
  echo 'Unexpectedly upgraded a live instance.' >&2

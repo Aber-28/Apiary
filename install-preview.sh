@@ -33,9 +33,14 @@ secret() (
 )
 [ "$(id -u)" != 0 ] || die "Run as your normal Ubuntu user, not sudo/root. The installer will request sudo when needed."
 [ "$TTY" = 1 ] || [ "$YES" = 1 ] || die "Use an interactive terminal or explicitly set APIARY_PREVIEW_YES=1 for unattended setup."
-if [ -n "$PIN" ] && ! [[ "$PIN" =~ ^[0-9a-f]{40}$ ]]; then die "APIARY_PREVIEW_COMMIT must be a full Git commit SHA"; fi
+[[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || die "Set APIARY_PREVIEW_COMMIT to the full commit SHA from the reviewed release instructions"
 [ ! -e "$DATA/recovery-hold" ] && [ ! -L "$DATA/recovery-hold" ] || die "Recovery hold is active; review the restored installation before enabling Apiary"
 [ ! -e "$DATA/upgrade-hold" ] && [ ! -L "$DATA/upgrade-hold" ] || die "Upgrade hold is active; leave Apiary stopped"
+if [ -f "$DATA/state.json" ] && [ -d "$DIR/.git" ] &&
+   [ "$(git -C "$DIR" rev-parse HEAD)" != "$PIN" ] &&
+   git -C "$DIR" cat-file -e HEAD:db/migrations/006_recurring_execution.sql; then
+ die "Use the pinned offline upgrade procedure for an existing DP9 or later installation"
+fi
 say "Apiary Next — guided personal developer preview"
 say "Existing normal Apiary installations and AI credentials will not be removed."
 if [ -e "$DIR" ] || [ -e "$DATA" ]; then
@@ -154,15 +159,10 @@ else
  git clone --branch Gpt-branch --single-branch "$REPO" "$DIR"
 fi
 cd "$DIR"
-if [ -n "$PIN" ]; then
- git fetch origin Gpt-branch
- git merge-base --is-ancestor "$PIN" FETCH_HEAD || die "Requested commit is not on Gpt-branch"
- git merge-base --is-ancestor HEAD "$PIN" || { if [ -f "$DATA/state.json" ]; then die "Refusing to downgrade existing preview data; use the original or a newer release"; fi; }
- git checkout --detach "$PIN"
-else
- [ "$(git branch --show-current)" = Gpt-branch ] || die "Pinned checkout: specify the preview commit again"
- git pull --ff-only
-fi
+git fetch origin Gpt-branch
+git merge-base --is-ancestor "$PIN" FETCH_HEAD || die "Requested commit is not on Gpt-branch"
+git merge-base --is-ancestor HEAD "$PIN" || { if [ -f "$DATA/state.json" ]; then die "Refusing to downgrade existing preview data; use the original or a newer release"; fi; }
+git checkout --detach "$PIN"
 npm install --no-save --package-lock=false pg@8.16.3 </dev/null
 export APIARY_HOME="$DATA" APIARY_KEYFILE="$DATA/vault.key" APIARY_PORT="$PORT" APIARY_HOST=127.0.0.1 APIARY_NO_UPDATE_CHECK=1
 unset APIARY_TOKEN

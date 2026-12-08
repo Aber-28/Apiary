@@ -185,6 +185,9 @@ try {
   assert.equal(await preview.dispatch('verify',{...source,accepted:true,rationale:'Cannot close before delegation'}),false);
   assert.equal(await preview.dispatch('approveDelegation',{...source,targetTaskId:otherTarget.taskId,targetWorkerId:teammate}),null);
   const approval={...source,targetTaskId:delegateTarget.taskId,targetWorkerId:teammate};
+  const freshProposal=await preview.dispatch('status',delegateSource);
+  assert.equal(freshProposal.delegation.retryReviewRequired,false);
+  assert.equal(freshProposal.delegation.canApprove,true);
   const approved=await preview.dispatch('approveDelegation',approval);assert.ok(approved);assert.equal(approved.id,source.id);
   assert.equal((await preview.dispatch('approveDelegation',approval)).id,approved.id);
   assert.equal(await preview.dispatch('claim',{...delegateTarget,agentId:teammate}),null);
@@ -228,6 +231,9 @@ try {
    await preview.dispatch('evidence',{...attempt,kind:'agent-report',payload:{report:'Proposed delegation'}});
    await preview.dispatch('evidence',{...attempt,kind:'managed-delegation',payload:{targetTaskId:target.taskId,targetWorkerId:teammate}});
    assert.equal(await preview.dispatch('finish',{...attempt,outcome:'succeeded'}),true);
+   const proposalState=await preview.dispatch('status',sourceTask);
+   assert.equal(proposalState.delegation.retryReviewRequired,true,kind);
+   assert.equal(proposalState.delegation.canApprove,false,kind);
    const request={...attempt,targetTaskId:target.taskId,targetWorkerId:teammate};
    assert.equal(await preview.dispatch('approveDelegation',request),null,'Generic approval must reject '+kind);
    const after=await preview.dispatch('status',target);

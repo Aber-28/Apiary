@@ -106,6 +106,21 @@ export async function verifyAttempt(client,{organisationId,taskId,id,verifierId,
  }catch(e){await client.query('ROLLBACK');throw e;}
 }
 
+// Recovery candidates are bounded and advisory. recoverExpired rechecks the
+// lease under the task lock before it changes anything.
+export async function listExpiredClaims(client,{organisationId,taskIds}){
+ await client.query('BEGIN');
+ try{
+  await client.query("SELECT set_config('apiary.organisation_id',$1,true)",[organisationId]);
+  const result=await client.query(`SELECT task_id FROM task_claims
+   WHERE organisation_id=$1 AND expires_at<=clock_timestamp()
+   AND task_id=ANY($2::uuid[])
+   ORDER BY expires_at,task_id LIMIT 32`,[organisationId,taskIds]);
+  await client.query('COMMIT');
+  return result.rows.map(row=>row.task_id);
+ }catch(e){await client.query('ROLLBACK');throw e;}
+}
+
 // Reconcile an expired lease without executing anything. Explicit retry remains
 // a separate user action, because the interrupted worker may have had side effects.
 export async function recoverExpired(client,{organisationId,taskId}) {

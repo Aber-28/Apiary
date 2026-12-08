@@ -5,9 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { claimTask, renewClaim, finishAttempt, recordEvidence, verifyAttempt, recoverExpired } from './claims.mjs';
+import { claimTask, renewClaim, finishAttempt, recordEvidence, verifyAttempt, listExpiredClaims, recoverExpired } from './claims.mjs';
 import { migrate } from './migrate.mjs';
-import {createRecurrence,setRecurrenceEnabled,reserveDueOccurrence,listRecurrences,listOccurrences,listReservedOccurrences,publishOccurrence} from './recurrences.mjs';
+import {createRecurrence,setRecurrenceEnabled,reserveDueOccurrence,listRecurrences,listOccurrences,listReservedOccurrences,publishOccurrence,closeFailedOccurrence} from './recurrences.mjs';
 import { openPreview } from './preview.mjs';
 import { scheduleExecution,rescheduleExecution,leaseDueExecution,acknowledgeExecution,interruptExpiredExecution, reapSchedules,cancelScheduledExecution } from './schedules.mjs';
 const migrationCount=(await readdir(new URL('./migrations/',import.meta.url))).filter(x=>x.endsWith('.sql')).length;
@@ -66,16 +66,23 @@ try {
   assert.equal(await finishAttempt(client,first,'succeeded'),false);
   const second={...input,...await claimTask(worker,input)};
   assert.equal(BigInt(second.generation),BigInt(first.generation)+1n);
+  const evidenceCount=async id=>{
+   await client.query('BEGIN');
+   try{
+    await client.query("SELECT set_config('apiary.organisation_id',$1,true)",[a]);
+    return (await client.query('SELECT count(*)::int AS count FROM evidence WHERE organisation_id=$1 AND attempt_id=$2',[a,id])).rows[0].count;
+   }finally{await client.query('ROLLBACK');}
+  };
   const staleEvidence=[{kind:'agent-report',payload:{report:'Stale'}},{kind:'managed-delegation',payload:{targetTaskId:randomUUID()}}];
   assert.equal(await finishAttempt(client,first,'succeeded',staleEvidence),false);
-  assert.equal((await client.query('SELECT count(*)::int AS count FROM evidence WHERE organisation_id=$1 AND attempt_id=$2',[a,first.id])).rows[0].count,0);
+  assert.equal(await evidenceCount(first.id),0);
   assert.equal(await recordEvidence(client,first,'test',{passed:true}),false);
   const report={kind:'test',payload:{passed:true}};
   await assert.rejects(finishAttempt(worker,second,'succeeded',[report,{kind:'',payload:{}}]),/Evidence required/);
-  assert.equal((await client.query('SELECT count(*)::int AS count FROM evidence WHERE organisation_id=$1 AND attempt_id=$2',[a,second.id])).rows[0].count,0);
+  assert.equal(await evidenceCount(second.id),0);
   assert.equal(await finishAttempt(worker,second,'succeeded',[report]),true);
   assert.equal(await finishAttempt(worker,second,'succeeded',[report]),false);
-  assert.equal((await client.query('SELECT count(*)::int AS count FROM evidence WHERE organisation_id=$1 AND attempt_id=$2',[a,second.id])).rows[0].count,1);
+  assert.equal(await evidenceCount(second.id),1);
   await client.query('RESET ROLE');
   assert.equal((await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2',[a,taskId])).rows[0].status,'blocked');
   assert.equal((await client.query('SELECT status FROM attempts WHERE organisation_id=$1 AND id=$2',[a,first.id])).rows[0].status,'interrupted');
@@ -103,6 +110,8 @@ try {
   const oldClaim={...recovery,...await claimTask(client,recovery)};
   assert.equal(await recoverExpired(worker,recovery),false);
   await expire();
+  assert.deepEqual(await listExpiredClaims(worker,{organisationId:b,taskIds:[recoverId]}),[]);
+  assert.deepEqual(await listExpiredClaims(worker,{organisationId:a,taskIds:[recoverId]}),[recoverId]);
   assert.equal(await recoverExpired(worker,recovery),true);
   assert.equal(await recoverExpired(worker,recovery),false);
   assert.equal(await finishAttempt(client,oldClaim,'succeeded'),false);
@@ -359,6 +368,31 @@ try {
   assert.deepEqual(generatedSchedules,[{id:reservation.id,task_id:reservation.id,worker_id:recurringWorker,state:'queued'}]);
   await client.query('SET ROLE apiary_spike_app');
   assert.equal((await publishOccurrence(client,{...publication,authorize:false})).state,'linked');
+  assert.equal(await closeFailedOccurrence(client,publication),false,'cannot close queued work');
+  const leased=await leaseDueExecution(client,{organisationId:a});
+  assert.equal(leased.id,reservation.id);
+  const execution={organisationId:a,taskId:reservation.id,agentId:recurringWorker,scheduleId:leased.id,scheduleToken:leased.lease_token};
+  const claim={...execution,...await claimTask(client,execution)};
+  assert.ok(claim.id);
+  assert.equal(await closeFailedOccurrence(recurrencePeer,publication),false,'cannot close an active turn');
+  assert.equal(await finishAttempt(client,claim,'failed'),true);
+  assert.equal((await listOccurrences(client,identity))[0].can_close_failure,true);
+  assert.equal(await closeFailedOccurrence(client,{...publication,organisationId:b}),false);
+  assert.equal(await closeFailedOccurrence(client,publication),true);
+  assert.equal(await closeFailedOccurrence(recurrencePeer,publication),true,'confirmation is idempotent');
+  const closed=(await listOccurrences(client,identity))[0];
+  assert.ok(closed.closed_without_verification_at);
+  assert.equal(closed.linked_task_id,reservation.id);
+  assert.equal(closed.task_status,'failed');
+  assert.equal(closed.can_close_failure,false);
+  assert.equal(await claimTask(client,{organisationId:a,taskId:reservation.id,agentId:recurringWorker,retryReview:{attemptId:claim.id,scheduleId:null}}),null);
+  // A later calendar slot can now be reserved while the old attempt and
+  // occurrence remain intact. Shift the fixture's old due time off this slot.
+  await client.query('RESET ROLE');
+  await client.query("UPDATE recurrence_occurrences SET due_at=due_at-interval '1 day' WHERE organisation_id=$1 AND id=$2",[a,reservation.id]);
+  await client.query('UPDATE recurrence_rules SET next_due_at=$3 WHERE organisation_id=$1 AND id=$2',[a,definition.id,current]);
+  await client.query('SET ROLE apiary_spike_app');
+  assert.ok(await reserveDueOccurrence(client,identity));
   const secondRule=await createRecurrence(client,input);
   const secondIdentity={organisationId:a,id:secondRule.id};
   await setRecurrenceEnabled(client,{...secondIdentity,enabled:true});
@@ -373,7 +407,7 @@ try {
   await client.query('SET ROLE apiary_spike_app');
   assert.equal((await setRecurrenceEnabled(client,{...identity,enabled:false})).enabled,false);
   assert.equal(await reserveDueOccurrence(client,identity),null);
-  assert.equal((await listOccurrences(client,identity)).length,1);
+  assert.equal((await listOccurrences(client,identity)).length,2);
   await client.query('RESET ROLE');
   assert.equal((await client.query('SELECT status FROM tasks WHERE organisation_id=$1 AND id=$2',[a,recurringTemplate])).rows[0].status,'done');
   console.log('Tenant-scoped recurrence creation, pause/resume, concurrent reservation and overlap suppression passed');

@@ -1,8 +1,8 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { migrate } from './migrate.mjs';
-import { claimTask, renewClaim, recordEvidence, finishAttempt, verifyAttempt, recoverExpired, setArtifactContract } from './claims.mjs';
+import { claimTask, renewClaim, recordEvidence, finishAttempt, verifyAttempt, listExpiredClaims, recoverExpired, setArtifactContract } from './claims.mjs';
 import { scheduleExecution,rescheduleExecution,leaseDueExecution,cancelScheduledExecution,reapSchedules,releaseSchedule,listSchedules,approveDelegation,interruptSchedule } from './schedules.mjs';
-import {createRecurrence,setRecurrenceEnabled,reserveDueOccurrence,listRecurrences,listOccurrences,listReservedOccurrences,publishOccurrence} from './recurrences.mjs';
+import {createRecurrence,setRecurrenceEnabled,reserveDueOccurrence,listRecurrences,listOccurrences,listReservedOccurrences,publishOccurrence,closeFailedOccurrence} from './recurrences.mjs';
 export function workerIdentity(organisationId,realAgentId){
  const h=createHash('sha256').update(JSON.stringify([organisationId,'real-worker',realAgentId])).digest('hex');
  return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-8'+h.slice(17,20)+'-'+h.slice(20,32);
@@ -17,7 +17,7 @@ function boardIds(namespace,legacyTaskId,projectKey=null) {
 }
 export async function openPreview(connectionString) {
  const {default:pg}=await import('pg');
- const pool=new pg.Pool({connectionString,max:4,connectionTimeoutMillis:5000});
+ const pool=new pg.Pool({connectionString,max:4,connectionTimeoutMillis:5000,statement_timeout:20000,query_timeout:25000});
  const client=await pool.connect();
  try {await migrate(client);} catch(e){client.release();await pool.end();throw e;}
  client.release();
@@ -124,6 +124,7 @@ export async function openPreview(connectionString) {
    if(method==='listRecurrences')return await listRecurrences(c,body);
    if(method==='listOccurrences')return await listOccurrences(c,body);
    if(method==='listReservedOccurrences')return await listReservedOccurrences(c,body);
+   if(method==='closeFailedOccurrence')return await closeFailedOccurrence(c,body);
    if(method==='publishOccurrence')return await publishOccurrence(c,body);
    if(method==='approveDelegation')return await approveDelegation(c,body);
    if(method==='artifactContract')return await setArtifactContract(c,body);
@@ -135,6 +136,7 @@ export async function openPreview(connectionString) {
    if(method==='reapSchedules')return await reapSchedules(c,body);
    if(method==='releaseSchedule')return await releaseSchedule(c,body);
    if(method==='listSchedules')return await listSchedules(c,body);
+   if(method==='listExpiredClaims')return await listExpiredClaims(c,body);
    if(method==='recover')return await recoverExpired(c,body);
    if(method==='claim')return await claimTask(c,body);
    if(method==='renew')return await renewClaim(c,body,body.leaseMs);

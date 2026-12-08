@@ -50,7 +50,7 @@ export async function reserveDueOccurrence(client,{organisationId,id}){
   const outstanding=await client.query(`SELECT 1 FROM recurrence_occurrences o LEFT JOIN tasks t ON
    t.organisation_id=o.organisation_id AND t.id=o.linked_task_id
    WHERE o.organisation_id=$1 AND o.recurrence_id=$2 AND
-   (o.state='reserved' OR (o.state='linked' AND t.status IS DISTINCT FROM 'done')) LIMIT 1`,[organisationId,id]);
+   (o.state='reserved' OR (o.state='linked' AND o.closed_without_verification_at IS NULL AND t.status IS DISTINCT FROM 'done')) LIMIT 1`,[organisationId,id]);
   const allowed=!!plan.dueAt&&!outstanding.rowCount;
   const skippedThrough=!allowed?latestOccurrence(rule,now):plan.skipped?latestOccurrence(rule,Date.parse(plan.dueAt)-1):null;
   let occurrence=null;
@@ -67,11 +67,44 @@ export async function reserveDueOccurrence(client,{organisationId,id}){
 export async function listRecurrences(client,{organisationId}){
  return scoped(client,organisationId,async()=>(await client.query('SELECT * FROM recurrence_rules WHERE organisation_id=$1 ORDER BY created_at,id',[organisationId])).rows);
 }
+const reviewableFailure = `(t.status='failed' OR (t.status='todo' AND
+ (a.status IN ('failed','interrupted') OR s.state IN ('cancelled','interrupted'))))`;
+
 export async function listOccurrences(client,{organisationId,id}){
- return scoped(client,organisationId,async()=>(await client.query(`SELECT o.*,t.status AS task_status,s.state AS schedule_state FROM recurrence_occurrences o
+ return scoped(client,organisationId,async()=>(await client.query(`SELECT o.*,t.status AS task_status,s.state AS schedule_state,
+  (o.closed_without_verification_at IS NULL AND ${reviewableFailure}
+   AND NOT EXISTS (SELECT 1 FROM execution_schedule pending WHERE pending.organisation_id=t.organisation_id AND pending.task_id=t.id AND pending.state IN ('queued','leased'))
+  ) IS TRUE AS can_close_failure
+  FROM recurrence_occurrences o
   LEFT JOIN tasks t ON t.organisation_id=o.organisation_id AND t.id=o.linked_task_id
-  LEFT JOIN execution_schedule s ON s.organisation_id=o.organisation_id AND s.id=o.id
+  LEFT JOIN LATERAL (SELECT status FROM attempts WHERE organisation_id=t.organisation_id AND task_id=t.id ORDER BY generation DESC LIMIT 1) a ON TRUE
+  LEFT JOIN LATERAL (SELECT state FROM execution_schedule WHERE organisation_id=t.organisation_id AND task_id=t.id ORDER BY created_at DESC,id LIMIT 1) s ON TRUE
   WHERE o.organisation_id=$1 AND o.recurrence_id=$2 ORDER BY o.due_at DESC LIMIT 100`,[organisationId,id])).rows);
+}
+
+// The operator reviewed the failed occurrence and wants future occurrences to
+// proceed. Keep all history and make the abandoned task permanently unrunnable.
+export async function closeFailedOccurrence(client,{organisationId,recurrenceId,id}){
+ return scoped(client,organisationId,async()=>{
+  await client.query('SELECT id FROM recurrence_rules WHERE organisation_id=$1 AND id=$2 FOR UPDATE',[organisationId,recurrenceId]);
+  const args=[organisationId,id];
+  const occurrence=(await client.query(`SELECT linked_task_id,closed_without_verification_at FROM recurrence_occurrences
+   WHERE organisation_id=$1 AND id=$2 AND recurrence_id=$3 AND state='linked' FOR UPDATE`,[...args,recurrenceId])).rows[0];
+  if(!occurrence)return false;
+  if(occurrence.closed_without_verification_at)return true;
+  const taskArgs=[organisationId,occurrence.linked_task_id];
+  await client.query('SELECT id FROM tasks WHERE organisation_id=$1 AND id=$2 FOR UPDATE',taskArgs);
+  const scheduled=await client.query("SELECT id FROM execution_schedule WHERE organisation_id=$1 AND task_id=$2 AND state IN ('queued','leased') FOR UPDATE",taskArgs);
+  if(scheduled.rowCount)return false;
+  const result=await client.query(`UPDATE tasks t SET status='failed' WHERE t.organisation_id=$1 AND t.id=$2 AND EXISTS (
+   SELECT 1 FROM (SELECT 1) seed
+   LEFT JOIN LATERAL (SELECT status FROM attempts WHERE organisation_id=t.organisation_id AND task_id=t.id ORDER BY generation DESC LIMIT 1) a ON TRUE
+   LEFT JOIN LATERAL (SELECT state FROM execution_schedule WHERE organisation_id=t.organisation_id AND task_id=t.id ORDER BY created_at DESC,id LIMIT 1) s ON TRUE
+   WHERE ${reviewableFailure})`,taskArgs);
+  if(!result.rowCount)return false;
+  await client.query('UPDATE recurrence_occurrences SET closed_without_verification_at=clock_timestamp() WHERE organisation_id=$1 AND id=$2',args);
+  return true;
+ });
 }
 
 // Trusted dispatcher operations. The local task must first be durably staged

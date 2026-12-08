@@ -71,7 +71,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   engine.backups.version = VERSION;
   const clients = new Set();
   const projectionQueues=new Map();
-  const activePreviewAgents=new Set(), activePreviewTasks=new Set();
+  const activePreviewAgents=new Set(), activePreviewTasks=new Set(), activeLeases=new Set();
+  let shuttingDown=false;
   const managed=(b)=>engine.tasks.list.find(t=>t.postgresLink?.taskId===b.taskId);
   const managedOrganisation=b=>engine.tasks.list.some(t=>t.postgresLink?.organisationId===b.organisationId);
   const previewWorkers=t=>{
@@ -123,6 +124,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
 
 
   async function runPreview(b,respond,scheduled=null){
+          if(shuttingDown)return respond(503,{error:'Apiary is shutting down'});
           if(!canonicalUuid(b.organisationId)||!canonicalUuid(b.taskId))return respond(400,{error:'Invalid task identity'});
           const linked=managed(b);
           if(!linked&&managedOrganisation(b))return respond(409,{error:'Task identity mismatch'});
@@ -150,6 +152,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           const lease=watchExecutionLease({
             startedAt,leaseMs:executionLeaseMs,renew:()=>preview.dispatch('renew',ctx),
           });
+          activeLeases.add(lease);
+          if(shuttingDown)lease.cancel();
           let projected=false, finishing=false;
           const leaseLost=()=>respond(409,{error:'Execution lease could not be confirmed. Review the workspace before retrying.'});
           const finish=async(outcome,evidence=[])=>{
@@ -218,7 +222,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
               if(failed===false||lease.signal.aborted)return leaseLost();
             }
             return respond(500,{error:'Execution outcome could not be confirmed. Inspect the task and agent logs before retrying.'});
-          } finally {lease.close();if(linked&&!projected)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
+          } finally {lease.close();activeLeases.delete(lease);if(linked&&!projected)await projectTask(linked).catch(e=>console.error('PostgreSQL projection failed:',e.code||'UNKNOWN'));}
           } finally {activePreviewAgents.delete(agent.id);activePreviewTasks.delete(b.taskId);}
         }
 
@@ -277,13 +281,20 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   const scheduledJobs=new Set();
   const maxScheduledWorkers=3;
   async function schedulerTick(){
-    if(!preview||schedulerBusy)return;
+    if(!preview||schedulerBusy||shuttingDown)return;
     schedulerBusy=true;
     try{
       const organisations=[...new Set(engine.tasks.list.filter(t=>t.postgresLink&&t.postgresStatus!=='pending').map(t=>t.postgresLink.organisationId))];
       const {workerIdentity}=await import('../db/preview.mjs');
       for(const organisationId of organisations){
         try{await recurrenceTick(organisationId,workerIdentity);}catch(e){console.error('Recurring scheduler tick failed:',e.code||'UNKNOWN');}
+        const taskIds=engine.tasks.list.filter(t=>t.postgresLink?.organisationId===organisationId&&!activePreviewTasks.has(t.postgresLink.taskId)).map(t=>t.postgresLink.taskId);
+        const expired=taskIds.length?await preview.dispatch('listExpiredClaims',{organisationId,taskIds}):[];
+        for(const taskId of expired){
+          const t=managed({taskId});
+          if(!t||t.postgresLink.organisationId!==organisationId||activePreviewTasks.has(taskId))continue;
+          if(await preview.dispatch('recover',t.postgresLink))await projectTask(t);
+        }
         const interrupted=await preview.dispatch('reapSchedules',{organisationId});
         for(const taskId of interrupted){const t=managed({taskId});if(t&&t.postgresLink.organisationId===organisationId)engine.emit('event',{type:'task',taskId:t.id});}
         const excludeIds=[];
@@ -572,7 +583,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           if(!state)return json(res,503,{error:'Managed task initialization incomplete; reopen to retry'});
           return json(res,200,{result:{link:t.postgresLink,state,sourceCode:t.code,preferredAgent:t.assignee?.id||null}});
         }
-        if(req.method==='POST'&&['recurrenceStatus','createRecurrence','setRecurrenceEnabled'].includes(operation)){
+        if(req.method==='POST'&&['recurrenceStatus','createRecurrence','setRecurrenceEnabled','closeFailedOccurrence'].includes(operation)){
           const b=await readBody(req);
           const t=managed(b);
           if(!t||b.organisationId!==t.postgresLink.organisationId||!t.postgresNamespace?.endsWith(':managed-v2')||t.recurrenceOccurrence)return json(res,404,{error:'Recurring task template not found'});
@@ -599,6 +610,16 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             if(!result)return json(res,409,{error:'Recurrence already exists or template is no longer eligible'});
             engine.emit('event',{type:'task',taskId:t.id});
             return json(res,200,{result});
+          }
+          if(operation==='closeFailedOccurrence'){
+            if(!rule||!canonicalUuid(b.occurrenceId))return json(res,400,{error:'Choose an existing occurrence'});
+            if(activePreviewTasks.has(b.occurrenceId))return json(res,409,{error:'Wait for the local worker to exit before closing this occurrence'});
+            const closed=await preview.dispatch(operation,{organisationId,recurrenceId:rule.id,id:b.occurrenceId});
+            if(!closed)return json(res,409,{error:'Only failed, interrupted or cancelled occurrences without pending work can be closed'});
+            const occurrenceTask=managed({taskId:b.occurrenceId});
+            if(occurrenceTask)await projectTask(occurrenceTask);
+            engine.emit('event',{type:'task',taskId:t.id});
+            return json(res,200,{result:closed});
           }
           if(!rule||typeof b.enabled!=='boolean')return json(res,400,{error:'Choose an existing recurrence and explicit enabled state'});
           if(b.enabled){
@@ -683,7 +704,10 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
               await projectTask(linked);
               return json(res,200,{result});
             }
-            return json(res,200,{result:await preview.dispatch(operation,b)});
+            // Keep the diagnostic endpoint separate from the server-owned
+            // attempt completion envelope and renewal interval.
+            const { evidence, leaseMs, ...input }=b;
+            return json(res,200,{result:await preview.dispatch(operation,input)});
           }
           catch(e){ return json(res,e.status||400,{error:'Preview operation failed'}); }
         }
@@ -1207,7 +1231,18 @@ export async function main(links = []) {
     if (links.length) { console.log('\nOpen it from another device on your network with:'); for (const l of links) console.log('  ' + l); console.log('Keep these links private: anyone who has one can run commands as you.\n'); }
     console.log('Connected:', engine.available.map((p) => `${p.id} (${p.method})`).join(', ') || 'nothing yet');
   });
-  const bye = () => { store.flush(); engine.memory.flush(); process.exit(0); };
+  let exiting=false;
+  const bye = async () => {
+    if(exiting)return;
+    exiting=true;
+    if(server.stopManagedExecutions){
+      let timer;
+      try{
+        await Promise.race([server.stopManagedExecutions(),new Promise(resolve=>{timer=setTimeout(resolve,3000);})]);
+      }finally{clearTimeout(timer);}
+    }
+    store.flush();engine.memory.flush();process.exit(0);
+  };
   process.on('SIGINT', bye); process.on('SIGTERM', bye);
 }
 

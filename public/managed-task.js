@@ -51,7 +51,20 @@ export function managedTaskPanel({h,api,onChange}) {
    rule?h('p',{class:'hint'},rule.enabled?'Next due: '+local(rule.next_due_at,rule.timezone):'Enabling starts at the next future occurrence.'):null,
    rule?.last_skipped_through?h('p',{class:'hint'},'Skipped through: '+local(rule.last_skipped_through,rule.timezone)):null,
    rule?h('p',{class:'hint'},'Pausing cancels unpublished reservations and prevents new ones. Already published tasks remain on the board; cancel their queued execution separately.'):null,
-   ...(recurrence?.occurrences||[]).slice(0,20).map(o=>h('p',{},local(o.due_at,rule.timezone)+' · '+o.state+(o.task_status?' · task '+o.task_status:'')+(o.schedule_state?' · schedule '+o.schedule_state:''),o.boardId?h('a',{href:'/#/task/'+encodeURIComponent(o.boardId),style:'margin-left:8px'},'Open occurrence'):null)));
+   ...(recurrence?.occurrences||[]).slice(0,20).map(o=>{
+    const row=h('p',{},local(o.due_at,rule.timezone)+' · '+(o.closed_without_verification_at?'Closed without verification':o.state)
+     +(o.task_status?' · task '+o.task_status:'')+(o.schedule_state?' · schedule '+o.schedule_state:''),
+     o.boardId?h('a',{href:'/#/task/'+encodeURIComponent(o.boardId),style:'margin-left:8px'},'Open occurrence'):null);
+    if(o.can_close_failure){
+     const close=h('button',{class:'btn',disabled:busy||!loaded},'Close failed occurrence');
+     close.onclick=()=>{
+      if(!confirm('Have you reviewed the workspace and external effects? Closing keeps the history, prevents retries of this occurrence, and allows future occurrences when the rule is enabled.'))return;
+      act(async()=>{await post('closeFailedOccurrence',{...context(),occurrenceId:o.id});});
+     };
+     row.append(' ',close);
+    }
+    return row;
+   }));
  };
  const activeSchedule=()=>state?.schedules?.find(s=>['queued','leased'].includes(s.state));
  const interrupted=()=>!activeSchedule()&&state?.schedules?.[0]?.state==='interrupted';
@@ -60,7 +73,7 @@ export function managedTaskPanel({h,api,onChange}) {
  const retryReview=()=>retryNeedsReview()?{attemptId:failedAttempt()?state.attempts[0].id:null,scheduleId:interrupted()?state.schedules[0].id:null}:null;
  const failureLabels={auth:'The provider could not authenticate. Check Connections and sign in again.',limit:'The provider reported a usage or quota limit. Check available quota before retrying.',stuck:'The provider stopped responding. Inspect the worker before retrying.',transient:'The provider connection failed. Check connectivity before retrying.',other:'The provider stopped with an error. Inspect the agent log.',unknown:'Execution stopped with an unclassified error. Inspect the agent log.'};
  const canAccept=()=>loaded&&!busy&&!!rationale.value.trim()&&(!state?.delegation||state.delegation.verified)&&(!state?.task?.artifact_contract||state.evidence.some(e=>e.attempt_id===state.attempts[0]?.id&&e.kind==='independent-artifact'&&e.payload.accepted));
- const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress or awaiting lease recovery',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
+ const states={pending:'Preparing database record',todo:'Ready to execute',running:'Execution in progress',blocked:'Awaiting independent review',done:'Independently verified',failed:'Retry limit reached'};
  const post=async(op,body)=>(await api('/api/preview/'+op,'POST',body)).result;
  const context=()=>task.postgresLink;
  const safeState=()=>state?.task?.status||task?.postgresStatus||'pending';
@@ -76,7 +89,7 @@ export function managedTaskPanel({h,api,onChange}) {
   const waiting=(state?.dependencies||[]).filter(d=>d.status!=='done');
   const queued=activeSchedule();
   const delegated=state?.delegation;
-  status.textContent=error||(!linked?'Enable database management to use verified execution. Activate prerequisites and subtasks first.':queued&&pg==='todo'?'Execution scheduled':waiting.length&&pg==='todo'?'Waiting for verified prerequisites':states[pg]||'Unknown status');
+  status.textContent=error||(!linked?'Enable database management to use verified execution. Activate prerequisites and subtasks first.':queued&&pg==='todo'?'Execution scheduled':waiting.length&&pg==='todo'?'Waiting for verified prerequisites':pg==='running'&&state?.lease?.expired?'Execution interrupted; awaiting reconciliation':states[pg]||'Unknown status');
   activate.hidden=linked;activate.disabled=busy;
   refresh.hidden=!linked;refresh.disabled=busy;
   workerLabel.hidden=!linked||pg!=='todo'||!!queued;

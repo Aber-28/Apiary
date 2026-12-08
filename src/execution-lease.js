@@ -50,5 +50,5 @@ export function watchExecutionLease({ startedAt, leaseMs, renew }) {
   }
 
   schedule();
-  return { signal: controller.signal, check, close };
+  return { signal: controller.signal, check, close, cancel: lose };
 }

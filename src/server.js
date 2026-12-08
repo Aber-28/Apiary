@@ -504,7 +504,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         // Stamp the files with the version, so a proxy or browser that keeps old copies fetches the new ones after an update.
         const ext = path.extname(file);
         if (ext === '.html') body = Buffer.from(body.toString('utf8').replace(/(href|src)="\/(style|themes|theme|app|login)\.(css|js)"/g, `$1="/$2.$3?v=${VERSION}"`));
-        else if (path.basename(file) === 'app.js') body = Buffer.from(body.toString('utf8').replace("from './map.js'", `from './map.js?v=${VERSION}'`));
+        // Every module app.js imports gets the stamp too: a proxy that ignores no-cache (Beta 1 D-6, Cloudflare) kept an old managed-task.js.
+        else if (path.basename(file) === 'app.js') body = Buffer.from(body.toString('utf8').replace(/from '\.\/([\w-]+\.js)'/g, `from './$1?v=${VERSION}'`));
         res.writeHead(200, headers);
         return res.end(body);
       }

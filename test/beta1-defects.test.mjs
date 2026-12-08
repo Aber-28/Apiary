@@ -47,4 +47,11 @@ await check('D-4: a sub-agent is not labelled as the project lead', async () => 
   await engine.remove(p.id);
 });
 
+await check('D-6: every module app.js imports is stamped with the version', async () => {
+  const body = await fetch(t.base + '/app.js').then((r) => r.text());
+  const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+  for (const m of ['state.js', 'managed-task.js', 'map.js', 'needs.js', 'depgraph.js']) assert.ok(body.includes(`from './${m}?v=${version}'`), m);
+  assert.ok(!/from '\.\/[\w-]+\.js'/.test(body));
+});
+
 console.log('beta1 defect checks passed'); t.done();

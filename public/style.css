@@ -701,5 +701,6 @@ label.f{gap:3px;margin-bottom:9px}
 [aria-label="PostgreSQL execution"][hidden], [aria-label="PostgreSQL execution"] [hidden], .task-main > [hidden] { display: none !important; }
 
 /* Logo */
-.brand-logo{width:32px;height:32px;flex:none;object-fit:contain}
+.brand{justify-content:center;padding:4px 0}
+.brand-logo{width:96px;height:96px;flex:none;object-fit:contain}
 .wiz-logo{display:block;width:120px;height:120px;margin:0 0 8px}

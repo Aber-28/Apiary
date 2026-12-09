@@ -47,13 +47,17 @@ await check('D-4: a sub-agent is not labelled as the project lead', async () => 
   await engine.remove(p.id);
 });
 
-await check('D-6: every module app.js imports is stamped with the version', async () => {
+await check('D-6: every module app.js imports is stamped with the version and a fingerprint, so an interface change without a version bump still reaches the browser', async () => {
   const body = await fetch(t.base + '/app.js').then((r) => r.text());
   const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-  for (const m of ['state.js', 'managed-task.js', 'map.js', 'needs.js', 'depgraph.js']) assert.ok(body.includes(`from './${m}?v=${version}'`), m);
+  const stamp = body.match(/from '\.\/state\.js\?v=([^']+)'/)?.[1] || '';
+  assert.ok(stamp.startsWith(`${version}-`) && /-[0-9a-f]{10}$/.test(stamp), 'the stamp is the version plus a fingerprint of the files');
+  for (const m of ['state.js', 'managed-task.js', 'map.js', 'needs.js', 'depgraph.js']) assert.ok(body.includes(`from './${m}?v=${stamp}'`), m);
   assert.ok(!/from '\.\/[\w-]+\.js'/.test(body));
   const preview = await fetch(t.base + '/preview.html').then((r) => r.text());
-  assert.ok(preview.includes(`src="/preview.js?v=${version}"`));
+  assert.ok(preview.includes(`src="/preview.js?v=${stamp}"`));
+  const home = await fetch(t.base + '/login').then((r) => r.text());
+  assert.ok(home.includes(`href="/style.css?v=${stamp}"`), 'the sign-in page uses the same stamp');
 });
 
 await check('D-7: managed runs from the page start in the background and are followed through status', () => {

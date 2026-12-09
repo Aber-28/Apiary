@@ -9,7 +9,7 @@ import * as gmail from './gmail.js';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, statSync, existsSync, readdirSync } from 'node:fs';
 import { CONNECTION_IDS } from './connections.js';
 import { github } from './github.js';
 import { localRepos, inspect as inspectRepo } from './repomap.js';
@@ -36,8 +36,16 @@ import { createReadStream } from 'node:fs';
 const gmailPending = new Map();
 import { EVERY } from './limits.js';
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+// The address stamp for the page's style and script files: the version plus a short fingerprint of the files themselves.
+// A change to the interface without a version bump still gets a new address, so browsers and Cloudflare cannot keep showing the old look.
+const ASSET_STAMP = (() => {
+  const h = createHash('sha256');
+  const walk = (dir) => { for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (/\.(html|css|js)$/.test(e.name)) { h.update(e.name); h.update(readFileSync(f)); } } };
+  try { walk(fileURLToPath(new URL('../public/', import.meta.url))); } catch { return VERSION; }
+  return `${VERSION}-${h.digest('hex').slice(0, 10)}`;
+})();
 
 // ---- "What is new" shown after an update ----
 function changelogEntries() {
@@ -343,7 +351,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
 
   // Sent on every answer: stops framing, content sniffing, outside scripts and referrer leaks.
   const SECURITY_HEADERS = {
-    'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
     'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin',
     'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
@@ -379,7 +387,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   };
 
   // what can be reached before signing in
-  const OPEN = new Set(['/login', '/login.js', '/login.css', '/theme.js', '/style.css', '/themes.css', '/api/login']);
+  // The sign-in page also shows the logo, browser-tab icons and the bundled fonts before anyone is signed in.
+  const OPEN = new Set(['/login', '/login.js', '/login.css', '/theme.js', '/style.css', '/themes.css', '/api/login', '/brand/logo-512.webp', '/brand/icon-32.png', '/brand/icon-192.png', '/brand/apple-touch-icon.png', '/fonts/inter-latin-wght-normal.woff2', '/fonts/inter-latin-ext-wght-normal.woff2', '/fonts/jetbrains-mono-latin-wght-normal.woff2']);
   const secure = (req) => PREVIEW_ACCESS ? previewSecure(PREVIEW_ACCESS,req) : req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
   const ipOf = (req) => req.socket.remoteAddress || '?';
 
@@ -504,11 +513,11 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         if (!file.startsWith(PUBLIC + path.sep)) return json(res, 403, { error: 'Forbidden' });
         let body; try { body = readFileSync(file); } catch { return json(res, 404, { error: 'Not found' }); }
         const headers = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache' };
-        // Stamp the files with the version, so a proxy or browser that keeps old copies fetches the new ones after an update.
+        // Stamp the files with the version and a fingerprint of their content, so a proxy or browser that keeps old copies fetches the new ones after any change.
         const ext = path.extname(file);
-        if (ext === '.html') body = Buffer.from(body.toString('utf8').replace(/(href|src)="\/(style|themes|theme|app|login|preview)\.(css|js)"/g, `$1="/$2.$3?v=${VERSION}"`));
+        if (ext === '.html') body = Buffer.from(body.toString('utf8').replace(/(href|src)="\/(style|themes|theme|app|login|preview)\.(css|js)"/g, `$1="/$2.$3?v=${ASSET_STAMP}"`));
         // Every module app.js imports gets the stamp too: a proxy that ignores no-cache (Beta 1 D-6, Cloudflare) kept an old managed-task.js.
-        else if (path.basename(file) === 'app.js') body = Buffer.from(body.toString('utf8').replace(/from '\.\/([\w-]+\.js)'/g, `from './$1?v=${VERSION}'`));
+        else if (path.basename(file) === 'app.js') body = Buffer.from(body.toString('utf8').replace(/from '\.\/([\w-]+\.js)'/g, `from './$1?v=${ASSET_STAMP}'`));
         res.writeHead(200, headers);
         return res.end(body);
       }

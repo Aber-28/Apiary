@@ -1,3 +1,7 @@
+/* Fonts ship with Apiary (SIL Open Font License, see /fonts), so nothing is fetched from Google and the look works offline. */
+@font-face{font-family:Inter;font-style:normal;font-display:swap;font-weight:100 900;src:url(/fonts/inter-latin-wght-normal.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
+@font-face{font-family:Inter;font-style:normal;font-display:swap;font-weight:100 900;src:url(/fonts/inter-latin-ext-wght-normal.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
+@font-face{font-family:"JetBrains Mono";font-style:normal;font-display:swap;font-weight:100 800;src:url(/fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2")}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 .dark{--bg:#0e1116;--surface:#151a22;--surface2:#1c232d;--line:#28303c;--text:#e8ebf1;--muted:#9aa4b2;--accent:#f5b83d;--on-accent:#1a1405;--accent-text:#f5b83d;--accent-soft:rgba(245,184,61,.14);--ok:#4cc38a;--ok-text:#6fdba5;--ok-soft:rgba(76,195,138,.14);--info:#6ea8fe;--info-text:#8bbcff;--info-soft:rgba(110,168,254,.14);--err:#f58a90;--err-soft:rgba(245,138,144,.12);--user:#222c3e;--hover:rgba(255,255,255,.06)}
@@ -661,41 +665,208 @@ details.col>summary h3{justify-content:flex-start;text-align:left;gap:6px}detail
 .task-side ul{padding-left:16px;margin:4px 0}
 .task-more>summary{font-size:12px;margin-bottom:6px}
 
-/* ---- Compact look: smaller text, buttons, boxes and gaps, so more fits on the screen ---- */
-body{font-size:12.5px;line-height:1.42}
-.side{flex-basis:220px;padding:12px 8px;gap:12px}
-.brand{font-size:14px}
-.view{padding:14px 16px}
-h1{font-size:17px;margin:0 0 2px}h2{font-size:13px;margin:0 0 8px}
-.btn{min-height:30px;padding:0 11px;gap:6px;border-radius:8px;font-size:12px;font-weight:600}
-.btn.big{min-height:34px}
-.btn.primary.big{padding:0 14px}
-.icon-btn{width:24px;height:24px;font-size:12px;border-radius:6px}
-.nav-group>button{min-height:32px;gap:8px;padding:0 8px;border-radius:8px;font-size:12.5px}
-.nav-item{min-height:28px;padding:0 10px;font-size:12px;border-radius:6px}
-.nav-group.nested>button{min-height:28px}
-.card{padding:12px 14px;border-radius:10px}
-.card+.card{margin-top:10px}
-input[type=text],input[type=password],input[type=number],input[type=time],input[type=date],input[type=datetime-local],textarea,select{min-height:30px;padding:4px 9px;border-radius:8px;font-size:12.5px}
-textarea{min-height:0}
-label.f{gap:3px;margin-bottom:9px}
-.seg{border-radius:8px}.seg button{min-height:28px;padding:0 11px;font-size:12px}
-.pill{height:20px;padding:0 8px;font-size:10.5px}
-.chip{font-size:10.5px;padding:0 7px}
-.hint{font-size:11.5px}
-.cmd{padding:5px 6px 5px 10px;border-radius:8px;font-size:11.5px}
-.kv{gap:6px}
-.msg{padding:8px 12px;border-radius:10px;max-width:720px}
-.choice{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin-bottom:9px}
-.choice button{padding:7px 9px;border-radius:8px;gap:1px}
-.tbl th{padding:5px 8px}.tbl td{padding:5px 8px}
-.wizard{padding:18px 12px}
-.wiz-card{padding:10px 12px}
-.wiz-actions{margin-top:10px}
-.badge{min-width:17px;height:17px;font-size:10px}
-.chat-head h1{font-size:14px}
-.who{padding:5px 10px;margin:5px 0}
-.wiz-card{margin-bottom:10px}
+/* ---- Compact spacing (Appearance → Spacing → Compact): smaller text, buttons, boxes and gaps, so more fits on the screen ---- */
+html[data-density=compact] body{font-size:12.5px;line-height:1.42}
+html[data-density=compact] .side{flex-basis:220px;padding:12px 8px;gap:12px}
+html[data-density=compact] .brand{font-size:14px}
+html[data-density=compact] .view{padding:14px 16px}
+html[data-density=compact] h1{font-size:17px;margin:0 0 2px}html[data-density=compact] h2{font-size:13px;margin:0 0 8px}
+html[data-density=compact] .btn{min-height:30px;padding:0 11px;gap:6px;border-radius:8px;font-size:12px;font-weight:600}
+html[data-density=compact] .btn.big{min-height:34px}
+html[data-density=compact] .btn.primary.big{padding:0 14px}
+html[data-density=compact] .icon-btn{width:24px;height:24px;font-size:12px;border-radius:6px}
+html[data-density=compact] .nav-group>button{min-height:32px;gap:8px;padding:0 8px;border-radius:8px;font-size:12.5px}
+html[data-density=compact] .nav-item{min-height:28px;padding:0 10px;font-size:12px;border-radius:6px}
+html[data-density=compact] .nav-group.nested>button{min-height:28px}
+html[data-density=compact] .card{padding:12px 14px;border-radius:10px}
+html[data-density=compact] .card+.card{margin-top:10px}
+html[data-density=compact] input[type=text],html[data-density=compact] input[type=password],html[data-density=compact] input[type=number],html[data-density=compact] input[type=time],html[data-density=compact] input[type=date],html[data-density=compact] input[type=datetime-local],html[data-density=compact] textarea,html[data-density=compact] select{min-height:30px;padding:4px 9px;border-radius:8px;font-size:12.5px}
+html[data-density=compact] textarea{min-height:0}
+html[data-density=compact] label.f{gap:3px;margin-bottom:9px}
+html[data-density=compact] .seg{border-radius:8px}html[data-density=compact] .seg button{min-height:28px;padding:0 11px;font-size:12px}
+html[data-density=compact] .pill{height:20px;padding:0 8px;font-size:10.5px}
+html[data-density=compact] .chip{font-size:10.5px;padding:0 7px}
+html[data-density=compact] .hint{font-size:11.5px}
+html[data-density=compact] .cmd{padding:5px 6px 5px 10px;border-radius:8px;font-size:11.5px}
+html[data-density=compact] .kv{gap:6px}
+html[data-density=compact] .msg{padding:8px 12px;border-radius:10px;max-width:720px}
+html[data-density=compact] .choice{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px;margin-bottom:9px}
+html[data-density=compact] .choice button{padding:7px 9px;border-radius:8px;gap:1px}
+html[data-density=compact] .tbl th{padding:5px 8px}html[data-density=compact] .tbl td{padding:5px 8px}
+html[data-density=compact] .wizard{padding:18px 12px}
+html[data-density=compact] .wiz-card{padding:10px 12px}
+html[data-density=compact] .wiz-actions{margin-top:10px}
+html[data-density=compact] .badge{min-width:17px;height:17px;font-size:10px}
+html[data-density=compact] .chat-head h1{font-size:14px}
+html[data-density=compact] .who{padding:5px 10px;margin:5px 0}
+html[data-density=compact] .wiz-card{margin-bottom:10px}
 
 /* Managed task controls must not override the HTML hidden attribute with flex display. */
 [aria-label="PostgreSQL execution"][hidden], [aria-label="PostgreSQL execution"] [hidden], .task-main > [hidden] { display: none !important; }
+
+/* Logo */
+.brand{justify-content:center;padding:4px 0}
+.brand-logo{width:96px;height:96px;flex:none;object-fit:contain}
+.wiz-logo{display:block;width:120px;height:120px;margin:0 0 8px}
+
+/* ======================================================================
+   Refresh: comfortable text sizes, a calmer top bar and menu, icons, and gentle motion
+   ====================================================================== */
+
+/* ---- Comfortable spacing (the default): 14px text, clearer headings ---- */
+html[data-density=comfortable] body{font-size:14px;line-height:1.5}
+html[data-density=comfortable] h1{font-size:23px;font-weight:700;letter-spacing:-.02em;margin:0 0 4px}
+html[data-density=comfortable] h2{font-size:15.5px;margin:0 0 10px}
+html[data-density=comfortable] .sub-title{font-size:14px;margin:0 0 18px}
+html[data-density=comfortable] .hint{font-size:13px}
+html[data-density=comfortable] .pill{height:22px;font-size:11.5px}
+html[data-density=comfortable] .chip{font-size:11.5px}
+html[data-density=comfortable] .badge{min-width:19px;height:19px;font-size:11px}
+html[data-density=comfortable] .btn{min-height:36px;padding:0 14px;gap:7px;border-radius:10px;font-size:13.5px;font-weight:600}
+html[data-density=comfortable] .side{flex-basis:248px;padding:16px 12px;gap:14px}
+html[data-density=comfortable] .nav-group>button{min-height:38px;gap:10px;padding:0 10px;font-size:14px}
+html[data-density=comfortable] .nav-item{min-height:34px;padding:0 10px;font-size:13.5px}
+html[data-density=comfortable] .nav-group.nested>button{min-height:34px;font-size:13.5px}
+html[data-density=comfortable] .card{padding:18px 20px;border-radius:14px}
+html[data-density=comfortable] .view{padding:20px 24px}
+html[data-density=comfortable] .tbl th{padding:9px 12px;font-size:12px}html[data-density=comfortable] .tbl td{padding:9px 12px}
+html[data-density=comfortable] input[type=text],html[data-density=comfortable] input[type=password],html[data-density=comfortable] input[type=number],html[data-density=comfortable] input[type=time],html[data-density=comfortable] input[type=date],html[data-density=comfortable] input[type=datetime-local],html[data-density=comfortable] textarea,html[data-density=comfortable] select{min-height:36px;padding:6px 11px;border-radius:10px;font-size:14px}
+html[data-density=comfortable] textarea{min-height:0}
+html[data-density=comfortable] .seg button{min-height:34px;padding:0 14px;font-size:13.5px}
+html[data-density=comfortable] .msg{font-size:14px}
+html[data-density=comfortable] .dash-k small,html[data-density=comfortable] .dash-k span{font-size:13px}
+html[data-density=comfortable] .dash-pan h3{font-size:15px}
+.seg button[aria-checked=true]{background:var(--accent-soft);color:var(--accent-text)}
+
+/* ---- Icons next to headings ---- */
+.ico-h{display:flex;align-items:center;gap:8px;margin:0}.ico-h svg{color:var(--accent-text);flex:none}
+.dash-pan h3.ico-h{margin:0 0 10px}
+.dash-k{position:relative}
+.dash-ico{position:absolute;top:12px;right:12px;display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--accent-soft);color:var(--accent-text)}
+.dash-k.warn .dash-ico{background:var(--accent);color:var(--on-accent)}
+.col h3{display:flex;align-items:center;gap:6px}.col h3 svg{flex:none;opacity:.85}
+.btn svg{flex:none}
+.btn.icon-only{padding:0;width:36px;justify-content:center}html[data-density=compact] .btn.icon-only{width:30px}
+
+/* ---- Sidebar ---- */
+.side-nav{display:flex;flex-direction:column;gap:2px}
+.nav-daily{display:flex;flex-direction:column;gap:2px}
+.nav-daily .nav-item{gap:12px;font-weight:600;color:var(--text)}
+.nav-daily .nav-item svg{color:var(--muted);flex:none;transition:color .15s}
+.nav-daily .nav-item[aria-current=page] svg{color:var(--accent-text)}
+.nav-sep{height:1px;background:var(--line);margin:8px 6px}
+.nav-item,.nav-group>button{transition:background-color .15s,color .15s}
+.nav-item[aria-current=page]{position:relative}
+.nav-item[aria-current=page]::before{content:"";position:absolute;left:-12px;top:7px;bottom:7px;width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
+.sub .nav-item[aria-current=page]::before{display:none}
+.side .conn-box{margin-top:auto;padding:10px 12px;gap:4px;border-radius:12px}
+.side .conn-box h4{margin-bottom:2px}
+.side .conn-row{display:flex;align-items:center;gap:8px;padding:4px 6px;margin:0 -6px;border-radius:8px;color:inherit;text-decoration:none;font-size:12.5px}
+.side .conn-row:hover{background:var(--hover)}
+.side .conn-row small{margin-left:auto;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px}
+.side-foot .coffee svg{flex:none}
+
+/* ---- Warning strip under the top bar ---- */
+.banner-slot:empty{display:none}
+.signin-nag{display:flex;align-items:center;gap:10px;margin:0;padding:9px 24px;border-radius:0;border-bottom:1px solid var(--line);background:var(--err-soft);color:var(--err);font-size:13px;font-weight:500;text-decoration:none}
+.signin-nag svg{flex:none}.signin-nag .nag-go{margin-left:auto;font-weight:700;white-space:nowrap}
+.signin-nag:hover .nag-go{text-decoration:underline}
+@media (max-width:600px){.signin-nag{padding:8px 14px;font-size:12.5px;flex-wrap:wrap}.signin-nag .nag-go{margin-left:26px}}
+
+/* ---- Top bar ---- */
+.top{gap:12px}
+.crumbs{flex:0 0 0;min-width:0}
+.gsearch{flex:1 1 360px;max-width:480px;margin-right:auto}
+.gsearch input{min-height:38px;padding:8px 12px 8px 36px!important;font-size:13.5px!important;border-radius:10px!important;background:var(--surface2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238a93a6' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='M21 21l-4.35-4.35'/%3E%3C/svg%3E") no-repeat 12px center!important;transition:border-color .15s,box-shadow .15s}
+.gsearch input:focus{outline:none;border-color:var(--accent)!important;box-shadow:0 0 0 3px var(--accent-soft)}
+.gs-kbd{position:absolute;right:10px;top:50%;transform:translateY(-50%);pointer-events:none}
+.gsearch input:focus~.gs-kbd,.gsearch input:not(:placeholder-shown)~.gs-kbd{opacity:0}
+kbd{display:inline-block;padding:1px 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;background:var(--surface);color:var(--muted);font:600 11px/1.5 Inter,system-ui,sans-serif}
+.icon-btn{width:38px!important;height:38px!important;border-radius:10px!important;color:var(--muted);transition:background-color .15s,color .15s}
+.icon-btn:hover{color:var(--text)}
+.icon-btn svg{width:19px;height:19px}
+.srv,.helpbox{position:relative}
+.srv-btn{display:inline-flex;align-items:center;gap:8px;height:38px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--text);font:inherit;font-size:13px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background-color .15s,border-color .15s}
+.srv-btn:hover,.srv-btn[aria-expanded=true]{background:var(--hover);border-color:var(--accent)}
+.srv-btn b{color:var(--muted);font-variant-numeric:tabular-nums}
+.srv[data-tone=warn] .srv-btn b{color:#b8741a}.srv[data-tone=err] .srv-btn b{color:var(--err)}
+.srv[data-tone=err] .srv-btn{border-color:var(--err)}
+.pop{position:absolute;right:0;top:calc(100% + 8px);z-index:60;min-width:220px;padding:8px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);box-shadow:0 14px 40px rgba(0,0,0,.22);transform-origin:top right}
+.pop[hidden]{display:none}
+.srvmenu .sys{display:grid;grid-template-columns:1fr;gap:6px;font-size:13px;padding:4px 6px}
+.srvmenu .sys .m{width:auto;display:flex;justify-content:space-between;gap:16px}.srvmenu .sys .m b{width:auto}
+.srvmenu .sys .m.net{width:auto}
+.helpmenu{display:flex;flex-direction:column;min-width:240px}
+.helpmenu a{display:block;margin:0;padding:9px 10px;border-radius:8px;color:var(--text);font-size:13.5px;font-weight:500;text-decoration:none}
+.helpmenu a:hover{background:var(--hover)}
+.helpmenu .doc-top{display:block!important;margin-left:0}
+.helpmenu .hint{margin:6px 10px 2px;font-size:12px}
+.helpmenu a[hidden]{display:none}
+.wip-btn{height:38px}
+.wip-links{display:flex;gap:14px;margin:8px 4px 2px}
+.wip-more{color:var(--accent-text);font-size:12.5px;font-weight:600;text-decoration:none}.wip-more:hover{text-decoration:underline}
+@media (max-width:1100px){.srv-l{display:none}}
+@media (max-width:900px){.gs-kbd{display:none}.gsearch{flex:1 1 200px;margin-right:0}.gsearch input{padding:8px 12px 8px 36px!important}}
+@media (max-width:600px){.gsearch{flex:0 0 auto}.crumbs{flex:1 1 0}.gsearch input{padding:0!important;background-position:center!important}.gsearch input:focus{padding:0 14px!important;background-image:none!important}}
+@media (max-width:600px){.srv{display:none}}
+
+/* ---- "⋯" menu ---- */
+.more-wrap{position:relative;display:inline-flex}
+.more-wrap .more-menu{display:none;min-width:200px;padding:6px}
+.more-wrap.open .more-menu{display:flex;flex-direction:column}
+.more-menu button{display:flex;align-items:center;gap:10px;width:100%;min-height:36px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;font-weight:500;text-align:left}
+.more-menu button:hover,.more-menu button:focus-visible{background:var(--hover)}
+.more-menu button.danger{color:var(--err)}.more-menu button.danger:hover{background:var(--err-soft)}
+
+/* ---- Empty pages: a faded logo above the words ---- */
+.card.empty::before{content:"";display:block;width:56px;height:56px;margin:0 auto 12px;background:url(/brand/logo-256.webp) center/contain no-repeat;opacity:.55;filter:grayscale(.35)}
+
+/* ======================= Motion ======================= */
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes pop{from{opacity:0;transform:scale(.96) translateY(-4px)}to{opacity:1;transform:none}}
+@keyframes drop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+@keyframes grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes zoom{from{opacity:0;transform:scale(.97) translateY(10px)}to{opacity:1;transform:none}}
+/* a page slides in gently when you open it */
+.view.enter>*{animation:rise .32s cubic-bezier(.2,.7,.3,1) both}
+.view.enter>*:nth-child(2){animation-delay:.03s}.view.enter>*:nth-child(3){animation-delay:.06s}.view.enter>*:nth-child(4){animation-delay:.09s}.view.enter>*:nth-child(5){animation-delay:.12s}.view.enter>*:nth-child(n+6){animation-delay:.15s}
+.view.enter .dash-k{animation:rise .35s cubic-bezier(.2,.7,.3,1) both}
+.view.enter .dash-k:nth-child(2){animation-delay:.05s}.view.enter .dash-k:nth-child(3){animation-delay:.1s}.view.enter .dash-k:nth-child(4){animation-delay:.15s}
+.dash-col i{transform-origin:bottom;animation:grow .6s cubic-bezier(.2,.7,.3,1) both}
+.dash-col:nth-child(n+5) i{animation-delay:.05s}.dash-col:nth-child(n+9) i{animation-delay:.1s}.dash-col:nth-child(n+13) i{animation-delay:.15s}
+.dash-pan .bar i{transition:width .6s cubic-bezier(.2,.7,.3,1)}
+/* menu folders open smoothly */
+.nav-group.opening>.sub{animation:drop .2s ease-out both}
+/* pop-ups and menus */
+.pop:not([hidden]),.more-wrap.open .more-menu,#thememenu,.wipmenu:not([hidden]),.gres:not([hidden]){animation:pop .16s ease-out both}
+dialog[open]{animation:zoom .2s cubic-bezier(.2,.7,.3,1) both}
+dialog[open]::backdrop{animation:fade .2s ease-out both}
+/* cards you can click lift a little */
+.dash-k,.dash-row,.themegrid button,.col .tcard,.card.click{transition:transform .15s ease,box-shadow .15s ease,border-color .15s,background-color .15s}
+.dash-k:hover,.themegrid button:hover{transform:translateY(-2px);box-shadow:0 8px 22px rgba(0,0,0,.08)}
+/* buttons press in */
+.btn{transition:background-color .15s,border-color .15s,color .15s,transform .08s,box-shadow .15s}
+.btn:active:not(:disabled){transform:scale(.97)}
+.btn.primary:hover{box-shadow:0 4px 14px var(--accent-soft)}
+/* notices slide up */
+.toast{transition:opacity .2s,transform .25s cubic-bezier(.2,.7,.3,1);transform:translate(-50%,12px)}
+.toast.show{transform:translate(-50%,0)}
+.wip-n{animation:pop .25s ease-out both}
+/* the system setting for less motion turns all of this off */
+@media (prefers-reduced-motion:reduce){
+ .view.enter>*,.view.enter .dash-k,.dash-col i,.nav-group.opening>.sub,.pop,.more-menu,#thememenu,.wipmenu,.gres,dialog[open],dialog[open]::backdrop,.wip-n{animation:none!important}
+ .dash-k:hover,.themegrid button:hover,.btn:active:not(:disabled){transform:none}
+ .toast,.toast.show{transform:translateX(-50%);transition:opacity .2s}
+}
+/* page actions stay on one row, top right */
+.head-row>.dash-actions{flex:0 0 auto;flex-wrap:nowrap}
+.dash-actions select{width:auto!important;min-width:0}
+@media (max-width:700px){.head-row>.dash-actions{flex-wrap:wrap}}
+html[data-density=comfortable] .board{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+html[data-density=comfortable] .chat-head h1{font-size:17px;margin:0}
+.more-wrap .more-menu{left:0;right:auto;transform-origin:top left}
+.head-row .more-wrap .more-menu,.dlg-actions .more-wrap .more-menu{left:auto;right:0;transform-origin:top right}
+@media (max-width:900px){.side{z-index:50}}
+@media (max-width:760px){html[data-density=comfortable] h1{font-size:20px}html[data-density=comfortable] .view{padding:14px}}
+.brief-off{display:flex;align-items:center;gap:6px;margin:0 0 14px}.brief-off svg{color:var(--accent-text)}

@@ -46,6 +46,17 @@ function h(tag, props = {}, ...kids) {
   for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
   return el;
 }
+// Numbers on a page count up from zero the first time it opens (skipped when the system asks for less motion).
+const lessMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function countUp(root) {
+  if (lessMotion()) return;
+  for (const el of root.querySelectorAll('[data-count]')) {
+    const end = Number(el.dataset.count); if (!Number.isFinite(end) || end <= 0) continue;
+    const t0 = performance.now(), dur = Math.min(900, 300 + end * 40);
+    const step = (t) => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = String(Math.round(end * e)); if (k < 1 && el.isConnected) requestAnimationFrame(step); };
+    el.textContent = '0'; requestAnimationFrame(step);
+  }
+}
 let toastT;
 function toast(msg, err = false) {
   const t = $('#toast'); t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
@@ -146,7 +157,7 @@ function drawWip() {
     return h('li', {}, h('a', { class: 'wip-agent', href: chat, onclick: go(chat, it.agentId) }, h('span', { class: 'dot work pulse' }), h('b', {}, it.agent), it.project ? h('small', {}, ` · ${it.project}`) : null),
       it.task ? h('a', { class: 'wip-task', href: `#/task/${it.task.id}`, onclick: go(`#/task/${it.task.id}`) }, h('b', {}, it.task.code), ' ', clip(it.task.title, 48)) : h('span', { class: 'wip-task none' }, it.general ? 'Answering in the chat' : 'Working in the project chat'),
       h('small', { class: 'wip-act' }, clip(act, 70)));
-  })) : h('p', { class: 'hint', style: 'margin:6px 4px' }, 'Nobody is working right now.'), h('a', { class: 'hint', href: '#/dependencies', onclick: go('#/dependencies'), style: 'display:block;margin:8px 4px 2px' }, 'What waits for what'));
+  })) : h('p', { class: 'hint', style: 'margin:6px 4px' }, 'Nobody is working right now.'), h('div', { class: 'wip-links' }, h('a', { class: 'wip-more', href: '#/activity' }, 'See live activity'), h('a', { class: 'wip-more', href: '#/dependencies', onclick: go('#/dependencies') }, 'Dependencies')));
 }
 async function loadWip() { try { wip.items = await api('/api/work'); } catch { /* keep the last list */ } drawWip(); }
 function wipSoon() { drawWip(); if (wip.open) { clearTimeout(wip.t); wip.t = setTimeout(loadWip, 300); } }
@@ -161,6 +172,28 @@ function wipSoon() { drawWip(); if (wip.open) { clearTimeout(wip.t); wip.t = set
   document.addEventListener('click', (e) => { if (wip.open && !box.contains(e.target)) { wip.open = false; wip.pinned = false; drawWip(); } });
 }
 $('#theme').onclick = themeMenu;
+// A "⋯" button that holds the less common actions of a page, so a dangerous one like Delete is never one slip away.
+function moreMenu(label, items) {
+  const wrap = h('div', { class: 'more-wrap' });
+  const close = () => { wrap.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); };
+  const btn = h('button', { class: 'btn icon-only', type: 'button', 'aria-label': label, title: label, 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => { const o = !wrap.classList.contains('open'); wrap.classList.toggle('open', o); btn.setAttribute('aria-expanded', String(o)); if (o) menu.querySelector('button')?.focus(); } }, svg(P.more, 18, 2));
+  const menu = h('div', { class: 'pop more-menu', role: 'menu', onkeydown: (e) => { if (e.key === 'Escape') { close(); btn.focus(); } } }, items.map((it) => h('button', { type: 'button', role: 'menuitem', class: it.danger ? 'danger' : '', title: it.title || null, onclick: (e) => { close(); it.onclick(e); } }, it.icon ? svg(it.icon, 16, 2) : null, it.label)));
+  wrap.append(btn, menu);
+  return wrap;
+}
+document.addEventListener('click', (e) => { for (const w of document.querySelectorAll('.more-wrap.open')) if (!w.contains(e.target)) { w.classList.remove('open'); w.querySelector('button').setAttribute('aria-expanded', 'false'); } });
+// Small pop-up panels in the top bar (Help, Server): click to open, click outside or press Escape to close.
+function popover(boxSel, btnSel, menuSel) {
+  const box = $(boxSel), btn = $(btnSel), menu = $(menuSel); if (!box) return () => {};
+  const set = (open) => { menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
+  btn.addEventListener('click', () => set(menu.hidden));
+  document.addEventListener('click', (e) => { if (!menu.hidden && !box.contains(e.target)) set(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { set(false); btn.focus(); } });
+  menu.addEventListener('click', (e) => { if (e.target.closest('a')) set(false); });
+  return () => set(false);
+}
+const closeHelp = popover('#helpbox', '#help', '#helpmenu'), closeSrv = popover('#srvbox', '#srv', '#srvmenu');
+addEventListener('hashchange', () => { closeHelp(); closeSrv(); if (wip.open) { wip.open = false; wip.pinned = false; drawWip(); } });
 $('#menu').onclick = () => $('#side').classList.toggle('open');
 // tapping outside the open menu (or pressing Escape) closes it
 // A tap inside the menu never closes it. The path is read from the event itself, because tapping a folder redraws the menu and the tapped button is no longer in the page by the time this runs.
@@ -185,8 +218,11 @@ const P = {
   refresh: 'M23 4v6h-6 M1 20v-6h6 M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15', power: 'M18.36 6.64a9 9 0 1 1-12.73 0 M12 2v10',
   cpu: 'M4 4h16v16H4z M9 9h6v6H9z M9 1v3 M15 1v3 M9 20v3 M15 20v3 M20 9h3 M20 14h3 M1 9h3 M1 14h3', grid: 'M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z', disk: 'M22 12H2 M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z M6 16h.01 M10 16h.01',
   dot: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
+  coffee: 'M18 8h1a4 4 0 0 1 0 8h-1 M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z M6 1v3 M10 1v3 M14 1v3', more: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2 M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z', alert: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01',
+  zap: 'M13 2L3 14h9l-1 8 10-12h-9z', clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2', search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35', server: 'M2 4h20v7H2z M2 13h20v7H2z M6 7.5h.01 M6 16.5h.01',
 };
-const NAV_ICON = { '#/chat': ICON.chat, '#/projects': P.folder, '#/tasks': P.task, '#/dependencies': P.task, '#/approvals': P.ok, '#/tickets': P.buoy, '#/terminal': P.term, '#/project-templates': P.doc, '#/runbooks': P.book, '#/reports': P.bars,
+const NAV_ICON = { '#/home': ICON.home, '#/chat': ICON.chat, '#/projects': P.folder, '#/tasks': P.task, '#/dependencies': P.task, '#/approvals': P.ok, '#/tickets': P.buoy, '#/terminal': P.term, '#/project-templates': P.doc, '#/runbooks': P.book, '#/reports': P.bars,
   '#/agents': ICON.agents, '#/organisation': P.org, '#/meetings': P.cal, '#/teams': P.layers, '#/templates': P.userplus, '#/rules': P.shuffle, '#/memory': P.db, '#/repositories': P.branch,
   '#/infrastructure': ICON.infra, '#/library': P.box, '#/infrastructure/map': P.map, '#/health': P.pulse, '#/connections': P.grid, '#/usage': P.bars, '#/connections/claude': P.cpu, '#/connections/codex': P.cpu, '#/connections/github': ICON.link, '#/repomap': P.branch,
   '#/signin': P.key, '#/secrets': P.lock, '#/policy': ICON.shield, '#/access': P.shield, '#/audit': P.clip, '#/appearance': P.palette, '#/telegram': P.send, '#/backups': P.save, '#/transfer': P.down, '#/reset': P.trash, '#/updates': P.refresh, '#/startup': P.power, '#/folders': P.folder, '#/setup': P.help };
@@ -195,9 +231,11 @@ const navIco = (d) => { const e = svg(d || P.dot, 16, 1.8); e.setAttribute('clas
 
 // ---------- sidebar ----------
 const DOCS_URL = 'https://aber-28.gitbook.io/aber-28-docs/';
+// The pages used every day sit at the top of the menu, always visible, one click away.
+const DAILY = [['#/home', 'Dashboard'], ['#/chat', 'Chat'], ['#/projects', 'Projects'], ['#/tasks', 'Tasks'], ['#/approvals', 'Approvals']];
 // A menu entry is [href, label] or { id, label, items: [...] } (a folder; folders can hold folders).
 const NAV = [
-  { id: 'workspace', label: 'Workspace', icon: ICON.chat, items: [['#/chat', 'Chat'], ['#/projects', 'Projects'], ['#/tasks', 'Tasks'], ['#/dependencies', 'What waits for what'], ['#/approvals', 'Approvals'], ['#/tickets', 'Support tickets'], ['#/terminal', 'Terminal sessions'],
+  { id: 'workspace', label: 'Workspace', icon: P.layers, items: [['#/dependencies', 'Dependencies'], ['#/tickets', 'Support tickets'], ['#/terminal', 'Terminal sessions'],
     { id: 'reuse', label: 'Plan and reuse', items: [['#/project-templates', 'Project templates'], ['#/runbooks', 'Runbooks'], ['#/reports', 'Weekly report']] }] },
   { id: 'agents', label: 'Agents', icon: ICON.agents, items: [['#/agents', 'All agents'], ['#/organisation', 'Organisation'], ['#/meetings', 'Team meetings'],
     { id: 'library', label: 'Templates', items: [['#/teams', 'Teams'], ['#/templates', 'Saved agents'], ['#/rules', 'Delegation rules']] },
@@ -227,15 +265,15 @@ function renderSide() {
   const draw = (items, depth) => items.map((it) => {
     if (Array.isArray(it)) { const [href, label] = it; return h('a', { class: 'nav-item', href, 'aria-current': isActive(href) ? 'page' : null, onclick: () => $('#side').classList.remove('open') }, navIco(NAV_ICON[href]), h('span', { style: 'flex:1' }, label), badgeEl(badgeFor(href))); }
     const has = navLeaves(it.items).some(([href]) => isActive(href)), open = S.navOpen[it.id] === undefined ? has : S.navOpen[it.id];
-    return h('div', { class: `nav-group nested${has ? ' has-active' : ''}${open ? '' : ' closed'}` },
-      h('button', { 'aria-expanded': String(open), onclick: () => { S.navOpen[it.id] = !open; renderSide(); } }, navIco(FOLDER_ICON[it.id] || P.folder), h('span', { style: 'flex:1' }, it.label), open ? null : badgeEl(sumBadge(it.items)), h('span', { class: 'chev' }, svg(ICON.chev, 14, 2))),
+    return h('div', { class: `nav-group nested${has ? ' has-active' : ''}${open ? '' : ' closed'}${S.justOpened === it.id ? ' opening' : ''}` },
+      h('button', { 'aria-expanded': String(open), onclick: () => { S.navOpen[it.id] = !open; S.justOpened = open ? null : it.id; renderSide(); } }, navIco(FOLDER_ICON[it.id] || P.folder), h('span', { style: 'flex:1' }, it.label), open ? null : badgeEl(sumBadge(it.items)), h('span', { class: 'chev' }, svg(ICON.chev, 14, 2))),
       h('div', { class: 'sub' }, draw(it.items, depth + 1)));
   });
   const groups = NAV.map((g) => {
     const has = navLeaves(g.items).some(([href]) => isActive(href));
     const open = S.openGroup === undefined ? has : S.openGroup === g.id;
-    return h('div', { class: `nav-group${has ? ' has-active' : ''}${open ? '' : ' closed'}` },
-      h('button', { 'aria-expanded': String(open), onclick: () => { S.openGroup = open ? null : g.id; renderSide(); } }, svg(g.icon), h('span', { style: 'flex:1' }, g.label), open ? null : badgeEl(sumBadge(g.items)), h('span', { class: 'chev' }, svg(ICON.chev, 16, 2))),
+    return h('div', { class: `nav-group${has ? ' has-active' : ''}${open ? '' : ' closed'}${S.justOpened === g.id ? ' opening' : ''}` },
+      h('button', { 'aria-expanded': String(open), onclick: () => { S.openGroup = open ? null : g.id; S.justOpened = open ? null : g.id; renderSide(); } }, svg(g.icon), h('span', { style: 'flex:1' }, g.label), open ? null : badgeEl(sumBadge(g.items)), h('span', { class: 'chev' }, svg(ICON.chev, 16, 2))),
       h('div', { class: 'sub' }, draw(g.items, 1)));
   });
   const conn = (S.conns || []).map((c) => {
@@ -244,13 +282,25 @@ function renderSide() {
     const way = c.method === 'cli' ? 'Terminal' : c.method === 'api' ? 'Web · API' : 'Web · token';
     const label=c.id==='github'?(ok?way:'Not connected'):({verified:way+' · tested',untested:'Not tested',missing:'Not configured',stale:'Test outdated',failed:'Test failed'}[check]||'Not tested');
     const tone=ok?'ok':c.id==='github'||check==='missing'||check==='failed'?'err':'';
-    return h('div', { class: 'conn-row' }, h('span', { class: 'dot '+tone }), h('span', {}, c.id === 'claude' ? 'Claude Code' : c.id === 'codex' ? 'Codex' : 'GitHub'), h('small', {}, label), c.id !== 'github' && c.ready ? usageLine(c.id) : null);
+    const name = c.id === 'claude' ? 'Claude Code' : c.id === 'codex' ? 'Codex' : 'GitHub';
+    return h('a', { class: 'conn-row', href: `#/connections/${c.id}`, title: `${name}: ${label}`, onclick: () => $('#side').classList.remove('open') }, h('span', { class: 'dot '+tone }), h('span', {}, name), h('small', {}, label));
   });
+  const daily = DAILY.map(([href, label]) => h('a', { class: 'nav-item nav-top', href, 'aria-current': isActive(href) ? 'page' : null, onclick: () => $('#side').classList.remove('open') }, svg(NAV_ICON[href], 18), h('span', { style: 'flex:1' }, label), badgeEl(badgeFor(href))));
   side.replaceChildren(
-    h('div', { class: 'brand' }, (() => { const s = svg('M12 2.5l8 4.6v9.8l-8 4.6-8-4.6V7.1z', 28); s.style.color = 'var(--accent)'; return s; })(), 'Apiary'),
-    newBtn, S.onboardingDone && S.account && !S.account.exists ? h('a', { href: '#/signin', class: 'signin-nag', role: 'alert' }, 'No sign-in yet. Anyone who can reach this page can use it. Create one now') : null, h('nav', { 'aria-label': 'Main', style: 'display:flex;flex-direction:column;gap:6px' }, h('a', { class: 'nav-item nav-top', href: '#/home', 'aria-current': isActive('#/home') ? 'page' : null, onclick: () => $('#side').classList.remove('open') }, svg(ICON.home), h('span', { style: 'flex:1' }, 'Dashboard')), groups),
-    workingBox(), h('div', { class: 'conn-box' }, h('h4', {}, 'Connections'), conn.length ? conn : h('small', { class: 'hint' }, 'Checking…')),
-    h('div', { class: 'side-foot' }, h('a', { class: 'coffee', href: 'https://www.buymeacoffee.com/aber28', target: '_blank', rel: 'noopener noreferrer', title: 'Apiary is free. If it saves you time, a coffee helps keep it going.' }, h('span', { 'aria-hidden': 'true' }, '☕'), ' Buy me a coffee')));
+    h('div', { class: 'brand' }, h('img', { class: 'brand-logo', src: '/brand/logo-256.webp', alt: 'Apiary', width: 96, height: 96 })),
+    newBtn, h('nav', { 'aria-label': 'Main', class: 'side-nav' }, h('div', { class: 'nav-daily' }, daily), h('div', { class: 'nav-sep', role: 'presentation' }), groups),
+    h('div', { class: 'conn-box' }, h('h4', {}, 'Connections'), conn.length ? conn : h('small', { class: 'hint' }, 'Checking…')),
+    h('div', { class: 'side-foot' }, h('a', { class: 'coffee', href: 'https://www.buymeacoffee.com/aber28', target: '_blank', rel: 'noopener noreferrer', title: 'Apiary is free. If it saves you time, a coffee helps keep it going.' }, svg(P.coffee, 16, 2), 'Buy me a coffee')));
+  S.justOpened = null;
+  renderBanner();
+}
+// A warning that matters everywhere sits in a strip under the top bar, not in the menu.
+function renderBanner() {
+  const slot = $('#banner'); if (!slot) return;
+  const need = S.onboardingDone && S.account && !S.account.exists;
+  if (!need) { slot.replaceChildren(); return; }
+  if (slot.querySelector('.signin-nag')) return;
+  slot.replaceChildren(h('a', { href: '#/signin', class: 'signin-nag', role: 'alert' }, svg(P.lock, 16, 2), h('span', {}, h('b', {}, 'No sign-in yet. '), 'Anyone who can reach this page can use it.'), h('span', { class: 'nag-go' }, 'Create one now →')));
 }
 function navPath(items, label, trail = []) {
   for (const it of items) {
@@ -317,6 +367,7 @@ function route() {
   if (!r) { location.hash = '#/home'; return; }
   S.openGroup = NAV.find((g) => navLeaves(g.items).some(([href]) => isActive(href)))?.id ?? S.openGroup; // only one submenu stays open
   renderSide();
+  view.classList.add('enter'); clearTimeout(route.t); route.t = setTimeout(() => view.classList.remove('enter'), 700);
   r[1](r[0].exec(hash));
 }
 addEventListener('hashchange', route);
@@ -327,6 +378,7 @@ async function loadState() {
   const st = await api('/api/state');
   Object.assign(S, { previewEnabled: !!st.previewEnabled, agents: st.agents, providers: st.providers, limits: st.limits, recur: st.recur, defs: st.defs, teams: st.teams || [], memory: st.memory || { enabled: true, count: 0 }, approvals: st.approvals || [], reviewWork: st.reviewWork !== false, approvalsDefault: st.approvalsDefault !== false, onboardingDone: st.onboardingDone !== false, orgDone: !!st.orgDone, account: st.account || { exists: false }, defaultProvider: st.defaultProvider || '', version: st.version, meeting: st.meeting || { frequency: 'off' }, autoUpdate: st.autoUpdate !== false, updateCheck: st.updateCheck || 'daily', vault: st.vault || { exists: false, unlocked: false }, update: st.update || null, plainEnglish: st.plainEnglish !== false, imageKeepDays: st.imageKeepDays ?? 30, handover: st.handover !== false, modelAuto: !!st.modelAuto });
   S.health = st.health; S.runbookDrafts = st.runbookDrafts || 0; renderUpdateChip(); renderSignOut();
+  const pv = $('#help-preview'); if (pv) pv.hidden = !S.previewEnabled;
   updateBadge();
 }
 // A live update redraws the page. Where a person is in the middle of typing in a form, wait until they leave the field, so nothing they wrote is wiped.
@@ -376,7 +428,7 @@ function connectEvents() {
     else if (ev.type === 'activity') S.activity[ev.agentId] = ev.text;
     else if (ev.type === 'log') { (S.logs[ev.agentId] ||= []).push(ev.line); }
     if (['agent', 'removed', 'activity', 'task'].includes(ev.type)) wipSoon();
-    if (['agent', 'removed'].includes(ev.type)) renderSide(); else if (ev.type === 'activity') updateWorking();
+    if (['agent', 'removed'].includes(ev.type)) renderSide(); else if (ev.type === 'activity') wipSoon();
     if (ev.type === 'approval') toastIfPending(ev.approval);
     deliverToPage(ev);
   };
@@ -637,8 +689,9 @@ function pageProject(leadId, general = false) {
       a.git ? h('button', { class: 'btn', onclick: () => openReview(a) }, 'Review changes') : null,
       a.method !== 'api' ? h('button', { class: 'btn', onclick: guard(() => takeOver(a)) }, 'Take over') : null,
       l.git && a.id === l.id ? (l.git.prUrl ? h('a', { class: 'btn', href: l.git.prUrl, target: '_blank', rel: 'noopener' }, 'View pull request') : h('button', { class: 'btn', onclick: () => openPrDialog(l) }, 'Open pull request')) : null,
-      a.id === l.id && !general ? h('button', { class: 'btn', title: 'Keep this goal, plan and team to start similar projects', onclick: () => openSaveTemplate(l) }, 'Save as template') : null,
-      a.id === l.id && !general ? h('button', { class: 'btn danger', onclick: guard(async () => { if (!confirm(`Delete "${a.name}" and its sub-agents for good? To keep everything, set the stage to Closed instead. Git branches are kept.`)) return; await api(`/api/agents/${a.id}`, 'DELETE'); location.hash = '#/projects'; }) }, 'Delete') : null].filter(Boolean))].filter(Boolean));
+      a.id === l.id && !general ? moreMenu('More project actions', [
+        { label: 'Save as template', icon: P.save, title: 'Keep this goal, plan and team to start similar projects', onclick: () => openSaveTemplate(l) },
+        { label: 'Delete project', icon: P.trash, danger: true, onclick: guard(async () => { if (!confirm(`Delete "${a.name}" and its sub-agents for good? To keep everything, set the stage to Closed instead. Git branches are kept.`)) return; await api(`/api/agents/${a.id}`, 'DELETE'); location.hash = '#/projects'; }) }]) : null].filter(Boolean))].filter(Boolean));
   };
   const TABS = { chat: 'Chat', tasks: 'Tasks', plan: 'Plan', org: 'Organisation', files: 'Files', terminal: 'Terminal' };
   const drawTabs = () => el.tabs.replaceChildren(...(general ? (S.orgDone ? ['chat', 'tasks', 'org'] : ['chat']) : Object.keys(TABS)).map((t) => h('button', { role: 'tab', 'aria-selected': String(S.tab === t), onclick: () => { S.tab = t; drawTabs(); drawBody(); } }, TABS[t])));
@@ -657,7 +710,7 @@ function pageProject(leadId, general = false) {
     const tasks = sideTasks.length ? [h('h3', { style: 'margin-top:14px' }, 'Tasks'), ...sideTasks.map((t) => {
       const wait = (t.dependsOn || []).filter((x) => x.status !== 'done');
       return h('a', { class: 'side-task st-' + t.status, href: `#/task/${t.id}` }, h('b', {}, t.code), ' ', clip(t.title, 38), h('small', {}, [stateOf(t).label, wait.length ? `waiting for ${wait.map((x) => x.code).join(', ')}` : ''].filter(Boolean).join(' · ')));
-    }), h('a', { class: 'hint side-deps', href: '#/dependencies', style: 'margin-top:6px' }, 'What waits for what'), h('a', { class: 'side-all', href: '#/tasks' }, `Tasks · ${sideTasks.length}`)] : [];
+    }), h('a', { class: 'hint side-deps', href: '#/dependencies', style: 'margin-top:6px' }, 'Dependencies'), h('a', { class: 'side-all', href: '#/tasks' }, `Tasks · ${sideTasks.length}`)] : [];
     el.team.replaceChildren(...(hasTeam ? [h('h3', {}, 'Team'), ...walk(S.agents.find((x) => x.id === leadId) || lead, 0)] : []), ...tasks);
   };
   let forceBottom = false; // after you send something, always show it (and the answer coming in) without scrolling
@@ -1882,16 +1935,16 @@ async function pageHome() {
   let D = null, range = Number(S.dashRange) || 14, B = null;
   const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
   const dayStart = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
-  const tile = (label, value, sub, href, warn) => h('a', { class: 'dash-k' + (warn ? ' warn' : ''), href }, h('small', {}, label), h('b', {}, String(value)), h('span', {}, sub || ''));
-  const panel = (title, ...body) => h('section', { class: 'dash-pan', 'aria-label': title }, h('h3', {}, title), ...body);
+  const tile = (icon, label, value, sub, href, warn) => h('a', { class: 'dash-k' + (warn ? ' warn' : ''), href }, h('span', { class: 'dash-ico' }, svg(icon, 18, 2)), h('small', {}, label), h('b', { 'data-count': String(value) }, String(value)), h('span', {}, sub || ''));
+  const panel = (title, icon, ...body) => h('section', { class: 'dash-pan', 'aria-label': title }, h('h3', { class: 'ico-h' }, icon ? svg(icon, 16, 2) : null, title), ...body);
   const briefCard = () => {
     if (!B) return null;
     const st = B.settings, b = B.latest, save = guard(async (patch) => { B.settings = await api('/api/brief', 'PUT', patch); drawBrief(); });
     const tone = { warn: 'work', ok: 'ok', info: 'info' };
-    if (b && st.closedAt && b.at <= st.closedAt) return h('p', { class: 'hint brief', style: 'margin:0 0 14px' }, '☀️ Morning brief closed. ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); save({ closed: false }); } }, 'Show it again'), ' · the next one shows by itself.');
+    if (st.closedAt && (!b || b.at <= st.closedAt)) return h('p', { class: 'hint brief brief-off' }, svg(ICON.sun, 15, 2), st.enabled ? ' Morning brief hidden until the next one. ' : ' Morning brief hidden. ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); save({ closed: false }); } }, 'Show it'));
     return h('div', { class: 'card brief', style: 'margin-bottom:14px' },
-      h('div', { class: 'kv', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' }, h('div', {}, h('h2', { style: 'margin:0' }, '☀️ Morning brief'), h('small', { class: 'hint' }, b ? `${b.date} · made ${ago(b.at)}` : 'A short summary of the last day and what needs you.')),
-        h('div', { class: 'kv', style: 'gap:6px' }, h('button', { class: 'btn', onclick: guard(async (e) => { e.currentTarget.disabled = true; await api('/api/brief/run', 'POST', {}); }) }, b ? 'Make a new one now' : 'Make one now'), b ? h('button', { class: 'btn', title: 'Hide this brief. The next one shows by itself.', 'aria-label': 'Close the morning brief', onclick: () => save({ closed: true }) }, '✕ Close') : null)),
+      h('div', { class: 'kv', style: 'justify-content:space-between;flex-wrap:wrap;gap:8px' }, h('div', {}, h('h2', { class: 'ico-h' }, svg(ICON.sun, 18, 2), 'Morning brief'), h('small', { class: 'hint' }, b ? `${b.date} · made ${ago(b.at)}` : 'A short summary of the last day and what needs you.')),
+        h('div', { class: 'kv', style: 'gap:6px' }, h('button', { class: 'btn', onclick: guard(async (e) => { e.currentTarget.disabled = true; await api('/api/brief/run', 'POST', {}); }) }, b ? 'Make a new one now' : 'Make one now'), h('button', { class: 'btn', title: st.enabled ? 'Hide the brief. The next one shows by itself.' : 'Hide the brief', 'aria-label': 'Hide the morning brief', onclick: () => save({ closed: true }) }, svg('M18 6L6 18 M6 6l12 12', 15, 2.2), 'Hide'))),
       b ? h('div', {}, h('p', { style: 'font-weight:600;margin:10px 0 6px' }, b.headline),
         b.sections.map((sec) => h('div', { style: 'margin:8px 0' }, h('span', { class: 'pill ' + (tone[sec.tone] || '') , style: 'height:20px;font-size:11px' }, sec.title), h('ul', { style: 'margin:6px 0 0;padding-left:20px' }, sec.items.map((x) => h('li', {}, x)))))) : h('p', { class: 'hint', style: 'margin:10px 0' }, 'No brief yet. Press the button for a first one, or turn on the daily brief below.'),
       h('div', { class: 'kv', style: 'margin-top:12px;flex-wrap:wrap;gap:14px;border-top:1px solid var(--line);padding-top:10px' },
@@ -1929,24 +1982,25 @@ async function pageHome() {
     view.replaceChildren(
       h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Dashboard'), h('p', { class: 'sub-title' }, 'What your team has done, and what needs you.')),
         h('div', { class: 'dash-actions' }, h('select', { 'aria-label': 'Time range', onchange: (e) => { range = S.dashRange = Number(e.target.value); draw(); } }, [[7, 'Last 7 days'], [14, 'Last 14 days'], [28, 'Last 28 days']].map(([v, n]) => h('option', { value: String(v), selected: v === range }, n))),
-          h('a', { class: 'btn', href: '#/chat' }, 'Open chat'), h('button', { class: 'btn primary', onclick: () => openNewProject() }, svg(ICON.plus, 16, 2.2), 'New project'))),
-      briefCard(),
+          h('a', { class: 'btn', href: '#/chat' }, svg(ICON.chat, 16, 2), 'Open chat'), h('button', { class: 'btn primary', onclick: () => openNewProject() }, svg(ICON.plus, 16, 2.2), 'New project'))),
       empty ? h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h2', { style: 'margin-top:0' }, 'Start your first project'), h('p', {}, 'Tell your CEO what you need and it builds a team, makes a plan and gets to work. Everything it does shows up here.'), h('a', { class: 'btn primary', href: '#/chat' }, 'Talk to your CEO')) : null,
       h('div', { class: 'dash-kpis' },
-        tile('Tasks finished', total, `${delta > 0 ? '+' : ''}${delta} vs the ${range} days before`, '#/tasks'),
-        tile('Agents working now', D.agents.working, `of ${D.agents.total} on the team`, '#/activity'),
-        tile('Waiting for you', waiting.length, waiting.length ? 'approvals to answer' : 'nothing to approve', '#/approvals', waiting.length > 0),
-        tile('Needs attention', off.length + (warns ? 1 : 0), off.length ? `${off[0].name}${off.length > 1 ? ` and ${off.length - 1} more` : ''} offline` : warns ? 'health warnings' : 'all quiet', off.length ? '#/infrastructure' : '#/health', off.length > 0)),
-      panel(`Tasks finished per day`, bars),
+        tile(P.ok, 'Tasks finished', total, `${delta > 0 ? '+' : ''}${delta} vs the ${range} days before`, '#/tasks'),
+        tile(ICON.agents, 'Agents working now', D.agents.working, `of ${D.agents.total} on the team`, '#/activity'),
+        tile(P.inbox, 'Waiting for you', waiting.length, waiting.length ? 'approvals to answer' : 'nothing to approve', '#/approvals', waiting.length > 0),
+        tile(P.alert, 'Needs attention', off.length + (warns ? 1 : 0), off.length ? `${off[0].name}${off.length > 1 ? ` and ${off.length - 1} more` : ''} offline` : warns ? 'health warnings' : 'all quiet', off.length ? '#/infrastructure' : '#/health', off.length > 0)),
+      briefCard(),
+      panel(`Tasks finished per day`, P.bars, bars),
       h('div', { class: 'dash-grid' },
-        panel('What your agents did', ...feed, h('a', { class: 'hint', href: '#/tasks' }, 'All tasks')),
-        panel('Needs you', ...(needs.length ? needs : [h('p', { class: 'hint' }, 'Nothing needs you right now.')]))),
+        panel('Needs you', P.inbox, ...(needs.length ? needs : [h('p', { class: 'hint' }, 'Nothing needs you right now.')])),
+        panel('What your agents did', P.zap, ...feed, h('a', { class: 'hint', href: '#/tasks' }, 'All tasks'))),
       h('div', { class: 'dash-grid' },
-        panel('AI usage this week', ...meters, h('a', { class: 'hint', href: '#/usage' }, 'Usage and limits')),
-        panel('Projects', ...(D.projects.length ? D.projects.map((p) => { const pc = p.pct ?? (p.total ? Math.round((p.done / p.total) * 100) : 0); return h('a', { class: 'dash-row', href: `#/project/${p.id}` }, h('div', { style: 'flex:1;min-width:0' }, p.name, h('small', {}, `${p.done} of ${p.total} ${p.basis === 'steps' ? 'plan steps' : 'tasks'} done${p.working ? ' · working now' : ''}`), h('div', { class: 'bar' }, h('i', { style: `width:${pc}%` }))), h('span', { class: 'hint' }, `${pc}%`)); }) : [h('p', { class: 'hint' }, 'No active projects.')]), h('a', { class: 'hint', href: '#/projects' }, 'All projects'))));
+        panel('AI usage this week', P.cpu, ...meters, h('a', { class: 'hint', href: '#/usage' }, 'Usage and limits')),
+        panel('Projects', P.folder, ...(D.projects.length ? D.projects.map((p) => { const pc = p.pct ?? (p.total ? Math.round((p.done / p.total) * 100) : 0); return h('a', { class: 'dash-row', href: `#/project/${p.id}` }, h('div', { style: 'flex:1;min-width:0' }, p.name, h('small', {}, `${p.done} of ${p.total} ${p.basis === 'steps' ? 'plan steps' : 'tasks'} done${p.working ? ' · working now' : ''}`), h('div', { class: 'bar' }, h('i', { style: `width:${pc}%` }))), h('span', { class: 'hint' }, `${pc}%`)); }) : [h('p', { class: 'hint' }, 'No active projects.')]), h('a', { class: 'hint', href: '#/projects' }, 'All projects'))));
   };
   const loadBrief = async () => { try { B = await api('/api/brief'); if (D) draw(); } catch { /* the brief is optional */ } };
-  const load = async () => { try { D = await api('/api/dashboard'); draw(); } catch (e) { if (!D) view.replaceChildren(h('div', { class: 'card empty' }, e.message)); } };
+  let counted = false;
+  const load = async () => { try { D = await api('/api/dashboard'); draw(); if (!counted) { counted = true; countUp(view); } } catch (e) { if (!D) view.replaceChildren(h('div', { class: 'card empty' }, e.message)); } };
   const soon = debounce(load, 800);
   draw(); load(); loadBrief();
   page = { update(ev) { if (ev.type === 'brief') loadBrief(); if (['agent', 'approval', 'message', 'removed'].includes(ev.type)) { soon(); if (D && ev.type === 'approval') draw(); } } };
@@ -2026,7 +2080,7 @@ function pageTasks() {
     board.replaceChildren(...GROUPS.map(([k, name, sub]) => {
       const all = by(k); let list = all; const more = k === 'done' && !showAllDone && list.length > 12; if (more) list = list.slice(0, 12);
       const open = taskOpen[k] ?? (k === 'needs' || k === 'working' || (k === 'waiting' && all.length > 0) ? true : k === 'todo' && !narrow.matches);
-      const box = h('details', { class: 'col gr-' + k, open }, h('summary', {}, h('h3', {}, name, h('span', { class: 'count' }, String(all.length))), h('small', { class: 'hint' }, sub)),
+      const box = h('details', { class: 'col gr-' + k, open }, h('summary', {}, h('h3', {}, svg({ needs: P.inbox, working: P.zap, waiting: P.clock, todo: P.task, done: P.ok }[k] || P.dot, 15, 2.2), name, h('span', { class: 'count' }, String(all.length))), h('small', { class: 'hint' }, sub)),
         list.length ? list.map(card) : h('p', { class: 'hint empty-col' }, 'Nothing here'), more ? h('button', { class: 'btn', onclick: () => { showAllDone = true; draw(); } }, 'Show all') : null);
       box.addEventListener('toggle', () => { taskOpen[k] = box.open; });
       return box;
@@ -2039,7 +2093,7 @@ function pageTasks() {
 const clip = (t, n) => (String(t).length > n ? String(t).slice(0, n - 1) + '…' : String(t));
 // ---------- what waits for what: a picture of blocked and waiting tasks ----------
 async function pageDependencies() {
-  crumbs('Workspace', 'What waits for what');
+  crumbs('Workspace', 'Dependencies');
   const ns = 'http://www.w3.org/2000/svg';
   const el = (tag, attrs = {}, text) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text !== undefined) e.textContent = text; return e; };
   const holder = h('div', { class: 'dep-wrap', tabindex: '0', 'aria-label': 'Diagram of tasks that wait for other tasks. Press Tab to move between the tasks.' }), summary = h('p', { class: 'hint' });
@@ -2085,7 +2139,7 @@ async function pageDependencies() {
   };
   const load = async () => { data = await api('/api/dependencies'); draw(); };
   const only = h('input', { type: 'checkbox', 'aria-label': 'Only show what needs you or is waiting', onchange: (e) => { onlyStuck = e.target.checked; draw(); } });
-  view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'What waits for what'), h('p', { class: 'sub-title' }, 'An arrow goes from the task that must finish first to the task waiting for it. Click a task to open it.'))),
+  view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Dependencies'), h('p', { class: 'sub-title' }, 'What waits for what. An arrow goes from the task that must finish first to the task waiting for it. Click a task to open it.'))),
     h('div', { class: 'kv', style: 'gap:16px;margin:6px 0 10px;flex-wrap:wrap' }, h('label', { class: 'kv', style: 'gap:6px' }, only, 'Only what needs you or is waiting'),
       h('span', { class: 'dep-legend' }, h('i', { class: 'lg ready' }), 'Ready ', h('i', { class: 'lg working' }), 'Working ', h('i', { class: 'lg waiting' }), 'Waiting ', h('i', { class: 'lg blocked' }), 'Needs you ', h('i', { class: 'lg done' }), 'Done')),
     summary, holder);
@@ -2590,6 +2644,8 @@ function pageAppearance() {
   const draw = () => view.replaceChildren(h('h1', {}, 'Appearance'), h('p', { class: 'sub-title' }, 'Pick a look. Apiary remembers your choice on this browser. You can also change it from the palette button at the top.'),
     h('div', { class: 'themegrid', role: 'radiogroup', 'aria-label': 'Theme' }, window.apiaryTheme.list.map((t) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(t.id === window.apiaryTheme.get()), onclick: () => { applyTheme(t.id); draw(); } },
       h('span', { class: 'prev', 'aria-hidden': 'true', style: `background:${t.sw[0]}` }, h('i', { style: `background:${t.sw[1]}` }), h('em', { style: `background:${t.sw[2]}` })), h('b', {}, t.name), h('small', {}, t.note)))),
+    h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Spacing'), h('p', { class: 'hint' }, 'Comfortable has bigger text and more room. Compact fits more on the screen.'),
+      h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Spacing' }, [['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([id, name]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(window.apiaryDensity.get() === id), class: window.apiaryDensity.get() === id ? 'on' : '', onclick: () => { window.apiaryDensity.apply(id); draw(); } }, name)))),
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Writing style'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.plainEnglish, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { plainEnglish: e.target.checked }); S.plainEnglish = e.target.checked; }) }), ' Agents write in plain, simple English'), h('p', { class: 'hint' }, 'On by default: short sentences and everyday words. Turn it off if you prefer technical language.')),
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Model suggestions'),
       h('p', { class: 'hint' }, 'Apiary watches how each agent is doing. If an agent keeps struggling, it suggests a stronger model, or the other AI. If an agent has done a long run of easy work on a very capable model, it suggests a cheaper one to save usage. Each suggestion appears under Approvals, and nothing changes until you approve it.'),
@@ -2612,13 +2668,6 @@ function openAgent(id) {
   const target = root.kind === 'general' ? '#/chat' : `#/project/${root.id}`;
   if (location.hash === target) route(); else location.hash = target;
 }
-function workingBox() {
-  const list = busy().slice(0, 6);
-  return h('div', { class: 'conn-box', id: 'working', 'aria-live': 'polite' }, h('h4', {}, 'Working now'),
-    list.length ? list.map((a) => h('button', { class: 'conn-row', style: 'background:none;border:0;padding:2px 0;text-align:left;width:100%;cursor:pointer', onclick: () => openAgent(a.id), title: 'Open this agent' }, h('span', { class: 'dot work pulse' }), h('span', { style: 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, a.name), h('small', { style: 'max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' }, S.activity[a.id] || (a.status === 'waiting' ? 'Waiting' : 'Working')))) : h('small', { class: 'hint' }, 'Nobody right now'),
-    busy().length > 6 ? h('a', { class: 'hint', href: '#/activity' }, `and ${busy().length - 6} more`) : h('a', { class: 'hint', href: '#/activity' }, 'See live activity'));
-}
-function updateWorking() { const old = document.getElementById('working'); if (old) old.replaceWith(workingBox()); }
 
 function pageActivity() {
   crumbs('Workspace', 'Live activity');
@@ -2659,6 +2708,11 @@ async function pollSystem() {
     const s = await api('/api/system');
     const part = (label, pct, tip) => h('span', { class: 'm ' + (pct >= 90 ? 'bad' : pct >= 75 ? 'warn' : ''), title: tip }, label + ' ', h('b', {}, pct == null ? '–' : pct + '%'));
     const mp = s.mem ? Math.round(100 * s.mem.used / s.mem.total) : null, dp = s.disk ? Math.round(100 * s.disk.used / s.disk.total) : null;
+    const worst = [['CPU', s.cpu], ['RAM', mp], ['Disk', dp]].filter(([, v]) => v != null).sort((a, b) => b[1] - a[1])[0];
+    const tone = worst && worst[1] >= 90 ? 'err' : worst && worst[1] >= 75 ? 'warn' : 'ok', w = $('#srvw');
+    $('#srvdot').className = 'dot ' + tone; $('#srvbox').dataset.tone = tone;
+    w.hidden = tone === 'ok'; w.textContent = tone === 'ok' ? '' : `${worst[0]} ${worst[1]}%`;
+    $('#srv').setAttribute('aria-label', tone === 'ok' ? 'Server: all fine. Show CPU, memory, disk and network' : `Server: ${worst[0]} at ${worst[1]}%. Show details`);
     el.replaceChildren(part('CPU', s.cpu, `${s.cores} cores. Load ${s.load.join(' / ')} (1, 5, 15 minutes)`), part('RAM', mp, s.mem ? `${GB(s.mem.used)} used of ${GB(s.mem.total)}` : ''), part('Disk', dp, s.disk ? `${GB(s.disk.total - s.disk.used)} free of ${GB(s.disk.total)}` : ''), s.net ? h('span', { class: 'm net', title: 'Network speed right now: received (down) and sent (up), across the real network cards' }, '↓ ', h('b', {}, RATE(s.net.rx)), ' ↑ ', h('b', {}, RATE(s.net.tx))) : null);
     el.hidden = false;
   } catch { /* the page is about to redirect or the server is restarting */ } finally { sysBusy = false; }
@@ -3368,7 +3422,7 @@ async function openSetup(startAt = 0) {
 
   const steps = [
     // 0 Welcome
-    () => h('div', {}, h('h1', {}, 'Welcome to Apiary'), h('p', { class: 'sub-title' }, 'A short setup: connect your AI, create your CEO and team through a few questions, choose when your team meets, and decide whether Apiary starts automatically.'),
+    () => h('div', {}, h('img', { class: 'wiz-logo', src: '/brand/logo-512.webp', alt: 'Apiary', width: 120, height: 120 }), h('h1', {}, 'Welcome to Apiary'), h('p', { class: 'sub-title' }, 'A short setup: connect your AI, create your CEO and team through a few questions, choose when your team meets, and decide whether Apiary starts automatically.'),
       h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: guard(async () => { await api('/api/settings', 'PUT', { onboardingDone: true }); S.onboardingDone = true; root.remove(); toast('You can run setup again from Settings → Setup guide'); if (cur() === '#/setup') location.hash = '#/projects'; }) }, 'Skip for now'), h('span', { style: 'flex:1' }), h('button', { class: 'btn primary big', onclick: () => go(1) }, 'Start setup'))),
     // 1 Connect AI
     () => {

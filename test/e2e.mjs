@@ -2545,7 +2545,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   // and the next start is a clean first run
   const fresh = new Engine(new Store(path.join(dir2, 'state.json'))); assert.equal(fresh.onboardingDone, false); assert.equal(Object.keys(fresh.agents).length, 0); assert.equal(fresh.infra.items.length, 0); assert.equal(fresh.vault.exists, false);
   srv2.close(); void proj;
-  const appjs = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.match(appjs, /Start factory reset/); assert.match(appjs, /pageActivity/); assert.match(appjs, /Working now/);
+  const appjs = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.match(appjs, /Start factory reset/); assert.match(appjs, /pageActivity/); assert.match(appjs, /See live activity/);
 }
 
 // ---- automatic backups and machine usage ----
@@ -2957,7 +2957,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 { const js = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
   if (!/updPoll/.test(js) || !/redraw: draw/.test(js)) throw new Error('a queued update must keep refreshing its count'); }
 { const js = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
-  if (/\['#\/activity', 'Live activity'\]/.test(js) || !/href: '#\/activity' }, 'See live activity'/.test(js)) throw new Error('Live activity lives in the Working now box, not the menu'); }
+  if (/\['#\/activity', 'Live activity'\]/.test(js) || !/href: '#\/activity' }, 'See live activity'/.test(js)) throw new Error('Live activity is linked from the Work in progress menu, not the sidebar menu'); }
 { const js = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
   if (!/Update now!/.test(js) || !/Waiting for \$\{nWait\}/.test(js) || /do not update now/.test(js)) throw new Error('the install button counts down jobs and then says Update now!'); }
 { const js = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
@@ -3282,7 +3282,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   const ui3 = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(ui3.indexOf("'Project name', name") < ui3.indexOf("'What should the team do?', goal"), 'the title comes before the description');
   assert.ok(ui3.includes("h('textarea', { rows: '5', placeholder: 'More detail (optional)"), 'a new task has a multi-line details box');
-  assert.ok(ui3.includes('Close the morning brief'), 'the brief has a close button');
+  assert.ok(ui3.includes('Hide the morning brief'), 'the brief has a Hide button');
 }
 
 // ---- plain-chat questions get Approve / Deny / Other buttons ----

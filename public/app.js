@@ -217,7 +217,7 @@ const P = {
   down: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3', trash: 'M3 6h18 M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6 M10 11v6 M14 11v6 M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2',
   refresh: 'M23 4v6h-6 M1 20v-6h6 M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15', power: 'M18.36 6.64a9 9 0 1 1-12.73 0 M12 2v10',
   cpu: 'M4 4h16v16H4z M9 9h6v6H9z M9 1v3 M15 1v3 M9 20v3 M15 20v3 M20 9h3 M20 14h3 M1 9h3 M1 14h3', grid: 'M3 3h7v7H3z M14 3h7v7h-7z M14 14h7v7h-7z M3 14h7v7H3z', disk: 'M22 12H2 M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z M6 16h.01 M10 16h.01',
-  dot: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
+  dot: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z', chat2: 'M12 20.5a8.5 8.5 0 1 0-7.6-4.7L3 21l5.3-1.4A8.5 8.5 0 0 0 12 20.5z M8 12h.01 M12 12h.01 M16 12h.01',
   coffee: 'M18 8h1a4 4 0 0 1 0 8h-1 M2 8h16v9a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4z M6 1v3 M10 1v3 M14 1v3', more: 'M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M19 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z M5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z',
   inbox: 'M22 12h-6l-2 3h-4l-2-3H2 M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z', alert: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01',
   zap: 'M13 2L3 14h9l-1 8 10-12h-9z', clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2', search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35', server: 'M2 4h20v7H2z M2 13h20v7H2z M6 7.5h.01 M6 16.5h.01',
@@ -225,7 +225,7 @@ const P = {
 const NAV_ICON = { '#/home': ICON.home, '#/chat': ICON.chat, '#/projects': P.folder, '#/tasks': P.task, '#/dependencies': P.task, '#/approvals': P.ok, '#/tickets': P.buoy, '#/terminal': P.term, '#/project-templates': P.doc, '#/runbooks': P.book, '#/reports': P.bars,
   '#/agents': ICON.agents, '#/organisation': P.org, '#/meetings': P.cal, '#/teams': P.layers, '#/templates': P.userplus, '#/rules': P.shuffle, '#/memory': P.db, '#/repositories': P.branch,
   '#/infrastructure': ICON.infra, '#/library': P.box, '#/infrastructure/map': P.map, '#/health': P.pulse, '#/connections': P.grid, '#/usage': P.bars, '#/connections/claude': P.cpu, '#/connections/codex': P.cpu, '#/connections/github': ICON.link, '#/repomap': P.branch,
-  '#/signin': P.key, '#/secrets': P.lock, '#/policy': ICON.shield, '#/access': P.shield, '#/audit': P.clip, '#/appearance': P.palette, '#/telegram': P.send, '#/backups': P.save, '#/transfer': P.down, '#/reset': P.trash, '#/updates': P.refresh, '#/startup': P.power, '#/folders': P.folder, '#/setup': P.help };
+  '#/signin': P.key, '#/secrets': P.lock, '#/policy': ICON.shield, '#/access': P.shield, '#/audit': P.clip, '#/appearance': P.palette, '#/behaviour': P.chat2, '#/telegram': P.send, '#/backups': P.save, '#/transfer': P.down, '#/reset': P.trash, '#/updates': P.refresh, '#/startup': P.power, '#/folders': P.folder, '#/setup': P.help };
 const FOLDER_ICON = { reuse: P.layers, library: P.layers, knowledge: P.db, ai: P.cpu, github: P.branch, data: P.disk, system: ICON.sliders };
 const navIco = (d) => { const e = svg(d || P.dot, 16, 1.8); e.setAttribute('class', 'nav-ico'); return e; };
 
@@ -241,13 +241,27 @@ const NAV = [
     { id: 'library', label: 'Templates', items: [['#/teams', 'Teams'], ['#/templates', 'Saved agents'], ['#/rules', 'Delegation rules']] },
     { id: 'knowledge', label: 'Knowledge', items: [['#/memory', 'Memory'], ['#/repositories', 'Repositories']] }] },
   { id: 'infra', label: 'Infrastructure', icon: ICON.infra, items: [['#/infrastructure', 'Devices'], ['#/library', 'Library'], ['#/infrastructure/map', 'Map'], ['#/health', 'Health']] },
-  { id: 'connections', label: 'Connections', icon: ICON.link, items: [['#/connections', 'Overview'], ['#/usage', 'Usage'], { id: 'ai', label: 'AI tools', items: [['#/connections/claude', 'Claude Code'], ['#/connections/codex', 'Codex']] }, { id: 'github', label: 'GitHub', items: [['#/connections/github', 'Connection'], ['#/repomap', 'GitHub repository map']] }] },
-  { id: 'security', label: 'Security', icon: ICON.shield || ICON.sliders, items: [['#/signin', 'Sign-in'], ['#/secrets', 'Secrets vault'], ['#/policy', 'Approval rules'], ['#/access', 'Access and safety'], ['#/audit', 'Audit log']] },
-  { id: 'settings', label: 'Settings', icon: ICON.sliders, items: [['#/appearance', 'Appearance'], ['#/telegram', 'Telegram'],
-    { id: 'data', label: 'Data', items: [['#/backups', 'Backups'], ['#/transfer', 'Export and import'], ['#/reset', 'Factory reset']] },
-    { id: 'system', label: 'System', items: [['#/updates', 'Updates'], ['#/startup', 'Startup'], ['#/folders', 'Folders']] }, ['#/setup', 'Setup guide']] },
 ];
 const navLeaves = (items) => items.flatMap((it) => (Array.isArray(it) ? [it] : navLeaves(it.items)));
+// Everything you set up once lives in one Settings area: a single menu entry, and a list of its pages down the side of the page.
+const SETTINGS = [
+  { id: 'general', label: 'General', items: [['#/appearance', 'Appearance'], ['#/behaviour', 'Agent behaviour'], ['#/telegram', 'Telegram'], ['#/setup', 'Setup guide']] },
+  { id: 'connections', label: 'Connections', items: [['#/connections', 'Overview'], ['#/connections/claude', 'Claude Code'], ['#/connections/codex', 'Codex'], ['#/connections/github', 'GitHub'], ['#/repomap', 'GitHub repository map'], ['#/usage', 'Usage']] },
+  { id: 'security', label: 'Security', items: [['#/signin', 'Sign-in'], ['#/secrets', 'Secrets vault'], ['#/policy', 'Approval rules'], ['#/access', 'Access and safety'], ['#/audit', 'Audit log']] },
+  { id: 'data', label: 'Data', items: [['#/backups', 'Backups'], ['#/transfer', 'Export and import'], ['#/reset', 'Factory reset']] },
+  { id: 'system', label: 'System', items: [['#/updates', 'Updates'], ['#/startup', 'Startup'], ['#/folders', 'Folders']] },
+];
+const SETTINGS_PAGES = new Set(navLeaves(SETTINGS).map(([href]) => href));
+const inSettings = () => SETTINGS_PAGES.has(cur());
+// The list of Settings pages shown beside the page while you are in Settings (a row of tabs on phones).
+function renderSettingsNav() {
+  const nav = $('#setnav'); if (!nav) return;
+  const on = inSettings(); nav.hidden = !on; $('#viewwrap')?.classList.toggle('with-setnav', on);
+  if (!on) return;
+  nav.replaceChildren(h('h2', { class: 'setnav-title' }, svg(ICON.sliders, 18, 2), 'Settings'), ...SETTINGS.map((g) => h('div', { class: 'setnav-group' }, h('h3', {}, g.label),
+    g.items.map(([href, label]) => h('a', { href, class: 'setnav-item', 'aria-current': isActive(href) ? 'page' : null }, navIco(NAV_ICON[href]), h('span', {}, label))))));
+  nav.querySelector('[aria-current=page]')?.scrollIntoView?.({ block: 'nearest', inline: 'center' });
+}
 const cur = () => location.hash.replace(/\?.*$/, '') || '#/home';
 const isActive = (href) => cur() === href || (href === '#/home' && cur() === '#/') || (href === '#/projects' && cur().startsWith('#/project/'));
 function renderSide() {
@@ -288,11 +302,20 @@ function renderSide() {
   const daily = DAILY.map(([href, label]) => h('a', { class: 'nav-item nav-top', href, 'aria-current': isActive(href) ? 'page' : null, onclick: () => $('#side').classList.remove('open') }, svg(NAV_ICON[href], 18), h('span', { style: 'flex:1' }, label), badgeEl(badgeFor(href))));
   side.replaceChildren(
     h('div', { class: 'brand' }, h('img', { class: 'brand-logo', src: '/brand/logo-256.webp', alt: 'Apiary', width: 96, height: 96 })),
-    newBtn, h('nav', { 'aria-label': 'Main', class: 'side-nav' }, h('div', { class: 'nav-daily' }, daily), h('div', { class: 'nav-sep', role: 'presentation' }), groups),
+    newBtn, h('nav', { 'aria-label': 'Main', class: 'side-nav' }, h('div', { class: 'nav-daily' }, daily), h('div', { class: 'nav-sep', role: 'presentation' }), groups,
+      h('a', { class: 'nav-item nav-top nav-settings', href: S.lastSettings || '#/appearance', 'aria-current': inSettings() ? 'page' : null, onclick: () => $('#side').classList.remove('open') }, svg(ICON.sliders, 18), h('span', { style: 'flex:1' }, 'Settings'), badgeEl(S.update?.state === 'ready' ? { n: 1, label: 'update ready' } : null))),
     h('div', { class: 'conn-box' }, h('h4', {}, 'Connections'), conn.length ? conn : h('small', { class: 'hint' }, 'Checking…')),
     h('div', { class: 'side-foot' }, h('a', { class: 'coffee', href: 'https://www.buymeacoffee.com/aber28', target: '_blank', rel: 'noopener noreferrer', title: 'Apiary is free. If it saves you time, a coffee helps keep it going.' }, svg(P.coffee, 16, 2), 'Buy me a coffee')));
   S.justOpened = null;
-  renderBanner();
+  renderBanner(); renderTabbar();
+}
+// On phones, the pages used most sit in a bar at the bottom of the screen, one tap away; More opens the full menu.
+function renderTabbar() {
+  const bar = $('#tabbar'); if (!bar) return;
+  const n = pendingCount();
+  const tab = (href, label, icon, badge) => h('a', { href, class: 'tab', 'aria-current': isActive(href) || (href === '#/chat' && cur().startsWith('#/project/')) ? 'page' : null }, h('span', { class: 'tab-ico' }, svg(icon, 22, 1.9), badge ? h('span', { class: 'badge', 'aria-label': `${badge} waiting` }, badge) : null), h('span', {}, label));
+  bar.replaceChildren(tab('#/home', 'Home', ICON.home), tab('#/chat', 'Chat', ICON.chat), tab('#/tasks', 'Tasks', P.task), tab('#/approvals', 'Approvals', P.ok, n || null),
+    h('button', { type: 'button', class: 'tab', 'aria-label': 'Open the full menu', onclick: (e) => { e.stopPropagation(); $('#side').classList.add('open'); } }, h('span', { class: 'tab-ico' }, svg('M4 6h16 M4 12h16 M4 18h16', 22, 1.9)), h('span', {}, 'More')));
 }
 // A warning that matters everywhere sits in a strip under the top bar, not in the menu.
 function renderBanner() {
@@ -300,7 +323,7 @@ function renderBanner() {
   const need = S.onboardingDone && S.account && !S.account.exists;
   if (!need) { slot.replaceChildren(); return; }
   if (slot.querySelector('.signin-nag')) return;
-  slot.replaceChildren(h('a', { href: '#/signin', class: 'signin-nag', role: 'alert' }, svg(P.lock, 16, 2), h('span', {}, h('b', {}, 'No sign-in yet. '), 'Anyone who can reach this page can use it.'), h('span', { class: 'nag-go' }, 'Create one now →')));
+  slot.replaceChildren(h('a', { href: '#/signin', class: 'signin-nag', role: 'alert' }, svg(P.lock, 16, 2), h('span', {}, h('b', {}, 'No sign-in yet. '), h('span', { class: 'nag-long' }, 'Anyone who can reach this page can use it.')), h('span', { class: 'nag-go' }, h('span', { class: 'nag-long' }, 'Create one now'), h('span', { class: 'nag-short' }, 'Create one'), ' →')));
 }
 function navPath(items, label, trail = []) {
   for (const it of items) {
@@ -355,6 +378,7 @@ const ROUTES = [
   [/^#\/connections$/, () => pageConnections()],
   [/^#\/connections\/(claude|codex|github)$/, (m) => pageConnection(m[1])],
   [/^#\/appearance$/, () => pageAppearance()],
+  [/^#\/behaviour$/, () => pageBehaviour()],
   [/^#\/startup$/, () => pageStartup()],
   [/^#\/setup$/, () => { pageProjects(); openSetup(); }],
   [/^#\/access$/, () => pageAccess()],
@@ -366,7 +390,8 @@ function route() {
   const r = ROUTES.find(([re]) => re.test(hash));
   if (!r) { location.hash = '#/home'; return; }
   S.openGroup = NAV.find((g) => navLeaves(g.items).some(([href]) => isActive(href)))?.id ?? S.openGroup; // only one submenu stays open
-  renderSide();
+  if (SETTINGS_PAGES.has(hash) && hash !== '#/setup') S.lastSettings = hash;
+  renderSide(); renderSettingsNav(); renderTabbar();
   view.classList.add('enter'); clearTimeout(route.t); route.t = setTimeout(() => view.classList.remove('enter'), 700);
   r[1](r[0].exec(hash));
 }
@@ -2645,8 +2670,14 @@ function pageAppearance() {
     h('div', { class: 'themegrid', role: 'radiogroup', 'aria-label': 'Theme' }, window.apiaryTheme.list.map((t) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(t.id === window.apiaryTheme.get()), onclick: () => { applyTheme(t.id); draw(); } },
       h('span', { class: 'prev', 'aria-hidden': 'true', style: `background:${t.sw[0]}` }, h('i', { style: `background:${t.sw[1]}` }), h('em', { style: `background:${t.sw[2]}` })), h('b', {}, t.name), h('small', {}, t.note)))),
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Spacing'), h('p', { class: 'hint' }, 'Comfortable has bigger text and more room. Compact fits more on the screen.'),
-      h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Spacing' }, [['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([id, name]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(window.apiaryDensity.get() === id), class: window.apiaryDensity.get() === id ? 'on' : '', onclick: () => { window.apiaryDensity.apply(id); draw(); } }, name)))),
-    h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Writing style'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.plainEnglish, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { plainEnglish: e.target.checked }); S.plainEnglish = e.target.checked; }) }), ' Agents write in plain, simple English'), h('p', { class: 'hint' }, 'On by default: short sentences and everyday words. Turn it off if you prefer technical language.')),
+      h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Spacing' }, [['comfortable', 'Comfortable'], ['compact', 'Compact']].map(([id, name]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(window.apiaryDensity.get() === id), class: window.apiaryDensity.get() === id ? 'on' : '', onclick: () => { window.apiaryDensity.apply(id); draw(); } }, name)))));
+  draw();
+}
+// How agents work: writing style, model suggestions, matching models to jobs and handover notes (moved here from Appearance).
+function pageBehaviour() {
+  crumbs('Settings', 'Agent behaviour');
+  const draw = () => view.replaceChildren(h('h1', {}, 'Agent behaviour'), h('p', { class: 'sub-title' }, 'How your agents write, which models they use, and what they leave for each other.'),
+    h('div', { class: 'card', style: 'max-width:560px' }, h('h2', {}, 'Writing style'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.plainEnglish, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { plainEnglish: e.target.checked }); S.plainEnglish = e.target.checked; }) }), ' Agents write in plain, simple English'), h('p', { class: 'hint' }, 'On by default: short sentences and everyday words. Turn it off if you prefer technical language.')),
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Model suggestions'),
       h('p', { class: 'hint' }, 'Apiary watches how each agent is doing. If an agent keeps struggling, it suggests a stronger model, or the other AI. If an agent has done a long run of easy work on a very capable model, it suggests a cheaper one to save usage. Each suggestion appears under Approvals, and nothing changes until you approve it.'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.modelAuto, onchange: guard(async (e) => {

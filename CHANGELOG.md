@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (Beta 2 acceptance follow-ups)
+
+- Command approvals: if nobody answers within 4 minutes, the agent is told plainly that nobody answered and the command was not run, instead of "could not reach its approval queue". A request still open when the run ends is withdrawn, so it no longer stays pending on the Approvals page.
+- Setup guide: a connection shown from an earlier test says how old that result is and offers Check again, so it cannot look connected after the sign-in was removed.
+- Task review: a hint under the review notes says they are needed before Accept or Reject can be pressed.
+- New `scripts/preview-uninstall.sh` removes a developer preview (service, checkout, data and the installer's Docker database) after asking, and keeps AI sign-ins and backups.
+
 ## 0.106.0-beta.2
 
 Fixes from the Beta 1 browser acceptance run on 8 December 2026.

@@ -9,7 +9,9 @@ export function managedTaskPanel({h,api,onChange}) {
  const rationale=h('textarea',{rows:3,'aria-label':'Independent review notes',placeholder:'Describe what you independently checked.'});
  const buttons=h('div',{class:'formrow',style:'flex-wrap:wrap'});
  const workerLabel=h('label',{class:'f'},'Execution worker',worker);
- const reviewLabel=h('label',{class:'f'},'Independent review notes',rationale);
+ // Accept and Reject stay disabled until the notes say what was checked; the hint says so, so they do not look broken.
+ const notesHint=h('small',{class:'hint'},'Write what you checked to enable Accept or Reject.');
+ const reviewLabel=h('label',{class:'f'},'Independent review notes',rationale,notesHint);
  const activate=h('button',{class:'btn primary'},'Enable PostgreSQL management');
  const refresh=h('button',{class:'btn'},'Refresh execution status');
  const run=h('button',{class:'btn primary'},'Run with selected agent');
@@ -105,7 +107,7 @@ export function managedTaskPanel({h,api,onChange}) {
   reviewLabel.hidden=!reviewable; rationale.disabled=busy;
   accept.hidden=reject.hidden=!reviewable;
   approve.hidden=!reviewable||!proposal||!delegated?.canApprove;approve.disabled=busy||!loaded;
-  accept.disabled=!canAccept();reject.disabled=busy||!loaded||!rationale.value.trim();
+  accept.disabled=!canAccept();reject.disabled=busy||!loaded||!rationale.value.trim();notesHint.hidden=!!rationale.value.trim();
   drawRecurrence();
   details.replaceChildren(
    linked?h('p',{class:'hint'},'Instructions are locked after activation. An execution report is not proof of completion; only an independent review can close the task.'):null,
@@ -195,7 +197,7 @@ export function managedTaskPanel({h,api,onChange}) {
  cancel.onclick=()=>{const job=activeSchedule();if(job&&confirm('Cancel this queued execution?'))act(async()=>{
   if(!await post('cancelSchedule',{...context(),id:job.id}))throw Error('Execution is no longer queued; refresh its state.');
  });};
- rationale.oninput=()=>{accept.disabled=!canAccept();reject.disabled=busy||!loaded||!rationale.value.trim();};
+ rationale.oninput=()=>{accept.disabled=!canAccept();reject.disabled=busy||!loaded||!rationale.value.trim();notesHint.hidden=!!rationale.value.trim();};
  due.oninput=()=>{const job=activeSchedule();if(job?.state==='queued'&&!editBase)editBase={id:job.id,due_at:job.due_at};if(!due.value)editBase=null;schedule.disabled=busy||!loaded||!worker.value||!due.value;reschedule.disabled=busy||!loaded||!due.value||!editBase;};
  worker.onchange=()=>{run.disabled=busy||!loaded||!worker.value||!!activeSchedule();schedule.disabled=busy||!loaded||!worker.value||!due.value;};
  buttons.append(activate,refresh,run,recover,approve,accept,reject);

@@ -3392,7 +3392,8 @@ async function openSetup(startAt = 0) {
       const head = h('div', { class: 'kv', style: 'justify-content:space-between;margin-bottom:10px' }, h('h2', { style: 'margin:0' }, info.title),
         t.state === 'checking' ? h('span', { class: 'pill info' }, 'Checking…') : h('span', { class: 'pill ' + (t.ok ? 'ok' : 'err') }, t.ok ? 'Connected' : 'Not connected'));
       if (t.state === 'checking') { box.replaceChildren(head, h('p', { class: 'hint' }, 'Making a small test request to verify sign-in. This check can take up to 40 seconds.')); return; }
-      if (t.ok) { box.replaceChildren(head, h('p', {}, `✔ ${t.detail || 'Works'}`, h('span', { class: 'hint' }, ` · via ${c.method === 'cli' ? 'terminal' : 'web'}`)), h('button', { class: 'btn', onclick: () => { W.tests[id] = { ok: false, error: '' }; notifyConnection(id); } }, 'Change how it connects')); return; }
+      // A stored result can be out of date (for example after signing out on the server), so it says how old it is and offers a fresh check.
+      if (t.ok) { box.replaceChildren(head, h('p', {}, `✔ ${t.detail || 'Works'}`, h('span', { class: 'hint' }, ` · via ${c.method === 'cli' ? 'terminal' : 'web'}`)), h('div', { class: 'kv' }, t.stored ? h('button', { class: 'btn', onclick: () => test() }, 'Check again') : null, h('button', { class: 'btn', onclick: () => { W.tests[id] = { ok: false, error: '' }; notifyConnection(id); } }, 'Change how it connects'))); return; }
       const key = h('input', { type: 'password', autocomplete: 'off', placeholder: isGh ? 'ghp_… or github_pat_…' : 'Paste your key', 'aria-label': info.key });
       const ghTerminal = () => h('div', {},
         !c.cli.found
@@ -3437,7 +3438,7 @@ async function openSetup(startAt = 0) {
       };
       // A fresh persisted test is sufficient; do not make a second AI request
       // just because the browser was refreshed. Failed checks are manual retries.
-      for(const id of visible){const c=conn(id);if(!W.tests[id]&&c.readiness?.status==='verified')W.tests[id]={ok:true,detail:'Last connection test passed'};}
+      for(const id of visible){const c=conn(id);if(!W.tests[id]&&c.readiness?.status==='verified')W.tests[id]={ok:true,stored:true,detail:`Last connection test passed${c.readiness.at?` ${ago(c.readiness.at)}`:''}`};}
       const panels = visible.map((id) => connPanel(id, () => { cont.disabled = !okAI().length; }));
       const install = missing.length ? h('div', { class: 'card start-card' }, h('h2', {}, 'Install AI providers'), h('div', { class: 'kv' }, ...missing.map((id) => installBtn(id, afterInstall)), missing.length === 2 ? h('button', { class: 'btn', onclick: () => installOverlay(missing, afterInstall) }, 'Install both') : null)) : null;
       const cont = h('button', { class: 'btn primary big', disabled: !okAI().length, onclick: () => go(2) }, 'Continue');

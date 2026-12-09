@@ -1230,10 +1230,16 @@ export class Engine extends EventEmitter {
   // which posts the request here with this run's one-time token; the answer comes from the Approvals page.
   beginApprovalBridge(agent, signal) {
     const token = randomBytes(24).toString('hex');
-    this.approvalRuns.set(token, { agent, signal });
+    // Requests from this run are withdrawn when the run ends, so none is left waiting on the Approvals page.
+    const end = new AbortController();
+    this.approvalRuns.set(token, { agent, signal: signal ? AbortSignal.any([signal, end.signal]) : end.signal, end });
     return { url: `${this.baseUrl}/api/approval-bridge`, token, bridge: fileURLToPath(new URL('./approval-bridge.js', import.meta.url)) };
   }
-  endApprovalBridge(approval) { if (approval) this.approvalRuns.delete(approval.token); }
+  endApprovalBridge(approval) {
+    if (!approval) return;
+    this.approvalRuns.get(approval.token)?.end.abort(new Error('The run ended before anyone answered.'));
+    this.approvalRuns.delete(approval.token);
+  }
   // The trust slider for one agent: 0 asks for every command, 5 runs everything without asking.
   setTrust(id, b = {}) {
     const agent = this.agents[id];
@@ -1285,7 +1291,19 @@ export class Engine extends EventEmitter {
         return { behavior: 'allow', updatedInput: input };
       }
       const fields = { kind: 'command', title, detail: shown, tool, canExact, program: parsed?.program || '' };
-      const ans = await this._ask(agent, fields, { command: isShell ? command : '', signal });
+      // Answer the bridge before its HTTP request gives up (Node's fetch waits about 5 minutes for a response).
+      const waitMs = Number(process.env.APIARY_APPROVAL_WAIT_MS) || 4 * 60 * 1000;
+      const timer = AbortSignal.timeout(waitMs);
+      let ans;
+      try { ans = await this._ask(agent, fields, { command: isShell ? command : '', signal: signal ? AbortSignal.any([signal, timer]) : timer }); }
+      catch (e) {
+        if (timer.aborted && !signal?.aborted) {
+          const mins = Math.round(waitMs / 60000) || 1;
+          this._msg(agent, { role: 'system', text: `Nobody answered "${title}" within ${mins} minute${mins === 1 ? '' : 's'}, so it was not run.` });
+          return { behavior: 'deny', message: `Nobody answered within ${mins} minute${mins === 1 ? '' : 's'}, so this command was not run. Do the work another way, or say in your report which command needs approval.` };
+        }
+        throw e;
+      }
       signal?.throwIfAborted();
       if (ans.decision !== 'approve') return { behavior: 'deny', message: ans.note || 'The person did not allow this command.' };
       if (ans.mode && ans.mode !== 'once' && isShell) this._rememberCommand(agent, ans.mode, command, parsed, canExact);

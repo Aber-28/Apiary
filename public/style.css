@@ -336,6 +336,7 @@ html{-webkit-text-size-adjust:100%}
  .team .node .n small{display:none}.team .node .n b{max-width:140px}
 }
 
+.rootcause{margin:8px 0;padding:10px 12px;border-radius:10px;border:1px solid color-mix(in srgb,var(--warn,#d97706) 45%,transparent);background:color-mix(in srgb,var(--warn,#d97706) 10%,var(--surface));animation:rc-in .35s ease-out}.rootcause .rc-head{display:flex;align-items:center;gap:6px;margin:0 0 6px;font-weight:700;color:var(--warn,#b45309)}.rootcause ol{margin:4px 0;padding-left:20px}@keyframes rc-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}@media (prefers-reduced-motion:reduce){.rootcause{animation:none}}
 .trouble{margin:8px 0;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;background:var(--surface2)}.trouble ol,.trouble ul{margin:4px 0;padding-left:20px}.trouble code{font-size:12px}
 
 /* always a way out of a chat on a phone */

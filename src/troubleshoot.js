@@ -88,10 +88,10 @@ export function triedFromFacts(f) {
 
 // The agent is asked to answer under four headings. Returns null when it did not, so the old free-text answer still shows.
 export function parseReport(text) {
-  const t = String(text || ''), H = /^\s*(?:#+\s*|\*\*)?(TRIED|FOUND|COULD NOT|YOU NEED TO)\s*:?\s*(?:\*\*)?:?\s*$/gim;
+  const t = String(text || ''), H = /^\s*(?:#+\s*|\*\*)?(TRIED|FOUND|COULD NOT|YOU NEED TO|ROOT CAUSE|PERMANENT FIX)\s*:?\s*(?:\*\*)?:?\s*$/gim;
   const marks = [...t.matchAll(H)]; if (marks.length < 2) return null;
-  const out = { tried: [], found: '', couldnt: [], needYou: [] };
+  const out = { tried: [], found: '', couldnt: [], needYou: [], rootCause: '', permanentFix: [] };
   const items = (x) => x.split('\n').map((l) => l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, '').trim()).filter((l) => l && !/^(none|nothing|n\/a)\.?$/i.test(l));
-  marks.forEach((m, i) => { const body = t.slice(m.index + m[0].length, marks[i + 1]?.index ?? t.length).replace(/```apiary-fix[\s\S]*?```/gi, '').trim(), k = m[1].toUpperCase(); if (k === 'TRIED') out.tried = items(body); else if (k === 'FOUND') out.found = body; else if (k === 'COULD NOT') out.couldnt = items(body); else out.needYou = items(body); });
+  marks.forEach((m, i) => { const body = t.slice(m.index + m[0].length, marks[i + 1]?.index ?? t.length).replace(/```apiary-fix[\s\S]*?```/gi, '').trim(), k = m[1].toUpperCase(); if (k === 'TRIED') out.tried = items(body); else if (k === 'FOUND') out.found = body; else if (k === 'COULD NOT') out.couldnt = items(body); else if (k === 'ROOT CAUSE') out.rootCause = body; else if (k === 'PERMANENT FIX') out.permanentFix = items(body); else out.needYou = items(body); });
   return out;
 }

@@ -24,11 +24,14 @@ Opening any ticket hides the "new ticket" fields; **← All tickets** brings the
 
 ## Problems that come back
 
-A restart can bring a service back without fixing why it stopped. If the same problem on the same device returns (by default the second time within 30 days), Apiary does not just repeat the quick fix as the answer:
+A restart can bring a service back without fixing why it stopped. If the same problem on the same device happens a third time within 30 days (the default), Apiary stops treating the symptom and goes after the cause:
 
 1. It still tries the saved fix first, so the service comes back quickly.
 2. The agent that knows the device then investigates with the most capable model for its AI, looking for the cause: logs from around each outage, memory and disk trends, scheduled jobs, updates, certificates, and what the device depends on.
-3. It is told not to offer the same restart again. If the permanent fix needs a change it cannot make itself, the exact steps are listed under "What you need to do".
-4. The ticket says it is a repeat and names the earlier tickets.
+3. It is told not to offer the same restart again. The report has two extra parts in plain words:
+   - **Real cause:** why it keeps happening. For example: "The VM runs out of memory every few days because it has 2 GB and its services need about 3 GB."
+   - **To fix it for good:** numbered steps. For example: "Give the VM 4 GB of memory in Proxmox, then restart it once." A restart is never accepted as the permanent fix. If the cause is not certain yet, it says what to measure and for how long.
+4. You are told, on the dashboard and on Telegram if you use it, even when the quick fix already brought the device back: "Web server has had this problem 3 times in 30 days. Each time it was only patched… Real cause: … To fix it for good: …"
+5. The ticket names the earlier tickets, holds the cause and the steps, and **stays open** until you have made the change and close it. Being back up for 15 minutes does not close it.
 
 Change this under **Agents, Delegation rules, Problems that come back**: how many earlier fixes make a repeat (0 turns it off) and how many days back to count. A deeper look costs more tokens than a restart, but only for problems that keep returning.

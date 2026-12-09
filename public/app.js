@@ -1493,7 +1493,7 @@ function pageRules() {
   const fs = [field('maxDepth', 'How deep the team can go', '1 = the lead can create sub-agents, 2 = they can create their own. Lower is simpler and cheaper.'), field('maxAgents', 'Maximum agents per project', 'A hard cap on the whole team, including the lead.'), field('maxRounds', 'Delegation rounds per message', 'How many times the lead may hand out work and read reports before it must answer.'), field('maxPeerMessages', 'Agent-to-agent messages per project', 'How many messages agents may send each other. 0 turns teammate messaging off.'), field('maxRetries', 'Retries when a run fails or gets stuck', 'How many times Apiary runs the same job again after a short failure (network, overloaded, stuck) before it changes AI or asks you. Every retry spends tokens, so a lower number costs less. 0 means no retries. The most is 5.', 5),
     field('unblockTries', 'Try a different way, with the strongest AI', 'When a helper fails, how many extra times it is asked to find another approach (using the most capable model) before it is put to you. 0 turns this off. The most is 3.', 3)];
   const appr = h('input', { type: 'checkbox', checked: S.approvalsDefault, 'aria-label': 'Ask before agents create sub-agents or merge changes' });
-  const rc = S.recur || { after: 1, days: 30 };
+  const rc = S.recur || { after: 2, days: 30 };
   const recA = h('input', { type: 'number', min: '0', max: '10', value: rc.after, 'aria-label': 'Dig deeper after this many earlier fixes' }), recD = h('input', { type: 'number', min: '1', max: '365', value: rc.days, 'aria-label': 'Within this many days' });
   const rev = h('input', { type: 'checkbox', checked: S.reviewWork !== false, 'aria-label': 'A teammate reviews finished work before it counts as done' });
   view.replaceChildren(h('h1', {}, 'Delegation rules'), h('p', { class: 'sub-title' }, 'Guard rails that keep teams small and costs predictable.'),
@@ -1501,7 +1501,7 @@ function pageRules() {
       h('label', { class: 'check', style: 'margin-bottom:18px' }, rev, h('span', {}, h('b', {}, 'Teammates review finished work'), h('small', { class: 'hint', style: 'display:block' }, 'When a teammate finishes a job, another teammate checks it. If changes are needed it goes back with notes (twice at most), then you are told. Turn off for faster, cheaper runs.'))),
       fs.map((f) => f.node(f.el)),
       h('h2', { style: 'margin:22px 0 4px;font-size:14px' }, 'Problems that come back'), h('p', { class: 'hint', style: 'margin:0 0 8px' }, 'A quick fix such as a restart can hide a problem that keeps returning. When the same problem on the same device comes back, Apiary stops repeating the quick fix as the answer: it still brings the service back, then the most capable model looks for the real cause and a permanent fix. This costs more tokens, but only for repeats.'),
-      h('label', { class: 'f' }, 'Dig deeper after this many earlier fixes', recA, h('small', {}, '1 means the second time it happens. 0 turns this off.')), h('label', { class: 'f' }, 'Counting problems from the last (days)', recD, h('small', {}, 'Older fixes are not counted as the same problem coming back.')),
+      h('label', { class: 'f' }, 'Dig deeper after this many earlier fixes', recA, h('small', {}, '2 (the default) means the third time it happens, 1 the second time. 0 turns this off.')), h('label', { class: 'f' }, 'Counting problems from the last (days)', recD, h('small', {}, 'Older fixes are not counted as the same problem coming back.')),
       h('button', { class: 'btn primary', onclick: guard(async () => { const r = await api('/api/settings', 'PUT', { recur: { after: Number(recA.value), days: Number(recD.value) }, approvalsDefault: appr.checked, reviewWork: rev.checked, limits: Object.fromEntries(fs.map((f) => [f.k, Number(f.el.value)])) }); S.limits = r.limits; S.recur = r.recur; S.approvalsDefault = r.approvalsDefault; S.reviewWork = rev.checked; toast('Saved'); }) }, 'Save')));
 }
 
@@ -3199,6 +3199,11 @@ async function pageInfra(tab) {
         tr.ticketNum ? h('p', { class: 'hint', style: 'margin:4px 0' }, 'Support ticket ', h('a', { href: `#/tickets/${tr.ticketId}` }, `TK-${String(tr.ticketNum).padStart(4, '0')}`), ' logs every step. Once solved it is kept as reference.') : null,
         working && !rep ? h('p', { class: 'hint' }, 'Looking at it…') : null,
         rep?.basic?.summary ? h('p', { style: 'margin:6px 0' }, rep.basic.summary) : null,
+        rep?.rootCause || rep?.permanentFix?.length ? h('div', { class: 'rootcause' },
+          h('p', { class: 'rc-head' }, svg('M12 2v4M12 18v4M2 12h4M18 12h4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 16, 2), rep.recurring?.count ? ` This keeps happening: ${rep.recurring.count} times in ${rep.recurring.days} days` : ' Root cause'),
+          rep.rootCause ? h('p', {}, h('b', {}, 'Real cause: '), rep.rootCause) : null,
+          rep.permanentFix?.length ? h('div', {}, h('p', { style: 'margin:6px 0 2px;font-weight:600' }, 'To fix it for good:'), h('ol', {}, ...rep.permanentFix.map((c) => h('li', {}, c)))) : null,
+          h('p', { class: 'hint', style: 'margin:6px 0 0' }, 'A restart only helps for a while. The ticket stays open until you have made this change.')) : null,
         rep?.by ? h('p', { class: 'hint', style: 'margin:6px 0' }, working && !rep.ai ? `${rep.by} is investigating. ${rep.byWhy || ''}` : `Investigated by ${rep.by}. ${rep.byWhy || ''}`) : null,
         rep?.tried?.length ? h('div', {}, h('p', { class: 'hint', style: 'margin:6px 0 2px' }, 'What was checked and tried:'), h('ul', {}, ...rep.tried.map((c) => h('li', {}, c)))) : null,
         rep?.ai ? rich(rep.ai) : null,

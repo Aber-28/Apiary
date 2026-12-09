@@ -372,7 +372,7 @@ export class Engine extends EventEmitter {
   }
   // A problem that keeps coming back is not a problem that was fixed: after it has been fixed `after` times in `days` days,
   // the troubleshooter stops replaying the quick fix and digs for the cause with the most capable model. after 0 = off.
-  get recur() { const r = this.store.data.settings.recur || {}; return { after: Number.isInteger(r.after) ? r.after : 1, days: Number.isInteger(r.days) ? r.days : 30 }; }
+  get recur() { const r = this.store.data.settings.recur || {}; return { after: Number.isInteger(r.after) ? r.after : 2, days: Number.isInteger(r.days) ? r.days : 30 }; }   // the third time by default
   setRecur({ after, days } = {}) {
     const cur = this.recur;
     if (after !== undefined) { const n = Number(after); if (!Number.isInteger(n) || n < 0 || n > 10) throw httpErr(400, 'How many earlier fixes must be between 0 and 10 (0 turns it off)'); cur.after = n; }

@@ -24,7 +24,10 @@ It was built to be easy: no accounts, no API keys required, no config files. If 
 * **Talk from your phone.** Two-way Telegram: approvals, your CEO and ticket replies.
 * **Safe by default.** Listens only on your own computer. Your own working copy is never touched.
 * **Take over any time.** Stop an agent and continue its session in your own terminal.
-* **Dark and light mode,** a sidebar with sub-menus, and a layout that works on a phone.
+* **A calm, modern look.** Bigger text, the daily pages always at the top of the menu, everything you set up once in one Settings area, eleven themes, and gentle motion that switches off if your device asks.
+* **Works on your phone.** A bar at the bottom with Home, Chat, Tasks and Approvals.
+
+![A short tour of Apiary](images/demo.gif)
 
 ## Where to start
 
@@ -32,3 +35,6 @@ It was built to be easy: no accounts, no API keys required, no config files. If 
 2. Follow the [setup wizard](getting-started/setup-wizard.md) to connect Claude, Codex and GitHub, or do it [by hand](getting-started/first-run.md)
 3. [Start your first project](using-apiary/projects.md)
 4. Learn how [approvals](using-apiary/approvals.md) and [agent collaboration](using-apiary/collaboration.md) work
+5. Find your way around [the menu and Settings](using-apiary/menu.md)
+
+See the [roadmap](roadmap.md) for what is coming next.

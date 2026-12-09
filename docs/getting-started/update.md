@@ -20,7 +20,7 @@ It shows you everything it will remove, including Claude Code and Codex if Apiar
 
 ## Updating from inside Apiary
 
-**Settings, System, Updates** checks GitHub. You choose how often: **every day** (the default), **every week**, **every month**, or **only when you press the button**. A new version is **downloaded but not installed**, and an **Update ready** chip appears at the top.
+**Settings → System → Updates** checks GitHub. You choose how often: **every day** (the default), **every week**, **every month**, or **only when you press the button**. A new version is **downloaded but not installed**, and an **Update ready** chip appears at the top.
 
 ### If nothing is running
 

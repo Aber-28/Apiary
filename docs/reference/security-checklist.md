@@ -14,12 +14,12 @@ It prints one plain report. It starts a separate throw-away copy of Apiary (port
 
 1. **Only this computer can open it.** Unless you chose `--lan`, Apiary listens on `127.0.0.1` only.
 2. **If you chose `--lan`, protect the route.** Plain http is readable on the network. Use a VPN, an SSH tunnel or an https reverse proxy. Never put Apiary directly on the internet.
-3. **Turn on sign-in** (Security → Sign-in) so you do not rely on the long access link.
+3. **Turn on sign-in** (Settings → Security → Sign-in) so you do not rely on the long access link.
 4. **Keep the data folder private.** `~/.apiary` should be mode 700 and the files inside 600. The self-check tests this.
 5. **Use the vault for logins.** Passwords and keys go in Secrets, never in chat. Values are redacted from chat, logs, memory and exports.
 6. **Leave approvals on.** Agents ask before creating sub-agents, merging, or running commands that change things. Review the plan before you approve it.
 7. **Prefer Safe access** for new projects. Choose Full access only per project, on purpose.
-8. **Back up** (Settings → Backups) and keep one copy off the machine.
+8. **Back up** (Settings → Data → Backups) and keep one copy off the machine.
 9. **Stay current.** The Updates page shows new versions; read the changelog before you update.
 10. **Use a throw-away machine to try risky things.** A virtual machine you can delete is the best place to let an agent loose.
 

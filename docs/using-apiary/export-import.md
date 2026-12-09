@@ -1,6 +1,6 @@
 # Export and import (move to another computer)
 
-Settings → **Export and import** moves everything from one Apiary to another.
+**Settings → Data → Export and import** moves everything from one Apiary to another.
 
 ## Export
 Pick what to include and press **Download export**. You get one `.tar.gz` file with your projects, agents and chats, memory, tasks, tickets, repositories, settings, team meeting minutes, agent profiles and (if you choose) the project files.

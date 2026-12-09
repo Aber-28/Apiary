@@ -1,6 +1,6 @@
 # Writing style and handover notes
 
-Both settings are on **Settings, Appearance**, in their own cards.
+Both settings are on **Settings → General → Agent behaviour**, in their own cards. (Before 0.106.0-beta.3 they were on the Appearance page.)
 
 ## Writing style: plain, simple English
 

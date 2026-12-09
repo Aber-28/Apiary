@@ -11,7 +11,7 @@ Apiary runs `codex exec --json` and resumes sessions between turns. **Safe** acc
 
 ## Web (API key)
 
-Paste an OpenAI API key and **enter a model name** (required) under **Connections → Codex → Web · API key**. Web agents are text-only.
+Paste an OpenAI API key and **enter a model name** (required) under **Settings → Connections → Codex → Web · API key**. Web agents are text-only.
 
 ## Test it
 

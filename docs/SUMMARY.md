@@ -1,6 +1,7 @@
 # Table of contents
 
 * [Apiary](README.md)
+* [Roadmap](roadmap.md)
 
 ## Getting started
 
@@ -32,14 +33,14 @@
 * [Automatic backups](using-apiary/backups.md)
 * [Audit log](using-apiary/audit-log.md)
 * [Project templates](using-apiary/project-templates.md)
-* [The menu](using-apiary/menu.md)
+* [The menu, Settings and the top bar](using-apiary/menu.md)
 * [Task IDs and handovers](using-apiary/task-ids.md)
 * [Global search](using-apiary/global-search.md)
 * [Weekly report](using-apiary/weekly-report.md)
 * [Runbooks](using-apiary/runbooks.md)
 * [Approval rules](using-apiary/approval-rules.md)
 * [Telegram](using-apiary/telegram-alerts.md)
-* [Machine usage in the top bar](using-apiary/machine-usage.md)
+* [The Server chip (machine usage)](using-apiary/machine-usage.md)
 * [Factory reset](using-apiary/factory-reset.md)
 * [Tasks](using-apiary/tasks.md)
 * [Live activity](using-apiary/live-activity.md)

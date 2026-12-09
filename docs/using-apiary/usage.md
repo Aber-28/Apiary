@@ -1,6 +1,6 @@
 # Usage
 
-**Connections → Usage** shows how many tokens each agent has used over the last 14 days. A token is a small piece of text, roughly three-quarters of a word.
+**Settings → Connections → Usage** shows how many tokens each agent has used over the last 14 days. A token is a small piece of text, roughly three-quarters of a word.
 
 - A chart shows tokens per day, split by agent.
 - A table lists each agent's input, output and share.

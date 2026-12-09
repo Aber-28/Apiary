@@ -1,5 +1,7 @@
 # Library
 
+![The Library](../images/library.png)
+
 The Library is a set of ready-made connectors. Pick what you want to connect, such as Proxmox, a Linux server, Home Assistant or a router, and Apiary asks only for what that type needs.
 
 ## How to use it

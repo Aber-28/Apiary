@@ -29,8 +29,14 @@ await check('top bar: wide search, one Server chip, a Help menu', () => {
   const idx = read('public/index.html');
   assert.match(idx, /id="srv" class="srv-btn"/); assert.match(idx, /id="sys" class="sys"/);
   assert.match(idx, /id="help" class="icon-btn help-btn"/); assert.match(idx, /id="helpmenu"/);
-  assert.match(idx, /<kbd class="gs-kbd"/);
+  assert.doesNotMatch(idx, /class="gs-kbd"/, 'no Ctrl K label in the search box');
   assert.match(read('public/app.js'), /\$\('#srvdot'\)\.className = 'dot ' \+ tone/);
+});
+
+await check('the morning brief can always be hidden, with or without a brief yet', () => {
+  const app = read('public/app.js');
+  assert.ok(app.includes("if (st.closedAt && (!b || b.at <= st.closedAt)) return"), 'hidden stays hidden even before the first brief');
+  assert.ok(app.includes("'aria-label': 'Hide the morning brief', onclick: () => save({ closed: true }) }"), 'the Hide button is always there');
 });
 
 await check('Delete project sits behind a ⋯ menu', () => {

@@ -56,4 +56,31 @@ await check('Comfortable is the default spacing, Compact is a choice, and motion
   assert.ok(!/☀️|☕/.test(read('public/app.js')), 'line icons, not emoji');
 });
 
+await check('one Settings area: a single menu entry and a list of its pages beside the page', () => {
+  const app = read('public/app.js'), idx = read('public/index.html');
+  assert.ok(app.includes('const SETTINGS = ['), 'settings pages are listed in one place');
+  const nav = app.slice(app.indexOf('const NAV = ['), app.indexOf('const navLeaves'));
+  for (const id of ["id: 'connections'", "id: 'security'", "id: 'settings'"]) assert.ok(!nav.includes(id), `${id} is no longer its own menu folder`);
+  for (const href of ['#/appearance', '#/behaviour', '#/connections', '#/signin', '#/secrets', '#/backups', '#/updates', '#/folders']) assert.ok(app.slice(app.indexOf('const SETTINGS = ['), app.indexOf('const SETTINGS_PAGES')).includes(`'${href}'`), `${href} is in Settings`);
+  assert.match(idx, /<nav id="setnav" class="setnav" aria-label="Settings" hidden><\/nav>/);
+  assert.ok(app.includes("class: 'nav-item nav-top nav-settings'"), 'the menu has one Settings entry');
+});
+
+await check('Appearance is only about looks; agent settings have their own page', () => {
+  const app = read('public/app.js');
+  const look = app.slice(app.indexOf('function pageAppearance()'), app.indexOf('function pageBehaviour()'));
+  for (const t of ['Writing style', 'Model suggestions', 'Handover notes', 'matchCard()']) assert.ok(!look.includes(t), `${t} is not on Appearance`);
+  const beh = app.slice(app.indexOf('function pageBehaviour()'), app.indexOf('function pageBehaviour()') + 6000);
+  for (const t of ['Writing style', 'Model suggestions', 'Handover notes', 'matchCard()']) assert.ok(beh.includes(t), `${t} is on Agent behaviour`);
+  assert.ok(app.includes("[/^#\\/behaviour$/, () => pageBehaviour()]"));
+});
+
+await check('phones get a bottom tab bar with the waiting approvals count and a More button', () => {
+  const app = read('public/app.js'), css = read('public/style.css');
+  assert.match(read('public/index.html'), /<nav id="tabbar" class="tabbar" aria-label="Quick links"><\/nav>/);
+  assert.ok(app.includes("tab('#/approvals', 'Approvals', P.ok, n || null)"));
+  assert.ok(app.includes("'aria-label': 'Open the full menu'"));
+  assert.match(css, /\.tabbar\{display:none\}/);
+});
+
 console.log('ui refresh checks passed'); t.done();

@@ -39,6 +39,10 @@ Record the installed commit with `git -C ~/.local/share/apiary-preview rev-parse
 
 If an upgrade hold remains, keep Apiary stopped. Preserve the upgrade receipt and verified backup. A database commit whose response was lost may still have succeeded. Recover the pre-upgrade checkout, data and database as a coordinated set into a fresh isolated VM. Review and quarantine restored scheduled work before activation. Do not start the old app against a newer schema. External PostgreSQL requires an operator-coordinated offline database and filesystem backup and a tested recovery procedure. [Backup and recovery instructions](developer-preview-9.md#upgrade-from-dp8)
 
+## Remove a developer preview
+
+To start again from a clean machine, run `bash scripts/preview-uninstall.sh` from a checkout as the user who installed the preview. It stops and removes the user service, the checkout (`~/.local/share/apiary-preview`), the data folder (`~/.apiary-preview`) and, when the installer created it, the `apiary-preview-db` Docker container and volume. It asks you to type REMOVE first (`--yes` skips the question). AI sign-ins, backups, a normal Apiary installation and an external database are kept.
+
 ## Acceptance on the candidate
 
 - Repeat HTTPS reverse-proxy sign-in and live provider execution on the intended Ubuntu setup. Verify both providers where they will be used. Confirm that expired work stops, its attempted result cannot complete the task, and a concurrent task continues.

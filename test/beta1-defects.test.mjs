@@ -66,4 +66,46 @@ await check('D-7: managed runs from the page start in the background and are fol
   assert.match(page, /background:true\}\);let state=await status\(\)/);
 });
 
+await check('D-8: an unanswered command approval is denied in time with an honest message and does not stay pending', async () => {
+  const agent = await engine.createLead({ name: 'D8 project', provider: 'mock', approvals: false });
+  const pendingCmd = () => Object.values(engine.store.data.approvals).filter((r) => r.kind === 'command' && r.agentId === agent.id);
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+  process.env.APIARY_APPROVAL_WAIT_MS = '150';
+  try {
+    const run = engine.beginApprovalBridge(agent, new AbortController().signal);
+    const out = await engine.requestCommandApproval(run.token, { tool_name: 'Bash', input: { command: 'touch /tmp/d8-never' } });
+    assert.equal(out.behavior, 'deny');
+    assert.match(out.message, /Nobody answered within 1 minute, so this command was not run/);
+    assert.equal(pendingCmd().at(-1).status, 'cancelled', 'the timed-out request is withdrawn');
+    engine.endApprovalBridge(run);
+  } finally { delete process.env.APIARY_APPROVAL_WAIT_MS; }
+  // A request still open when the run ends is withdrawn too.
+  const run2 = engine.beginApprovalBridge(agent, new AbortController().signal);
+  const p = engine.requestCommandApproval(run2.token, { tool_name: 'Bash', input: { command: 'touch /tmp/d8-ended' } });
+  await tick();
+  assert.equal(pendingCmd().at(-1).status, 'pending');
+  engine.endApprovalBridge(run2);
+  assert.equal((await p).behavior, 'deny');
+  assert.equal(pendingCmd().at(-1).status, 'cancelled', 'no request is left pending after the run ends');
+  assert.equal(pendingCmd().filter((r) => r.status === 'pending').length, 0);
+  await engine.remove(agent.id);
+});
+
+await check('D-8: the bridge no longer blames an unreachable queue for a missing answer', () => {
+  const src = readFileSync(new URL('../src/approval-bridge.js', import.meta.url), 'utf8');
+  assert.match(src, /No answer came back from Apiary\\'s approval queue in time, so this command was not run\./);
+});
+
+await check('D-9: a stored connection result says how old it is and offers a fresh check', () => {
+  const src = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(src, /W\.tests\[id\]=\{ok:true,stored:true,detail:`Last connection test passed\$\{c\.readiness\.at\?` \$\{ago\(c\.readiness\.at\)\}`:''\}`\}/);
+  assert.match(src, /t\.stored \? h\('button', \{ class: 'btn', onclick: \(\) => test\(\) \}, 'Check again'\)/);
+});
+
+await check('Review notes: the panel says Accept needs notes, and hides the hint once they are written', () => {
+  const src = readFileSync(new URL('../public/managed-task.js', import.meta.url), 'utf8');
+  assert.match(src, /'Write what you checked to enable Accept or Reject\.'/);
+  assert.equal((src.match(/notesHint\.hidden=!!rationale\.value\.trim\(\)/g) || []).length, 2);
+});
+
 console.log('beta1 defect checks passed'); t.done();

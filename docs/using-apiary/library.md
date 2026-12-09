@@ -34,6 +34,8 @@ Each entry shows its product's icon on the Library cards, on the device card and
 
 ## Cloudflare
 
+**Step-by-step guide:** [Connect Cloudflare (MCP)](../connections/cloudflare-mcp.md).
+
 Pick **Cloudflare**, give it a name and paste an **API token**. Create it at dash.cloudflare.com under *My Profile, API Tokens*, and give it only the permissions you need (for example *Zone, DNS, Edit* for one zone). There is no username, password or address to type. **Add and test** asks Cloudflare whether the token is active.
 
 Cloudflare's own **MCP server** (`https://mcp.cloudflare.com/mcp`, the official way for AI agents to use the whole Cloudflare API) is built in. When an agent needs Cloudflare it asks to use the login; once you approve, that turn has Cloudflare's tools available. The token goes to the agent's process through its environment for that turn only. It is never written into a file, the chat or the logs. For now this works for **Claude** agents; Codex agents can still use the token for direct calls.
@@ -53,6 +55,8 @@ If you need something the API key cannot do, the older **username and password**
 Pick **Google** and paste a **service-account key**: in the Google Cloud console create a service account, add a JSON key, and paste the whole file. Apiary checks the key by signing in with it and shows the service account's email. To let agents use a Drive folder, a calendar or a sheet, **share it with that email address**, like sharing with a person. Gmail only works if a Google Workspace admin allows it for the service account. The key is stored in the Secrets vault and only reaches an agent you approve.
 
 ## Notion
+
+**Step-by-step guide:** [Connect Notion (MCP)](../connections/notion-mcp.md).
 
 Pick **Notion** and paste an **MCP token**. A workspace owner creates it in the Notion developer portal with *New MCP token*. Notion offers MCP tokens on the **Business and Enterprise** plans only. Notion's own hosted **MCP server** (`https://mcp.notion.com/mcp`, the official way for AI agents to use Notion) is built in: when an agent needs Notion it asks to use the login, and once you approve, that turn has Notion's tools. The token only travels in an environment variable and is never written to disk.
 

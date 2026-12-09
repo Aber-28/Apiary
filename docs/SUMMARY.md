@@ -72,6 +72,9 @@
 * [Codex](connections/codex.md)
 * [Terminal vs web](connections/terminal-vs-web.md)
 * [Connect Gmail (read-only)](connections/gmail.md)
+* [MCP connections](connections/mcp.md)
+  * [Connect Cloudflare (MCP)](connections/cloudflare-mcp.md)
+  * [Connect Notion (MCP)](connections/notion-mcp.md)
 
 ## GitHub
 

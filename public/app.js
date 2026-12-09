@@ -247,7 +247,7 @@ function renderSide() {
     return h('div', { class: 'conn-row' }, h('span', { class: 'dot '+tone }), h('span', {}, c.id === 'claude' ? 'Claude Code' : c.id === 'codex' ? 'Codex' : 'GitHub'), h('small', {}, label), c.id !== 'github' && c.ready ? usageLine(c.id) : null);
   });
   side.replaceChildren(
-    h('div', { class: 'brand' }, (() => { const s = svg('M12 2.5l8 4.6v9.8l-8 4.6-8-4.6V7.1z', 28); s.style.color = 'var(--accent)'; return s; })(), 'Apiary'),
+    h('div', { class: 'brand' }, h('img', { class: 'brand-logo', src: '/brand/logo-128.webp', alt: '', width: 32, height: 32 }), 'Apiary'),
     newBtn, S.onboardingDone && S.account && !S.account.exists ? h('a', { href: '#/signin', class: 'signin-nag', role: 'alert' }, 'No sign-in yet. Anyone who can reach this page can use it. Create one now') : null, h('nav', { 'aria-label': 'Main', style: 'display:flex;flex-direction:column;gap:6px' }, h('a', { class: 'nav-item nav-top', href: '#/home', 'aria-current': isActive('#/home') ? 'page' : null, onclick: () => $('#side').classList.remove('open') }, svg(ICON.home), h('span', { style: 'flex:1' }, 'Dashboard')), groups),
     workingBox(), h('div', { class: 'conn-box' }, h('h4', {}, 'Connections'), conn.length ? conn : h('small', { class: 'hint' }, 'Checking…')),
     h('div', { class: 'side-foot' }, h('a', { class: 'coffee', href: 'https://www.buymeacoffee.com/aber28', target: '_blank', rel: 'noopener noreferrer', title: 'Apiary is free. If it saves you time, a coffee helps keep it going.' }, h('span', { 'aria-hidden': 'true' }, '☕'), ' Buy me a coffee')));
@@ -3367,7 +3367,7 @@ async function openSetup(startAt = 0) {
 
   const steps = [
     // 0 Welcome
-    () => h('div', {}, h('h1', {}, 'Welcome to Apiary'), h('p', { class: 'sub-title' }, 'A short setup: connect your AI, create your CEO and team through a few questions, choose when your team meets, and decide whether Apiary starts automatically.'),
+    () => h('div', {}, h('img', { class: 'wiz-logo', src: '/brand/logo-512.webp', alt: 'Apiary', width: 120, height: 120 }), h('h1', {}, 'Welcome to Apiary'), h('p', { class: 'sub-title' }, 'A short setup: connect your AI, create your CEO and team through a few questions, choose when your team meets, and decide whether Apiary starts automatically.'),
       h('div', { class: 'wiz-actions' }, h('button', { class: 'btn', onclick: guard(async () => { await api('/api/settings', 'PUT', { onboardingDone: true }); S.onboardingDone = true; root.remove(); toast('You can run setup again from Settings → Setup guide'); if (cur() === '#/setup') location.hash = '#/projects'; }) }, 'Skip for now'), h('span', { style: 'flex:1' }), h('button', { class: 'btn primary big', onclick: () => go(1) }, 'Start setup'))),
     // 1 Connect AI
     () => {

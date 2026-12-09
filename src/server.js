@@ -36,7 +36,7 @@ import { createReadStream } from 'node:fs';
 const gmailPending = new Map();
 import { EVERY } from './limits.js';
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 // ---- "What is new" shown after an update ----
@@ -379,7 +379,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   };
 
   // what can be reached before signing in
-  const OPEN = new Set(['/login', '/login.js', '/login.css', '/theme.js', '/style.css', '/themes.css', '/api/login']);
+  // The sign-in page also shows the logo and browser-tab icons before anyone is signed in.
+  const OPEN = new Set(['/login', '/login.js', '/login.css', '/theme.js', '/style.css', '/themes.css', '/api/login', '/brand/logo-512.webp', '/brand/icon-32.png', '/brand/icon-192.png', '/brand/apple-touch-icon.png']);
   const secure = (req) => PREVIEW_ACCESS ? previewSecure(PREVIEW_ACCESS,req) : req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
   const ipOf = (req) => req.socket.remoteAddress || '?';
 

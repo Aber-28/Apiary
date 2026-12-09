@@ -699,3 +699,7 @@ label.f{gap:3px;margin-bottom:9px}
 
 /* Managed task controls must not override the HTML hidden attribute with flex display. */
 [aria-label="PostgreSQL execution"][hidden], [aria-label="PostgreSQL execution"] [hidden], .task-main > [hidden] { display: none !important; }
+
+/* Logo */
+.brand-logo{width:32px;height:32px;flex:none;object-fit:contain}
+.wiz-logo{display:block;width:120px;height:120px;margin:0 0 8px}

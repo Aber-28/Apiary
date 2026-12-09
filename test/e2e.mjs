@@ -3282,7 +3282,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   const ui3 = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(ui3.indexOf("'Project name', name") < ui3.indexOf("'What should the team do?', goal"), 'the title comes before the description');
   assert.ok(ui3.includes("h('textarea', { rows: '5', placeholder: 'More detail (optional)"), 'a new task has a multi-line details box');
-  assert.ok(ui3.includes('Close the morning brief'), 'the brief has a close button');
+  assert.ok(ui3.includes('Hide the morning brief'), 'the brief has a Hide button');
 }
 
 // ---- plain-chat questions get Approve / Deny / Other buttons ----

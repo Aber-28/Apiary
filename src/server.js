@@ -36,7 +36,7 @@ import { createReadStream } from 'node:fs';
 const gmailPending = new Map();
 import { EVERY } from './limits.js';
 
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 // ---- "What is new" shown after an update ----
@@ -343,7 +343,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
 
   // Sent on every answer: stops framing, content sniffing, outside scripts and referrer leaks.
   const SECURITY_HEADERS = {
-    'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
     'cross-origin-opener-policy': 'same-origin', 'cross-origin-resource-policy': 'same-origin',
     'permissions-policy': 'camera=(), microphone=(), geolocation=(), payment=()',
@@ -379,7 +379,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   };
 
   // what can be reached before signing in
-  const OPEN = new Set(['/login', '/login.js', '/login.css', '/theme.js', '/style.css', '/themes.css', '/api/login']);
+  // The sign-in page also shows the logo, browser-tab icons and the bundled fonts before anyone is signed in.
+  const OPEN = new Set(['/login', '/login.js', '/login.css', '/theme.js', '/style.css', '/themes.css', '/api/login', '/brand/logo-512.webp', '/brand/icon-32.png', '/brand/icon-192.png', '/brand/apple-touch-icon.png', '/fonts/inter-latin-wght-normal.woff2', '/fonts/inter-latin-ext-wght-normal.woff2', '/fonts/jetbrains-mono-latin-wght-normal.woff2']);
   const secure = (req) => PREVIEW_ACCESS ? previewSecure(PREVIEW_ACCESS,req) : req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
   const ipOf = (req) => req.socket.remoteAddress || '?';
 

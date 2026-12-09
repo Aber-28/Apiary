@@ -4,13 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Sign in · Apiary</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/brand/icon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/brand/icon-192.png">
+<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/themes.css">
 <script src="/theme.js"></script>
 <style>
 .signin{max-width:380px;margin:12vh auto;padding:0 16px}
 .signin .card{padding:24px;display:flex;flex-direction:column;gap:14px}
-.signin h1{margin:0 0 4px;font-size:22px}
+.signin .logo{display:block;width:160px;height:160px;margin:0 auto 4px}
 .signin label{display:flex;flex-direction:column;gap:6px;font-weight:600;font-size:12px}
 .signin .err{color:var(--err);min-height:20px;font-size:12px}
 </style>
@@ -18,7 +21,7 @@
 <body>
 <main class="signin">
   <form id="f" class="card" autocomplete="on">
-    <h1>Sign in to Apiary</h1>
+    <img class="logo" src="/brand/logo-512.webp" alt="Apiary" width="160" height="160">
     <label>Username<input id="u" type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
     <label>Password<input id="p" type="password" name="password" autocomplete="current-password" required></label>
     <div id="e" class="err" role="alert"></div>

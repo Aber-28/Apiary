@@ -57,7 +57,7 @@ await check('the layout puts blockers on the left, marks the longest chain', asy
 
 await check('the page, the menu entry and the Waiting for control exist', async () => {
   const ui = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.ok(ui.includes("['#/dependencies', 'What waits for what']") && ui.includes('pageDependencies()') && ui.includes("'Waiting for'"));
+  assert.ok(ui.includes("['#/dependencies', 'Dependencies']") && ui.includes('pageDependencies()') && ui.includes("'Waiting for'"));
 });
 await check('the top bar has a Work in progress button with who does what, and the useless "Running on this machine" is gone', async () => {
   const a = { id: 'w-neo', name: 'Neo', role: 'Developer', provider: 'mock', status: 'working', parentId: null, kind: 'worker', cwd: '/tmp', log: [] }; engine.agents[a.id] = a;

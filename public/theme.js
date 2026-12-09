@@ -2,7 +2,7 @@
 (function () {
   var T = [
     { id: 'dark', name: 'Dark', note: 'The default dark look', dark: true, sw: ['#0e1116', '#1c232d', '#f5b83d'] },
-    { id: 'light', name: 'Bright', note: 'The default bright look', dark: false, sw: ['#f4f5f7', '#ffffff', '#f5b83d'] },
+    { id: 'light', name: 'Light', note: 'The default light look', dark: false, sw: ['#f4f5f7', '#ffffff', '#f5b83d'] },
     { id: 'matrix', name: 'Matrix', note: 'Green on black, with falling code', dark: true, sw: ['#020a04', '#04200c', '#00ff41'] },
     { id: 'glass', name: 'Glass', note: 'Frosted glass over a soft wallpaper', dark: false, sw: ['#cfe0ff', '#ffffff', '#0066d6'] },
     { id: 'glass-dark', name: 'Glass Dark', note: 'Frosted glass at night', dark: true, sw: ['#14122e', '#2a2f4a', '#4da3ff'] },
@@ -51,6 +51,12 @@
       return t;
     }
   };
+  // Spacing: Comfortable (the default, bigger text) or Compact (more fits on the screen).
+  window.apiaryDensity = {
+    get: function () { try { return localStorage.getItem('apiary-density') === 'compact' ? 'compact' : 'comfortable'; } catch (e) { return 'comfortable'; } },
+    apply: function (d) { d = d === 'compact' ? 'compact' : 'comfortable'; document.documentElement.setAttribute('data-density', d); try { localStorage.setItem('apiary-density', d); } catch (e) {} return d; }
+  };
+  window.apiaryDensity.apply(window.apiaryDensity.get());
   var id = window.apiaryTheme.get(); window.apiaryTheme.apply(id);
   if (id === 'matrix') addEventListener('DOMContentLoaded', function () { startRain(); });
 })();

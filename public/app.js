@@ -3053,7 +3053,7 @@ async function pageLibrary() {
   const draw = () => {
     const t = q.value.trim().toLowerCase();
     const list = lib.entries.filter((e) => !t || `${e.name} ${e.blurb}`.toLowerCase().includes(t));
-    grid.replaceChildren(...(list.length ? list.map((e) => h('button', { class: 'libcard', type: 'button', onclick: () => openLibraryForm(e, lib.vault, () => { location.hash = '#/infrastructure'; }) }, e.hasIcon ? libIcon(e.id, 36, e.name) : h('span', { class: 'libicon fb', style: 'width:36px;height:36px;font-size:18px', 'aria-hidden': 'true' }, e.name[0].toUpperCase()), h('span', { class: 'libname' }, e.name), h('small', {}, e.blurb), h('small', { class: 'libway' }, e.methods[0].secret === 'token' ? 'Official API key' : e.methods[0].secret === 'ssh' ? 'SSH login' : e.methods[0].secret === 'login' ? 'Admin login' : 'No login needed')))
+    grid.replaceChildren(...(list.length ? list.map((e) => h('button', { class: 'libcard', type: 'button', onclick: () => openLibraryForm(e, lib.vault, () => { location.hash = '#/infrastructure'; }) }, e.hasIcon ? libIcon(e.id, 36, e.name) : h('span', { class: 'libicon fb', style: 'width:36px;height:36px;font-size:18px', 'aria-hidden': 'true' }, e.name[0].toUpperCase()), h('span', { class: 'libname' }, e.name), h('small', {}, e.blurb), h('small', { class: 'libway' }, e.mcp ? 'Official MCP server' : e.methods[0].secret === 'token' ? 'Official API key' : e.methods[0].secret === 'ssh' ? 'SSH login' : e.methods[0].secret === 'login' ? 'Admin login' : 'No login needed')))
       : [h('p', { class: 'hint' }, 'Nothing matches that.')]));
   };
   q.addEventListener('input', draw); draw();

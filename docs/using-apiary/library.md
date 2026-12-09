@@ -21,7 +21,8 @@ The test first checks that the address answers on its port. For an **SSH login**
 
 - **Servers, hypervisors, routers, NAS:** SSH, ideally with a private key. This also lets [Discovery](discovery.md) list virtual machines and containers.
 - **Proxmox:** SSH for Discovery, or an API token.
-- **Home Assistant, n8n, Coolify:** a long-lived token or API key.
+- **Home Assistant:** a long-lived access token. Agents use Home Assistant's own MCP server. See [Connect Home Assistant (MCP)](../connections/home-assistant-mcp.md).
+- **n8n, Coolify:** an API key.
 - **Nginx Proxy Manager:** the username and password of its admin page.
 - **Kubernetes:** a service account token for the API, or SSH into a control-plane node.
 - **UniFi, Pi-hole, AdGuard Home, Uptime Kuma:** the username and password of the admin page.

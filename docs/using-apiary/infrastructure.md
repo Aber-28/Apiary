@@ -1,5 +1,7 @@
 # Infrastructure map
 
+![The infrastructure map, with made-up devices](../images/map.png)
+
 The **Infrastructure** menu keeps a living map of what you run: servers, Proxmox, Raspberry Pis, VMs, containers, NAS, routers, websites and services, and how they connect.
 
 ## Devices

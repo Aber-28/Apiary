@@ -14,7 +14,7 @@ You use your own Google sign-in (your own Google Cloud project). Nothing goes th
 
 ## Connect each address
 
-1. Open **Settings, Secrets vault** (the vault must be unlocked) and find **Connect Gmail (read-only)**.
+1. Open **Settings → Security → Secrets vault** (the vault must be unlocked) and find **Connect Gmail (read-only)**.
 2. Paste the Client ID and Client secret and press **Open Google sign-in**.
 3. Choose the Google account and allow read access.
 4. The page that opens cannot be reached. That is expected. Copy the whole address from the browser's address bar, paste it into Apiary and press **Finish connecting**.

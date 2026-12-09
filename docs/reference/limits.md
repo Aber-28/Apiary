@@ -14,7 +14,7 @@ Honest numbers, so nothing surprises you. Every figure here was checked against 
 
 ## Handover notes
 
-One short file per multi-step task, overwritten each time, deleted **7 days** after the last update. Switch off under Settings. See [Keep going when an AI runs out](../using-apiary/continuity.md).
+One short file per multi-step task, overwritten each time, deleted **7 days** after the last update. Switch off under **Settings → General → Agent behaviour → Handover notes**. See [Keep going when an AI runs out](../using-apiary/continuity.md).
 
 ## When an AI hits its limit
 

@@ -1,6 +1,6 @@
 # Telegram
 
-Apiary can message you on Telegram when something needs you, so you do not have to keep the page open. If you turn on **two-way**, you can also answer from Telegram: talk to your CEO and reply to support tickets. Open **Settings > Telegram**.
+Apiary can message you on Telegram when something needs you, so you do not have to keep the page open. If you turn on **two-way**, you can also answer from Telegram: talk to your CEO and reply to support tickets. Open **Settings → General → Telegram**.
 
 ## Set it up
 

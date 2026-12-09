@@ -53,14 +53,22 @@ Then open <http://127.0.0.1:7777>. A short setup wizard finds your AI logins and
 | **Infrastructure map** | Connect your servers, test the links and see how everything fits together. |
 | **Secrets vault** | Logins live in an encrypted vault and are redacted from chat, logs and exports. |
 | **Memory** | Agents remember last night, last week and last year. |
-| **Eleven themes** | Dark, Bright, Matrix, Glass, Nord, Tokyo Night, Dracula and more. |
+| **A calm, modern look** | Bigger text, the daily pages always at the top of the menu, everything you set up once in one Settings area, line icons and gentle motion (off when your device asks for less). |
+| **Works on your phone** | A bar at the bottom with Home, Chat, Tasks and Approvals; Settings becomes a row of tabs. |
+| **Eleven themes** | Dark, Light, Matrix, Glass, Nord, Tokyo Night, Dracula and more, in Comfortable or Compact spacing. |
 
 <p align="center">
-<img src="docs/images/chat.png" alt="Chat with a team of agents" width="49%"> <img src="docs/images/map.png" alt="Infrastructure map" width="49%"><br>
-<img src="docs/images/approvals.png" alt="Approving a plan" width="49%"> <img src="docs/images/tasks.png" alt="Tasks with clickable IDs" width="49%">
+<img src="docs/images/dashboard.png" alt="The dashboard" width="49%"> <img src="docs/images/chat.png" alt="A project chat with a team of agents" width="49%"><br>
+<img src="docs/images/approvals.png" alt="Approving a plan" width="49%"> <img src="docs/images/tasks.png" alt="The tasks board" width="49%"><br>
+<img src="docs/images/map.png" alt="Infrastructure map" width="49%"> <img src="docs/images/settings.png" alt="The Settings area" width="49%">
 </p>
+<p align="center"><img src="docs/images/mobile.png" alt="Apiary on a phone" width="80%"></p>
 
-All screenshots use made-up projects and example addresses.
+All screenshots use made-up projects and example addresses. They are made with `scripts/docs-screenshots.mjs`, so they can be redone after any change.
+
+## Roadmap
+
+What just landed, what is being worked on and what comes next: see the [roadmap](docs/roadmap.md).
 
 ## Safe by default
 

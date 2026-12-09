@@ -1,5 +1,7 @@
 # Approvals and review
 
+![A plan waiting for approval](../images/approvals.png)
+
 Apiary is built so that **agents propose and you decide**. By default, every new project asks for your approval before two things happen:
 
 | Request | When it appears | What you can do |

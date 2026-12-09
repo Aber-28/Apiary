@@ -1,10 +1,10 @@
 # Connect GitHub
 
-GitHub is used in two ways: to **clone repositories** for agents to work on, and to **open pull requests**. Open **Connections → GitHub** and pick a method.
+GitHub is used in two ways: to **clone repositories** for agents to work on, and to **open pull requests**. Open **Settings → Connections → GitHub** and pick a method.
 
 ## Sign in (easiest)
 
-Open **Connections → GitHub** and press **Sign in with GitHub**.
+Open **Settings → Connections → GitHub** and press **Sign in with GitHub**.
 
 1. Apiary shows a short code, for example `ABCD-1234`.
 2. Press **Open github.com**, type the code, and approve.
@@ -31,7 +31,7 @@ Press **Create one on GitHub** on the token card (the form opens with the name a
 * **Fine-grained token:** give it access to the repositories you want, with **Contents: read and write** and **Pull requests: read and write**.
 * **Classic token:** tick **repo**.
 
-Paste it under **Connections → GitHub → Web · token** and press **Save**. The token is stored only in your private Apiary file and is passed to git per command, never written into a repository's configuration.
+Paste it under **Settings → Connections → GitHub → Web · token** and press **Save**. The token is stored only in your private Apiary file and is passed to git per command, never written into a repository's configuration.
 
 Or from a terminal: `echo "$GITHUB_TOKEN" | apiary connect github --method token`.
 

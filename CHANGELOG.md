@@ -1,7 +1,23 @@
 # Changelog
 
-## Unreleased (Beta 2 acceptance follow-ups)
+## 0.106.0-beta.3
 
+A new look, and the Beta 2 acceptance follow-ups.
+
+**New look**
+- The new Apiary bee logo: on the sign-in page, at the top of the menu, in the setup guide and as the browser-tab icon.
+- Bigger, easier-to-read text by default. The previous compact look is still available under Appearance → Spacing → Compact.
+- The menu keeps Dashboard, Chat, Projects, Tasks and Approvals always at the top, with the number of approvals waiting. "What waits for what" is now called Dependencies.
+- The top bar: a wider search box, one **Server** chip for CPU, memory, disk and network (it turns amber or red only when something is running out), and a **Help** menu with the documentation, setup guide and updates.
+- "No sign-in yet" is now a strip across the top of the page instead of a box in the menu.
+- Line icons replace emoji, and the dashboard's numbers, task columns and empty pages have icons.
+- Gentle motion: pages slide in, numbers count up, menus and dialogs open smoothly. It all switches off when your device is set to reduce motion.
+- In a project, Save as template and Delete project are in a "⋯" menu, so Delete is not one slip away.
+- The morning brief can always be hidden, even before the first one.
+- The fonts now ship with Apiary, including Maltese letters, so nothing is loaded from Google.
+- After an update, browsers and proxies such as Cloudflare now always get the new page files, even when the version number did not change.
+
+**Beta 2 acceptance follow-ups**
 - Command approvals: if nobody answers within 4 minutes, the agent is told plainly that nobody answered and the command was not run, instead of "could not reach its approval queue". A request still open when the run ends is withdrawn, so it no longer stays pending on the Approvals page.
 - Setup guide: a connection shown from an earlier test says how old that result is and offers Check again, so it cannot look connected after the sign-in was removed.
 - Task review: a hint under the review notes says they are needed before Accept or Reject can be pressed.

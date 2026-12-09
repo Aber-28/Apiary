@@ -4,6 +4,15 @@ import { byId as libraryEntry } from '../library.js';
 import { envName, typeOf } from '../vault.js';
 import { slug, TYPE_LABEL } from '../engine.js';
 
+// The MCP address of a connector that lives on the device: the device's web address (http or https, as saved) plus the path.
+export function mcpUrlFor(it, lib) {
+  if (!lib?.mcp?.path) return lib?.mcp?.url || '';
+  let base = String(it.url || '').trim();
+  if (!/^https?:\/\/[^\s/]+/i.test(base)) base = it.address ? `${lib.web?.scheme || 'https'}://${it.address}${it.port ? ':' + it.port : (lib.web?.port ? ':' + lib.web.port : '')}` : '';
+  if (!base) return '';
+  try { const u = new URL(base); return `${u.protocol}//${u.host}${lib.mcp.path}`; } catch { return ''; }
+}
+
 export class SecretMethods {
   // ---------- secrets ----------
   // MCP connectors this agent may use right now: a connected service whose login the person approved for this turn.
@@ -12,7 +21,10 @@ export class SecretMethods {
     if (!mp) return out;
     for (const it of this.infra.items) {
       const lib = it.lib && libraryEntry(it.lib);
-      if (lib?.mcp && it.secret && mp.has(it.secret) && !out[lib.mcp.name]) out[lib.mcp.name] = { url: lib.mcp.url, envVar: envName(it.secret) };
+      if (!lib?.mcp || !it.secret || !mp.has(it.secret) || out[lib.mcp.name]) continue;
+      // A fixed server (Cloudflare, Notion), or one on the device itself (Home Assistant: its web address plus the MCP path).
+      const url = lib.mcp.url || mcpUrlFor(it, lib);
+      if (url) out[lib.mcp.name] = { url, envVar: envName(it.secret) };
     }
     return out;
   }

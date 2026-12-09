@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Home Assistant through its own MCP server.** Agents can see and control your home through Home Assistant's built-in MCP server (2025.2 or newer), always after your approval, with the token from the vault. The server address follows the device's web address, so HTTPS works too. Step-by-step guide: Connect Home Assistant (MCP).
+- Library cards for MCP connections now say **Official MCP server**.
+
 ## 0.106.0-beta.3
 
 A new look, and the Beta 2 acceptance follow-ups.

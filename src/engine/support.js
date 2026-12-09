@@ -2,6 +2,7 @@
 // These are Engine methods (they use `this` the same way); engine.js adds them to the Engine with useMethods().
 import { UP_MS, gatherFacts, basicAdvice, parseFix, stripFix, isSafeFix, triedFromFacts, parseReport, SYSTEM as TROUBLE_SYSTEM } from '../troubleshoot.js';
 import { sshRun } from '../discovery.js';
+import { dependencyChain } from '../webchain.js';
 import { suggestModel } from '../models.js';
 import { envName } from '../vault.js';
 
@@ -23,7 +24,7 @@ export class SupportMethods {
   // One "case" per outage. You approve repairs once for the case; it closes after the device has been back up for 15 minutes.
   _sshTarget(it) {
     if (!this.vault.unlocked) return null;
-    for (const x of [it, it.parentId && this.infra.get(it.parentId)]) {
+    for (const x of [it, it.parentId && this.infra.get(it.parentId), ...dependencyChain(this.infra, it).map((d) => this.infra.get(d.id))]) {
       if (!x?.secret) continue;
       const sec = this.vault.byName(x.secret), meta = sec && this.vault.list().find((m) => m.id === sec.id);
       if (meta?.type === 'ssh') { const EV = envName(sec.name); return { item: x, name: sec.name, env: { [EV]: this.vault.value(sec.id), [`${EV}_USER`]: this.vault.user(sec.id), [`${EV}_HOST`]: meta.host || x.address, [`${EV}_PORT`]: String(meta.port || 22), [`${EV}_AUTH`]: meta.auth || 'password' } }; }
@@ -149,7 +150,10 @@ export class SupportMethods {
   }
   // The case run is over: log the rest, then resolve the ticket when the device is back, or leave it open for you with what is needed.
   _troubleClose(it) {
-    const t = it.trouble; if (!t?.ticketId) return;
+    const t = it.trouble; if (!t) return;
+    const why = t.report?.rootCause || t.report?.basic?.summary;   // the reason goes on the outage, so the history says why it was down
+    if (why && !t.healthy) { const last = [...(it.history || [])].reverse().find((x) => !x.ok); if (last) last.cause = this.vault.redact(String(why)).slice(0, 300); }
+    if (!t.ticketId) return;
     this._ticketSync(it);
     const tk = this.tickets.all[t.ticketId]; if (!tk) return;
     const rc = t.report?.recurring;

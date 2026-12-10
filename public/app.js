@@ -3223,6 +3223,7 @@ async function pageInfra(tab) {
         h('p', { class: 'hint', style: 'margin:6px 0' }, [i.address ? `${i.address}${i.port ? ':' + i.port : ''}` : '', i.url, i.parentId && byId.get(i.parentId) ? `runs on ${byId.get(i.parentId).name}` : '', (i.links || []).length ? `connects to ${i.links.map((l) => byId.get(l.to)?.name).filter(Boolean).join(', ')}` : '', i.secret ? `login: ${i.secret}` : '', i.os, i.location].filter(Boolean).join(' · ')),
         i.status ? h('p', { class: 'hint' }, `${i.status.detail} (${ago(i.status.at)})`) : null, i.notes ? rich(i.notes) : null,
         deviceHistory(i), autoTroubleToggle(i, draw),
+        i.url && i.secret ? h('button', { class: 'btn', onclick: () => editServiceMonitor(i, draw) }, i.monitor ? 'Edit service health check' : 'Set up service health check') : null,
         panel, h('div', { class: 'formrow', style: 'margin-top:6px' }, fixBtn, test, discover, h('button', { class: 'btn', onclick: () => edit(i) }, 'Update'), h('button', { class: 'btn danger', onclick: guard(async () => { if (!confirm(`Remove "${i.name}" from the map? Nothing on the real machine changes.`)) return; await api(`/api/infra/${i.id}`, 'DELETE'); draw(); }) }, 'Remove')));
     });
     view.replaceChildren(head, tabs, ...allBar, ...cards, rows.length ? rows : (cards.length ? [] : h('div', { class: 'card empty' }, 'Nothing here yet. Add your Proxmox host, Raspberry Pi, VMs or websites, or press Help me map it and the CEO will ask you a few questions.')));
@@ -3249,6 +3250,36 @@ function deviceHistory(i) {
   return box;
 }
 // Opt-in, per device: when the regular check finds it down, Apiary opens the ticket and starts troubleshooting by itself.
+function editServiceMonitor(item, redraw) {
+  const prior = item.monitor || {};
+  const kinds = [['proxmox','Proxmox VE'],['kubernetes','Kubernetes'],['portainer','Portainer'],['github','GitHub'],['vsphere','VMware vCenter']];
+  const type = h('select', {}, ...kinds.map(([id,label]) => h('option',{ value:id, selected:id === (prior.type || item.lib) },label)));
+  const endpoint = h('input', { type:'number', min:1, value:prior.endpointId || '' });
+  const repository = h('input', { placeholder:'owner/repository', value:prior.repository || '' });
+  const expected = h('input', { value:[...(prior.expectedGuests || []), ...(prior.expectedContainers || [])].join(', ') });
+  const rows = [
+    ['portainer', h('label',{class:'f'},'Portainer endpoint ID',endpoint)],
+    ['github', h('label',{class:'f'},'GitHub repository',repository)],
+    ['proxmox vsphere portainer', h('label',{class:'f'},'Expected running guest IDs or container names, comma separated',expected)],
+  ];
+  const show = () => { for (const [types, row] of rows) row.hidden = !types.split(' ').includes(type.value); };
+  type.onchange = show;
+  show();
+  const dlg = h('dialog',{},h('h2',{},'Service health check'),h('p',{class:'hint'},'Checks use the HTTPS address and saved credential on this device. Use a monitoring-only credential.'),
+    h('label',{class:'f'},'Service API',type),...rows.map(([,row])=>row));
+  const save = async body => { await api('/api/infra/' + item.id + '/monitor','PUT',body); dlg.close(); redraw(); };
+  dlg.append(h('div',{class:'dlg-actions'},
+    h('button',{class:'btn',onclick:()=>dlg.close()},'Cancel'),
+    prior.type ? h('button',{class:'btn',onclick:guard(()=>save({enabled:false}))},'Disable') : null,
+    h('button',{class:'btn primary',onclick:guard(()=> {
+      const entries = expected.value.split(',').map(value=>value.trim()).filter(Boolean);
+      return save({ type:type.value, endpointId:Number(endpoint.value), repository:repository.value.trim(), expectedGuests:entries, expectedContainers:entries });
+    })},'Save health check')));
+  dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
 function autoTroubleToggle(i, redraw) {
   return h('label', { class: 'check', style: 'margin:6px 0', title: 'Repairs still need your yes once per outage' }, h('input', { type: 'checkbox', checked: !!i.autoTrouble, onchange: guard(async (e) => { await api(`/api/infra/${i.id}`, 'PUT', { autoTrouble: e.target.checked }); toast(e.target.checked ? `Apiary will troubleshoot ${i.name} by itself when it goes down` : 'Automatic troubleshooting is off'); redraw(); }) }), ' Troubleshoot by itself when it goes down');
 }

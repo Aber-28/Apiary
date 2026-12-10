@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Periodic website expiry and official service API checks turn actionable findings into health warnings and support tickets.
+
 - UniFi Gateway security logs can be received over LAN syslog, searched during troubleshooting, and surfaced through rate-limited support tickets and Telegram alerts.
 
 - **Guides on the item itself.** Cloudflare, Notion, Home Assistant, Gmail, Claude Code and Codex now show a **Guide** chip on their Library card, in the connect window, on the device and on their connection page. Hover it for a short preview with the steps; click it and the whole step-by-step guide slides in from the right, with a list of sections to jump to and copy buttons on commands. The guides ship with Apiary, so they open offline and always match the version you run.

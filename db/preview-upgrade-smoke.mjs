@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 const phase=process.argv[2], file=process.env.PREVIEW_UPGRADE_RECORD;
 const baseline=process.env.PREVIEW_UPGRADE_BASELINE||'DP4';
-assert.ok(['DP4','DP8','DP9'].includes(baseline));
+assert.ok(['DP4','DP8','DP9','Beta 3'].includes(baseline));
+const offline = ['DP9','Beta 3'].includes(baseline);
 const base=process.env.PREVIEW_BASE||'http://127.0.0.1:7793';
 const password=process.env.PREVIEW_UPGRADE_TEST_PASSWORD;
 assert.ok(file&&password);
@@ -29,7 +30,7 @@ if(phase==='before'){
  const completed=await call('/api/preview/status',link);
  assert.equal(completed.task.status,'done');
  const extra={};
- if(baseline==='DP9'){
+ if(offline){
   const interrupted=await call('/api/tasks',{title:'Crash recovery fixture'},201);
   extra.recoveryLink=(await call('/api/preview/board',{legacyTaskId:interrupted.id})).link;
  }
@@ -57,7 +58,7 @@ if(phase==='before'){
  assert.ok(state.verifications.some(v=>v.accepted&&v.rationale===baseline+' independent review'));
  assert.equal(state.task.artifact_contract,null);
  assert.equal((await call('/api/tasks/'+record.task.id)).postgresStatus,'done');
- if(baseline==='DP9'){
+ if(offline){
   const link=record.extra.recoveryLink;
   let recovered;
   for(let i=0;i<20;i++){

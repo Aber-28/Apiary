@@ -36,7 +36,10 @@ secret() (
 [[ "$PIN" =~ ^[0-9a-f]{40}$ ]] || die "Set APIARY_PREVIEW_COMMIT to the full commit SHA from the reviewed release instructions"
 [ ! -e "$DATA/recovery-hold" ] && [ ! -L "$DATA/recovery-hold" ] || die "Recovery hold is active; review the restored installation before enabling Apiary"
 [ ! -e "$DATA/upgrade-hold" ] && [ ! -L "$DATA/upgrade-hold" ] || die "Upgrade hold is active; leave Apiary stopped"
-if [ -f "$DATA/state.json" ] && [ -d "$DIR/.git" ] &&
+# The database configuration is written before the first server start.
+# A saved database needs the same upgrade protection before state.json exists.
+configured_preview(){ [ -f "$DATA/db-url" ] || [ -f "$DATA/state.json" ]; }
+if configured_preview && [ -d "$DIR/.git" ] &&
    [ "$(git -C "$DIR" rev-parse HEAD)" != "$PIN" ] &&
    git -C "$DIR" cat-file -e HEAD:db/migrations/006_recurring_execution.sql; then
  die "Use the pinned offline upgrade procedure for an existing DP9 or later installation"
@@ -161,7 +164,7 @@ fi
 cd "$DIR"
 git fetch origin Gpt-branch
 git merge-base --is-ancestor "$PIN" FETCH_HEAD || die "Requested commit is not on Gpt-branch"
-git merge-base --is-ancestor HEAD "$PIN" || { if [ -f "$DATA/state.json" ]; then die "Refusing to downgrade existing preview data; use the original or a newer release"; fi; }
+git merge-base --is-ancestor HEAD "$PIN" || { if configured_preview; then die "Refusing to downgrade existing preview data; use the original or a newer release"; fi; }
 git checkout --detach "$PIN"
 npm install --no-save --package-lock=false pg@8.16.3 </dev/null
 export APIARY_HOME="$DATA" APIARY_KEYFILE="$DATA/vault.key" APIARY_PORT="$PORT" APIARY_HOST=127.0.0.1 APIARY_NO_UPDATE_CHECK=1

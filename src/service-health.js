@@ -1,4 +1,5 @@
 import { API } from './cloud.js';
+import { EXTRA_MONITORS, PUBLIC_MONITORS, LOGIN_MONITORS, inspectConnector, extraMonitorConfig } from './connector-health.js';
 import { run } from './exec.js';
 import { webChain, webVerdict } from './webchain.js';
 
@@ -7,13 +8,27 @@ const high = (used, total) => Number.isFinite(used) && Number.isFinite(total) &&
 const safeLabel = value => String(value ?? '').replace(/[^a-zA-Z0-9._:/ -]/g, '').slice(0, 100);
 const named = (type, id, summary) => issue(type + ':' + safeLabel(id), summary + ' (' + safeLabel(id) + ')');
 
-async function read(base, path, headers, fetchImpl) {
-  const response = await fetchImpl(new URL(path, base), { headers, redirect: 'error', signal: AbortSignal.timeout(8000) });
+async function read(base, path, headers, fetchImpl, { method = 'GET', body, parse } = {}) {
+  const response = await fetchImpl(new URL(path, base), { headers, method, body, redirect: 'error', signal: AbortSignal.timeout(8000) });
   if (!response.ok) {
     await response.body?.cancel();
     throw Object.assign(Error('Monitoring endpoint refused the request'), { status: response.status });
   }
-  return response.json();
+  if (parse === 'response') { await response.body?.cancel(); return true; }
+  const stream = response.body?.getReader();
+  if (!stream) throw Error('Empty service API response');
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await stream.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 5_000_000) throw Error('Service API response exceeds size limit');
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } finally { await stream.cancel().catch(() => {}); }
 }
 
 // govc is VMware's supported command-line client for the vSphere Web
@@ -54,10 +69,15 @@ export async function inspectService(item, token, { fetchImpl = fetch, inspectWe
       ['domain-expiry', webVerdict({ ...web, tls: null })],
     ].filter(([, verdict]) => verdict?.kind === 'warn').map(([key, verdict]) => issue(key, verdict.summary));
   }
-  if (!token) return null;
+  if (!token && !PUBLIC_MONITORS.has(type)) return null;
   const target = new URL(item.url);
   if (target.protocol !== 'https:' || target.username || target.password) throw Error('Monitoring requires an HTTPS address without embedded credentials');
   const get = (path, headers = API[type]?.auth(token)) => read(target.origin, path, { accept: 'application/json', ...headers }, fetchImpl);
+  if (EXTRA_MONITORS.includes(type)) {
+    if (type === 'tailscale' && target.origin !== 'https://api.tailscale.com') throw Error('Invalid Tailscale API origin');
+    const request = (path, { headers, ...init }) => read(target.origin,path,{ accept:'application/json', ...headers },fetchImpl,init);
+    return inspectConnector(type,item.monitor,token,{get,request});
+  }
   if (type === 'proxmox') {
     const { data } = await get('/api2/json/cluster/resources');
     if (!Array.isArray(data)) throw Error('Unexpected Proxmox response');
@@ -181,12 +201,14 @@ const validRepository = value => typeof value === 'string' && /^[\w.-]+\/[\w.-]+
 export function serviceMonitorConfig(item, body) {
   const invalid = message => Object.assign(Error(message), { status: 400 });
   if (body === null || body?.enabled === false) return null;
-  if (!body || typeof body !== 'object' || !['proxmox','kubernetes','portainer','github','esxi','vsphere'].includes(body.type)) throw invalid('Choose a supported service monitor');
+  if (!body || typeof body !== 'object' || !['proxmox','kubernetes','portainer','github','esxi','vsphere',...EXTRA_MONITORS].includes(body.type)) throw invalid('Choose a supported service monitor');
   let url;
   try { url = new URL(item.url); } catch { throw invalid('Set the service HTTPS address on the device first'); }
   if (url.protocol !== 'https:' || url.username || url.password) throw invalid('Use an HTTPS address without embedded credentials');
-  if (!item.secret) throw invalid('Link a saved monitoring credential to the device first');
+  if (!item.secret && !PUBLIC_MONITORS.has(body.type)) throw invalid('Link a saved monitoring credential to the device first');
   const binding = { type: body.type, origin: url.origin, secret: item.secret };
+  const extra = extraMonitorConfig(binding,body,url,invalid);
+  if (extra) return extra;
   const list = value => [...new Set((Array.isArray(value) ? value : []).map(safeLabel).filter(Boolean))].slice(0,100);
   if (body.type === 'github') {
     if (!validRepository(body.repository) || url.hostname !== 'github.com') throw invalid('Set a GitHub URL and a repository in owner/name format');
@@ -221,8 +243,8 @@ export async function checkServiceHealth(engine) {
       const metadata = monitor && engine.vault.list().find(entry => entry.name === secret);
       const record = metadata && engine.vault.unlocked && engine.vault.byName(secret);
       const value = record && engine.vault.value(record.id);
-      if (monitor && !(value && metadata.type === (['esxi','vsphere'].includes(monitor.type) ? 'login' : 'token'))) return;
-      const credential = ['esxi','vsphere'].includes(monitor?.type) ? { username: engine.vault.user(record.id), password: value } : value;
+      if (monitor && !PUBLIC_MONITORS.has(monitor.type) && !(value && metadata.type === (LOGIN_MONITORS.has(monitor.type) ? 'login' : 'token'))) return;
+      const credential = LOGIN_MONITORS.has(monitor?.type) ? { username: engine.vault.user(record.id), password: value } : PUBLIC_MONITORS.has(monitor?.type) ? null : value;
       let findings;
       try { findings = await inspect(item, credential); }
       catch { findings = [issue('monitor-unavailable', 'The monitoring check could not read the official service API. Check access, certificate trust and the saved credential.')]; }

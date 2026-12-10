@@ -78,6 +78,8 @@
   * [Connect Home Assistant (MCP)](connections/home-assistant-mcp.md)
   * [UniFi Gateway security logs](connections/unifi-security-log.md)
   * [Service health checks](connections/service-health.md)
+  * [Backup, monitoring and home service connections](connections/official-service-connectors.md)
+  * [Discord, Slack and email alerts](connections/additional-alert-channels.md)
 
 ## GitHub
 

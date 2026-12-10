@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- UniFi Gateway security logs can be received over LAN syslog, searched during troubleshooting, and surfaced through rate-limited support tickets and Telegram alerts.
+
 - **Guides on the item itself.** Cloudflare, Notion, Home Assistant, Gmail, Claude Code and Codex now show a **Guide** chip on their Library card, in the connect window, on the device and on their connection page. Hover it for a short preview with the steps; click it and the whole step-by-step guide slides in from the right, with a list of sections to jump to and copy buttons on commands. The guides ship with Apiary, so they open offline and always match the version you run.
 - **A website that is down gets a reason.** Apiary checks the whole chain: the domain registration, DNS, Cloudflare (and what its error code means, including a broken tunnel), the certificate, the reverse proxy, and the devices the site connects to and runs on, then names the first broken link. It warns two weeks before a certificate runs out and 30 days before the domain does. Why it was down is kept on the outage in the device history. New websites troubleshoot by themselves when they go down. A failed website check now says why in plain words (for example "The security certificate has expired") instead of "fetch failed".
 - **Problems that keep coming back get a real answer.** The third time the same problem happens on a device within 30 days (was the second), the deep look now ends with the **real cause** and the **steps to fix it for good**, in plain words, for example "give the VM 4 GB of memory" instead of another restart. You are told even when the restart worked, it shows in a highlighted box on the device, and the ticket stays open until you have made the change.

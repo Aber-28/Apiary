@@ -4,7 +4,12 @@ set -euo pipefail
 umask 077
 ROOT=$(git rev-parse --show-toplevel)
 PIN=$(git -C "$ROOT" rev-parse HEAD)
-DP9=05876ee6ce2194383fb732f91547e331bb4c0cde
+baseline=${1:-DP9}
+case "$baseline" in
+ DP9) baseline_pin=05876ee6ce2194383fb732f91547e331bb4c0cde ;;
+ 'Beta 3') baseline_pin=5fc7f8cfd7f50b7808790b0fa83a7a7658e78491 ;;
+ *) echo 'Use DP9 or Beta 3 as the baseline.' >&2; exit 1 ;;
+esac
 [ "$(git -C "$ROOT" rev-parse refs/heads/Gpt-branch)" = "$PIN" ]
 if docker container inspect apiary-preview-db >/dev/null 2>&1 || docker volume inspect apiary-preview-db >/dev/null 2>&1; then
  echo 'Use a disposable runner without an existing preview database.' >&2
@@ -26,7 +31,7 @@ trap cleanup EXIT
 # own CLI and credentials are outside the workflow under test.
 export PATH="$(dirname "$(command -v node)"):/usr/local/bin:/usr/bin:/bin"
 export APIARY_PREVIEW_REPO="file://$ROOT" APIARY_PREVIEW_YES=1 APIARY_PREVIEW_PORT=7793 APIARY_MOCK=1
-export PREVIEW_UPGRADE_BASELINE=DP9 PREVIEW_UPGRADE_RECORD="$TEST_HOME/baseline.json"
+export PREVIEW_UPGRADE_BASELINE="$baseline" PREVIEW_UPGRADE_RECORD="$TEST_HOME/baseline.json"
 export PREVIEW_UPGRADE_TEST_PASSWORD="Disposable fixture $(openssl rand -hex 16)"
 mkdir -p "$TEST_HOME/backups"
 printf '%s\n' "$PREVIEW_UPGRADE_TEST_PASSWORD" | env HOME="$TEST_HOME" APIARY_HOME="$TEST_HOME/.apiary-preview" node "$ROOT/bin/apiary.js" user set upgrade-user
@@ -45,13 +50,31 @@ if env HOME="$TEST_HOME" APIARY_PREVIEW_COMMIT= bash "$ROOT/install-preview.sh" 
  echo 'An unpinned install unexpectedly succeeded.' >&2
  exit 1
 fi
-grep -q 'full commit SHA' "$TEST_HOME/no-pin.log"
-start "$DP9"
+grep -q 'full commit SHA' "$TEST_HOME/no-pin.log" || { cat "$TEST_HOME/no-pin.log" >&2; exit 1; }
+
+# A configured database can exist before the first state file was saved.
+# Hold a disposable lock so a regression cannot start another installation.
+guard_home="$TEST_HOME/guard"
+guard_dir="$guard_home/.local/share/apiary-preview"
+mkdir -p "$guard_home/.apiary-preview" "$(dirname "$guard_dir")"
+git clone --quiet --shared --no-checkout "$ROOT" "$guard_dir"
+git -C "$guard_dir" checkout --quiet --detach "$baseline_pin"
+printf '%s\n' 'postgresql://fixture@127.0.0.1:1/guard' >"$guard_home/.apiary-preview/db-url"
+test ! -e "$guard_home/.apiary-preview/state.json"
+if (exec 8>"$guard_home/.apiary-preview/install.lock"; flock -n 8
+    env HOME="$guard_home" APIARY_PREVIEW_COMMIT="$PIN" bash "$ROOT/install-preview.sh") >"$TEST_HOME/no-state.log" 2>&1; then
+ echo 'The guided installer unexpectedly accepted an existing configured database without a state file.' >&2
+ exit 1
+fi
+grep -q 'pinned offline upgrade' "$TEST_HOME/no-state.log" || { cat "$TEST_HOME/no-state.log" >&2; exit 1; }
+echo 'The guided installer protects a configured database before the first state file'
+
+start "$baseline_pin"
 if env HOME="$TEST_HOME" APIARY_PREVIEW_COMMIT="$PIN" bash "$ROOT/install-preview.sh" >"$TEST_HOME/unsafe-upgrade.log" 2>&1; then
  echo 'The guided installer unexpectedly bypassed the offline upgrade.' >&2
  exit 1
 fi
-grep -q 'pinned offline upgrade' "$TEST_HOME/unsafe-upgrade.log"
+grep -q 'pinned offline upgrade' "$TEST_HOME/unsafe-upgrade.log" || { cat "$TEST_HOME/unsafe-upgrade.log" >&2; exit 1; }
 node "$ROOT/db/preview-upgrade-smoke.mjs" before
 if env HOME="$TEST_HOME" bash "$ROOT/scripts/preview-upgrade.sh" "$PIN" "$TEST_HOME/backups"; then
  echo 'Unexpectedly upgraded a live instance.' >&2

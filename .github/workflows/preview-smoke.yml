@@ -343,6 +343,10 @@ jobs:
   dp9-offline-upgrade:
     runs-on: ubuntu-latest
     timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [DP9, 'Beta 3']
     steps:
       - uses: actions/checkout@v4
         with:
@@ -351,11 +355,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Back up and upgrade a populated DP9 installation
+      - name: Back up and upgrade a populated preview installation
         shell: bash
+        env:
+          BASELINE: ${{ matrix.baseline }}
         run: |
           set -euo pipefail
           git switch --detach HEAD
           git branch -f Gpt-branch HEAD
           docker pull postgres:16
-          bash db/beta1-upgrade-smoke.sh
+          bash db/beta1-upgrade-smoke.sh "$BASELINE"

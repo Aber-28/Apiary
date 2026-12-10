@@ -11,6 +11,7 @@ import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, statSync, existsSync, readdirSync } from 'node:fs';
 import { CONNECTION_IDS } from './connections.js';
+import { guideFor } from './library.js';
 import { github } from './github.js';
 import { localRepos, inspect as inspectRepo } from './repomap.js';
 import { perform as gitPerform } from './gitops.js';
@@ -64,6 +65,12 @@ function whatsNew(engine) {
   if (!from) { if (!engine.store.data.settings?.onboardingDone) { d.seen = VERSION; engine.store.save(); return { version: VERSION, entries: [] }; } from = null; }
   const entries = changelogEntries().filter((e) => cmpVer(e.version, VERSION) <= 0 && (from ? cmpVer(e.version, from) > 0 : e.version === VERSION)).slice(0, 12);
   return { version: VERSION, from, entries: from === VERSION ? [] : entries };
+}
+// The step-by-step connection guides ship with Apiary (docs/connections), so they open on the item itself, even offline.
+const GUIDES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'connections');
+function readGuide(name) {
+  let text; try { text = readFileSync(path.join(GUIDES, `${name}.md`), 'utf8'); } catch { throw Object.assign(new Error('There is no guide by that name'), { status: 404 }); }
+  return { name, title: (/^#\s+(.+)$/m.exec(text) || [])[1] || name, text: text.slice(0, 100000) };
 }
 const PUBLIC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const HOST = process.env.APIARY_HOST || '127.0.0.1';
@@ -539,6 +546,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       }
       // ----- task board -----
       if (url.pathname === '/api/library' && req.method === 'GET') return json(res, 200, engine.library());
+      { const gm = /^\/api\/guides\/([a-z0-9-]{1,60})$/.exec(url.pathname); if (gm && req.method === 'GET') return json(res, 200, readGuide(gm[1])); }
       { // a Library icon is fetched live from the public internet the first time, then the kept copy is used for good
         const ic = /^\/api\/library\/icon\/([a-z0-9]+)$/.exec(url.pathname);
         if (ic && req.method === 'GET') {
@@ -1058,7 +1066,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       { const cm = /^\/api\/infra\/([\w-]+)\/troubleshoot\/clear$/.exec(url.pathname); if (cm && req.method === 'POST') { await readBody(req); engine.clearTrouble(cm[1]); return json(res, 200, { ok: true }); } }
       { const hm = /^\/api\/infra\/([\w-]+)\/history$/.exec(url.pathname); if (hm && req.method === 'GET') { const it = engine.infra.get(hm[1]); if (!it) throw Object.assign(new Error('No such item'), { status: 404 }); return json(res, 200, historyView(it, Date.now(), Math.min(90, Number(url.searchParams.get('days')) || 14))); } }
       { const tm = /^\/api\/infra\/([\w-]+)\/troubleshoot$/.exec(url.pathname); if (tm && req.method === 'POST') return json(res, 202, await engine.troubleshoot(tm[1])); }
-      if (url.pathname === '/api/infra' && req.method === 'GET') { const meta = engine.vault.list(); return json(res, 200, { items: engine.infra.view().map((i) => { const m = i.secret ? meta.find((x) => x.name === i.secret) : null; const ticket = engine.openTicket(i), { history, ...rest } = i, hv = history?.length ? historyView(i) : null; return { ...rest, ...(m ? { secretKind: typeOf(m) } : {}), ...(ticket ? { ticket } : {}), ...(hv ? { hist: { days: hv.days.map((d) => d.up), last30: hv.last30, since: hv.watchingSince } } : {}) }; }), types: TYPES }); }
+      if (url.pathname === '/api/infra' && req.method === 'GET') { const meta = engine.vault.list(); return json(res, 200, { items: engine.infra.view().map((i) => { const m = i.secret ? meta.find((x) => x.name === i.secret) : null; const ticket = engine.openTicket(i), { history, ...rest } = i, hv = history?.length ? historyView(i) : null; const guide = i.lib && guideFor(i.lib); return { ...rest, ...(guide ? { guide } : {}), ...(m ? { secretKind: typeOf(m) } : {}), ...(ticket ? { ticket } : {}), ...(hv ? { hist: { days: hv.days.map((d) => d.up), last30: hv.last30, since: hv.watchingSince } } : {}) }; }), types: TYPES }); }
       if (url.pathname === '/api/infra' && req.method === 'POST') { const it = engine.infra.add(await readBody(req)); engine.audit.add('infra', { actor: 'You', action: 'added a device', detail: it.name || it.id }); engine.emit('event', { type: 'infra' }); return json(res, 201, it); }
       if ((r = m(/^\/api\/infra\/([\w-]+)(?:\/(test|confirm|answer|discover))?$/))) {
         const [, id, act] = r;

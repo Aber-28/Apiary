@@ -3,6 +3,7 @@ import { managedTaskPanel } from './managed-task.js';
 import { infraMap as buildInfraMap } from './map.js';
 import { quickFor, questionFor } from './needs.js';
 import { layout, LABEL as DEP_LABEL } from './depgraph.js';
+import { guideChip } from './guide.js';
 // Apiary web UI: vanilla JS, no build step. All text is inserted with textContent (never innerHTML),
 // so agent output can never inject markup.
 const S = { agents: [], providers: [], limits: {}, defs: [], approvals: [], approvalsDefault: true, onboardingDone: true, defaultProvider: '', conns: null, msgs: {}, msgsMore: {}, logs: {}, stream: {}, activity: {}, sel: null, tab: 'chat', open: {}, version: '' };
@@ -1012,7 +1013,7 @@ function gmailCard(draw) {
   const finish = guard(async () => { const r = await api('/api/gmail/finish', 'POST', { id: session, pasted: pasted.value }); toast(`Connected ${r.email} (read-only)`); pasted.value = ''; step2.hidden = true; draw(); });
   step2.append(h('p', {}, h('b', {}, '2. '), 'Choose the Google account, then Continue or Allow. If Google says the app is not verified, choose Advanced, then Go to Apiary: it is your own app. When the page that opens cannot be reached, that is expected. Copy the whole address from the address bar and paste it here.'),
     h('p', { class: 'glink hint' }), h('label', { class: 'f' }, 'The address from the browser', pasted), h('button', { class: 'btn primary', onclick: finish }, 'Finish connecting'));
-  return h('div', { class: 'card' }, h('h2', {}, 'Connect Gmail (read-only)'),
+  return h('div', { class: 'card' }, h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px' }, h('h2', { style: 'margin:0' }, 'Connect Gmail (read-only)'), guideChip('gmail')),
     h('p', { class: 'hint' }, 'Agents can search and read this mailbox. They cannot send, delete or change anything: Google is only asked for read access. The sign-in is kept encrypted in this vault, and you approve each use.'),
     h('details', {}, h('summary', {}, 'One-time setup in Google Cloud (about 10 minutes)'), h('ol', { class: 'hint' },
       h('li', {}, link('https://console.cloud.google.com/projectcreate', 'Create a project'), ' (any name, for example Apiary).'),
@@ -1628,7 +1629,7 @@ function pageConnections() {
 }
 function pageConnection(id) {
   crumbs('Connections', CINFO[id].title);
-  refreshConns().then(() => view.replaceChildren(h('h1', {}, CINFO[id].title), h('p', { class: 'sub-title' }, 'Choose how Apiary reaches it.'), h('div', { style: 'max-width:640px' }, connCard(S.conns.find((c) => c.id === id)))));
+  refreshConns().then(() => view.replaceChildren(h('div', { class: 'kv', style: 'gap:10px;align-items:center' }, h('h1', {}, CINFO[id].title), id === 'claude' || id === 'codex' ? guideChip(id) : null), h('p', { class: 'sub-title' }, 'Choose how Apiary reaches it.'), h('div', { style: 'max-width:640px' }, connCard(S.conns.find((c) => c.id === id)))));
 }
 
 // ---------- shared helpers for the 0.6.0 pages ----------
@@ -3053,11 +3054,11 @@ async function pageLibrary() {
   const draw = () => {
     const t = q.value.trim().toLowerCase();
     const list = lib.entries.filter((e) => !t || `${e.name} ${e.blurb}`.toLowerCase().includes(t));
-    grid.replaceChildren(...(list.length ? list.map((e) => h('button', { class: 'libcard', type: 'button', onclick: () => openLibraryForm(e, lib.vault, () => { location.hash = '#/infrastructure'; }) }, e.hasIcon ? libIcon(e.id, 36, e.name) : h('span', { class: 'libicon fb', style: 'width:36px;height:36px;font-size:18px', 'aria-hidden': 'true' }, e.name[0].toUpperCase()), h('span', { class: 'libname' }, e.name), h('small', {}, e.blurb), h('small', { class: 'libway' }, e.mcp ? 'Official MCP server' : e.methods[0].secret === 'token' ? 'Official API key' : e.methods[0].secret === 'ssh' ? 'SSH login' : e.methods[0].secret === 'login' ? 'Admin login' : 'No login needed')))
+    grid.replaceChildren(...(list.length ? list.map((e) => h('div', { class: 'libcell' }, h('button', { class: 'libcard', type: 'button', onclick: () => openLibraryForm(e, lib.vault, () => { location.hash = '#/infrastructure'; }) }, e.hasIcon ? libIcon(e.id, 36, e.name) : h('span', { class: 'libicon fb', style: 'width:36px;height:36px;font-size:18px', 'aria-hidden': 'true' }, e.name[0].toUpperCase()), h('span', { class: 'libname' }, e.name), h('small', {}, e.blurb), h('small', { class: 'libway' }, e.mcp ? 'Official MCP server' : e.methods[0].secret === 'token' ? 'Official API key' : e.methods[0].secret === 'ssh' ? 'SSH login' : e.methods[0].secret === 'login' ? 'Admin login' : 'No login needed')), e.guide ? guideChip(e.guide) : null))
       : [h('p', { class: 'hint' }, 'Nothing matches that.')]));
   };
   q.addEventListener('input', draw); draw();
-  view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Library'), h('p', { class: 'sub-title' }, 'Pick what you want to connect. Apiary uses the official API key or token wherever one exists and puts it in the Secrets vault. SSH is only used where there is nothing else.'))), h('div', { style: 'margin-bottom:14px' }, q), grid);
+  view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Library'), h('p', { class: 'sub-title' }, 'Pick what you want to connect. Apiary uses the official API key or token wherever one exists and puts it in the Secrets vault. SSH is only used where there is nothing else.'))), h('div', { class: 'kv', style: 'margin-bottom:14px;gap:10px;flex-wrap:wrap' }, q, h('span', { class: 'kv hint', style: 'gap:6px' }, 'How the official MCP connections work:', guideChip('mcp'))), grid);
 }
 function openLibraryForm(e, vault, done) {
   let m = e.methods[0];
@@ -3098,7 +3099,7 @@ function openLibraryForm(e, vault, done) {
     } catch (x) { err.textContent = x.message; }
   })(); } }, 'Add and test');
   if (blocked && m.secret) add.disabled = true;
-  const dlg = h('dialog', {}, h('form', { method: 'dialog' }, h('div', { class: 'kv', style: 'gap:10px;margin-bottom:6px' }, e.hasIcon ? libIcon(e.id, 36, e.name) : null, h('h2', { style: 'margin:0' }, `Connect ${e.name}`)),
+  const dlg = h('dialog', {}, h('form', { method: 'dialog' }, h('div', { class: 'kv', style: 'gap:10px;margin-bottom:6px' }, e.hasIcon ? libIcon(e.id, 36, e.name) : null, h('h2', { style: 'margin:0' }, `Connect ${e.name}`), e.guide ? guideChip(e.guide) : null),
     h('p', { class: 'hint', style: blocked ? 'color:var(--err)' : '' }, blocked || 'The login goes into the encrypted Secrets vault. Only its name is kept on the device.'),
     body, err, h('div', { class: 'dlg-actions' }, h('button', { class: 'btn', value: 'cancel' }, 'Cancel'), add)));
   document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.showModal(); (e.fixed ? name : address).focus();
@@ -3218,7 +3219,7 @@ async function pageInfra(tab) {
         rep?.outcome ? h('p', { style: 'font-weight:600;margin:6px 0' }, rep.outcome) : null,
         tr.approved ? h('p', { class: 'hint' }, 'You approved repairs for this problem. This ends once it has been back up for 15 minutes.') : null,
         !working ? h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn', title: 'Wipes these steps and the report', onclick: guard(async () => { await api(`/api/infra/${i.id}/troubleshoot/clear`, 'POST', {}); draw(); }) }, 'Clear')) : null) : null;
-      return h('div', { class: 'card' }, h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' }, h('div', { class: 'kv', style: 'gap:8px' }, iconIdOf(i) ? libIcon(iconIdOf(i), 26, i.name) : null, h('b', {}, i.name), ' ', h('span', { class: 'pill' }, types[i.type] || i.type)), st),
+      return h('div', { class: 'card' }, h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' }, h('div', { class: 'kv', style: 'gap:8px' }, iconIdOf(i) ? libIcon(iconIdOf(i), 26, i.name) : null, h('b', {}, i.name), ' ', h('span', { class: 'pill' }, types[i.type] || i.type), i.guide ? guideChip(i.guide) : null), st),
         h('p', { class: 'hint', style: 'margin:6px 0' }, [i.address ? `${i.address}${i.port ? ':' + i.port : ''}` : '', i.url, i.parentId && byId.get(i.parentId) ? `runs on ${byId.get(i.parentId).name}` : '', (i.links || []).length ? `connects to ${i.links.map((l) => byId.get(l.to)?.name).filter(Boolean).join(', ')}` : '', i.secret ? `login: ${i.secret}` : '', i.os, i.location].filter(Boolean).join(' · ')),
         i.status ? h('p', { class: 'hint' }, `${i.status.detail} (${ago(i.status.at)})`) : null, i.notes ? rich(i.notes) : null,
         deviceHistory(i), autoTroubleToggle(i, draw),

@@ -1022,7 +1022,47 @@ function gmailCard(draw) {
       h('li', {}, 'On the Audience page choose ', h('b', {}, 'Publish app'), ' (In production). Needed: while it says Testing, Google ends the sign-in after 7 days. You do not need to submit it for verification for your own accounts.'),
       h('li', {}, link('https://console.cloud.google.com/auth/clients', 'Create a client'), ' of type ', h('b', {}, 'Desktop app'), '. Copy the Client ID and the Client secret into the boxes below.'))),
     h('div', { class: 'formrow', style: 'margin-top:10px;flex-wrap:wrap' }, h('label', { class: 'f', style: 'flex:2;min-width:240px' }, 'Client ID', id), h('label', { class: 'f', style: 'flex:1;min-width:200px' }, 'Client secret', secret)),
-    h('p', {}, h('b', {}, '1. '), h('button', { class: 'btn primary', onclick: start }, 'Open Google sign-in'), h('span', { class: 'hint' }, '  Repeat for each address; the same client works for both.')), step2);
+    h('p', {}, h('b', {}, '1. '), h('button', { class: 'btn primary', onclick: start }, 'Open Google sign-in'), h('span', { class: 'hint' }, '  Repeat for each address; the same client works for both.')), step2, h('button',{class:'btn',onclick:guard(()=>editGmailMonitor())},'Gmail monitoring rules'));
+}
+async function editGmailMonitor() {
+  const state = await api('/api/gmail/monitor');
+  const account = h('select',{},h('option',{value:''},'Choose a personal Gmail account'),...state.accounts.map(entry =>
+    h('option',{value:entry.id,selected:entry.id===state.accountId},entry.name)));
+  const enabled = h('input',{type:'checkbox',checked:state.enabled});
+  const rows = h('div');
+  const records = [];
+  const status = {
+    ok:'Last check completed', partial:'Some rules could not be checked', limited:'A search exceeded the per-check result limit',
+    unavailable:'Could not check Gmail. Check the saved sign-in and internet access',
+  }[state.status?.state];
+  function add(rule = {}) {
+    const name = h('input',{maxlength:60,value:rule.name||''});
+    const query = h('input',{maxlength:500,value:rule.query||'',placeholder:'label:Important'});
+    const delivery = h('select',{},...[[ 'brief','Daily brief only' ],[ 'alert','Ticket alert and daily brief' ]].map(([value,label]) =>
+      h('option',{value,selected:rule.delivery===value},label)));
+    const fields = { id:rule.id,name,query,delivery };
+    const row = h('fieldset',{},h('label',{class:'f'},'Rule name',name),h('label',{class:'f'},'Gmail search',query),
+      h('label',{class:'f'},'Delivery',delivery),h('button',{class:'btn',onclick:()=>{records.splice(records.indexOf(fields),1);row.remove();}},'Remove rule'));
+    records.push(fields);
+    rows.append(row);
+  }
+  for(const rule of state.rules)add(rule);
+  const dlg = h('dialog',{},h('h2',{},'Gmail monitoring rules'),
+    h('p',{class:'hint'},'Apiary checks only the searches you add and reports counts. Message subjects and contents stay in Gmail.'),
+    status ? h('p',{role:'status'},status + ' · ' + new Date(state.status.at).toLocaleString()) : null,
+    h('label',{class:'check'},enabled,' Check Gmail every five minutes'),
+    h('label',{class:'f'},'Personal Gmail account',account),rows);
+  dlg.append(h('div',{class:'dlg-actions'},
+    h('button',{class:'btn',onclick:()=>{if(records.length<10)add();else toast('Use up to ten Gmail rules.',true);}},'Add rule'),
+    h('button',{class:'btn',onclick:()=>dlg.close()},'Cancel'),
+    h('button',{class:'btn primary',onclick:guard(async()=>{
+      await api('/api/gmail/monitor','PUT',{enabled:enabled.checked,accountId:account.value,rules:records.map(row=>({id:row.id,name:row.name.value,query:row.query.value,delivery:row.delivery.value}))});
+      dlg.close();
+      toast('Gmail monitoring settings saved');
+    })},'Save rules')));
+  dlg.addEventListener('close',()=>dlg.remove(),{once:true});
+  document.body.append(dlg);
+  dlg.showModal();
 }
 function secretForm(draw) {
   const I = (ph, label, extra = {}) => h('input', { type: 'text', autocomplete: 'off', placeholder: ph, 'aria-label': label, ...extra });

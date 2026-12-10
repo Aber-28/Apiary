@@ -4,6 +4,15 @@
 
 The Library is a set of ready-made connectors. Pick what you want to connect, such as Proxmox, a Linux server, Home Assistant or a router, and Apiary asks only for what that type needs.
 
+## Step-by-step guides
+
+Connections that need a few steps on the other side (Cloudflare, Notion, Home Assistant, and also Gmail, Claude Code and Codex) have a **Guide** chip: on the Library card, in the connect window, on the device once it is added, and on the connection's own page.
+
+- **Hover** over **Guide** for a quick preview: what it does, what you need, and the steps.
+- **Click** it to open the whole guide in a panel on the right. The chips at the top jump to each step. Press **Esc** or the **×** to close it.
+
+The guides come with Apiary, so they work without internet and always match your version.
+
 ## How to use it
 
 1. Open **Infrastructure → Library** in the left menu.

@@ -21,7 +21,8 @@
     "public",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "docs/connections"
   ],
   "repository": {
     "type": "git",

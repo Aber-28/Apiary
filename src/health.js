@@ -4,6 +4,7 @@
 import { statfsSync, existsSync } from 'node:fs';
 import { damaged } from './safefile.js';
 import path from 'node:path';
+import { checkServiceHealth } from './service-health.js';
 
 const GB = (n) => (n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + ' GB' : Math.round(n / 1e6) + ' MB');
 const mins = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };
@@ -25,6 +26,10 @@ export class Health {
     for (const d of damaged) out.push({ id: 'damaged-' + d.file, level: d.restored ? 'warn' : 'err', title: `${d.file} could not be read`, problem: `It was damaged (often a power cut during a save). Apiary kept it as ${d.kept} in its data folder${d.restored ? ' and is using the last good copy, so recent changes may be missing' : ' and found no good copy, so it started that part empty'}.`, fix: d.restored ? 'Check that your recent work is there. If something is missing, restore a backup (Settings > Backups).' : 'Restore a backup (Settings > Backups), or send the kept file to support. Nothing was deleted.', link: '#/backups' });
     // devices on the map
     for (const it of e.infra.items) {
+      for (const id of Object.values(it.serviceHealth?.active || {})) {
+        const ticket = e.tickets.all[id];
+        if (ticket?.status === 'open' || ticket?.status === 'working') out.push({ id: 'service-health-' + id, level: 'warn', title: ticket.title, problem: ticket.description, fix: 'Review the service monitoring ticket.', link: '#/tickets/' + id });
+      }
       if (!it.status || it.status.ok) continue;
       out.push({ id: 'device-' + it.id, level: 'err', title: `${it.name} is not answering`, problem: `${it.status.detail || 'No answer'}. Last checked ${mins(now - it.status.at)} ago.`, fix: 'Check that it is powered on and on the network, then press Test on the Devices page. If it has moved, edit its address.', link: '#/infrastructure' });
     }
@@ -65,6 +70,7 @@ export class Health {
     this.running = true;
     try {
       if (probe) await Promise.all(this.engine.infra.items.filter((i) => i.address || i.url).map((i) => this.engine.infra.test(i.id).catch(() => {})));
+      if (probe) await checkServiceHealth(this.engine);
       if (probe) await this.engine.connections.view('github').catch(() => {});
       const items = this.evaluate().filter((i) => !(i.level === 'info' && this.isSnoozed(i.id)));
       const level = items.reduce((m, i) => (LEVEL[i.level] > LEVEL[m] ? i.level : m), 'ok');
@@ -73,7 +79,7 @@ export class Health {
       this.state = { at: Date.now(), items, level };
       if (probe) this.engine.emit('event', { type: 'infra' });
       this.engine.emit('event', { type: 'health', level, count: this.count });
-      for (const i of fresh) if (i.level !== 'info') this.engine.emit('health-new', i);
+      for (const i of fresh) if (i.level !== 'info' && !i.id.startsWith('service-health-')) this.engine.emit('health-new', i);
       return this.state;
     } finally { this.running = false; }
   }

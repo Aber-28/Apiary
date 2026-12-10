@@ -2,6 +2,7 @@
 import { UniFiLog, listenUniFiLog, uniFiLogConfig } from './unifi-log.js';
 // HTTP + SSE server. Binds to localhost by default because agents can run commands on this machine.
 import { typeOf } from './vault.js';
+import { serviceMonitorConfig } from './service-health.js';
 import { watchExecutionLease } from './execution-lease.js';
 import { verifyArtifact } from './artifact-verification.js';
 import { previewAccess, previewSecure, previewOriginMatches, checkPreviewRequest } from './preview-access.js';
@@ -1074,6 +1075,16 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         return createReadStream(f).pipe(res);
       }
       // ----- infrastructure map -----
+      if (req.method === 'PUT' && (r = m(/^\/api\/infra\/([\w-]+)\/monitor$/))) {
+        const item = engine.infra.get(r[1]);
+        if (!item || item.state === 'proposed') return json(res, 404, { error: 'Choose a confirmed device' });
+        const monitor = serviceMonitorConfig(item, await readBody(req));
+        if (JSON.stringify(item.monitor ?? null) !== JSON.stringify(monitor)) delete item.serviceHealth;
+        item.monitor = monitor;
+        engine.infra._save();
+        engine.emit('event', { type: 'infra' });
+        return json(res, 200, { monitor: item.monitor });
+      }
       { const cm = /^\/api\/infra\/([\w-]+)\/troubleshoot\/clear$/.exec(url.pathname); if (cm && req.method === 'POST') { await readBody(req); engine.clearTrouble(cm[1]); return json(res, 200, { ok: true }); } }
       { const hm = /^\/api\/infra\/([\w-]+)\/history$/.exec(url.pathname); if (hm && req.method === 'GET') { const it = engine.infra.get(hm[1]); if (!it) throw Object.assign(new Error('No such item'), { status: 404 }); return json(res, 200, historyView(it, Date.now(), Math.min(90, Number(url.searchParams.get('days')) || 14))); } }
       { const tm = /^\/api\/infra\/([\w-]+)\/troubleshoot$/.exec(url.pathname); if (tm && req.method === 'POST') return json(res, 202, await engine.troubleshoot(tm[1])); }

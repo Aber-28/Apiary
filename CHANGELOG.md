@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Official backup, network, monitoring and home service checks are available from the device panel, with optional Slack, Discord and email ticket alerts.
+
 - Periodic website expiry and official service API checks turn actionable findings into health warnings and support tickets.
 
 - UniFi Gateway security logs can be received over LAN syslog, searched during troubleshooting, and surfaced through rate-limited support tickets and Telegram alerts.

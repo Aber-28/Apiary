@@ -2,6 +2,7 @@
 import { UniFiLog, listenUniFiLog, uniFiLogConfig } from './unifi-log.js';
 // HTTP + SSE server. Binds to localhost by default because agents can run commands on this machine.
 import { typeOf } from './vault.js';
+import { alertChannelConfig, startAlertChannels } from './alert-channels.js';
 import { serviceMonitorConfig } from './service-health.js';
 import { watchExecutionLease } from './execution-lease.js';
 import { verifyArtifact } from './artifact-verification.js';
@@ -1271,6 +1272,8 @@ export async function main(links = []) {
     spawn('sh', ['-c', 'sleep 1; exec "$@"', 'sh', process.execPath, ...process.argv.slice(1)], { detached: true, stdio: 'ignore', env: process.env, cwd: process.cwd() }).unref();
     setTimeout(() => process.exit(0), 200);
   };
+  const alertChannels = alertChannelConfig(process.env.APIARY_ALERT_CHANNELS);
+  const stopAlertChannels = alertChannels.length ? startAlertChannels(engine,alertChannels) : null;
   const config = uniFiLogConfig(process.env);
   let stopUniFiLog;
   if (config) {
@@ -1320,6 +1323,7 @@ export async function main(links = []) {
     if(exiting)return;
     exiting=true;
     stopUniFiLog?.();
+    stopAlertChannels?.();
     if(server.stopManagedExecutions){
       let timer;
       try{

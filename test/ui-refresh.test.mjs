@@ -19,7 +19,7 @@ await check('fonts ship with Apiary and load before sign-in, with nothing fetche
 
 await check('the pages used every day sit at the top of the menu', () => {
   const app = read('public/app.js');
-  assert.ok(app.includes("const DAILY = [['#/home', 'Dashboard'], ['#/chat', 'Chat'], ['#/projects', 'Projects'], ['#/tasks', 'Tasks'], ['#/approvals', 'Approvals']];"));
+  assert.ok(app.includes(`const DAILY = [['#/home', 'Dashboard'], ['#/chat', 'Chat'], ['#/projects', 'Projects'], ['#/tasks', 'Tasks'], ['#/approvals', 'Approvals'], ['#/stuck', "What's stuck"]];`));
   const ws = app.slice(app.indexOf("{ id: 'workspace'"), app.indexOf("{ id: 'agents'"));
   for (const href of ['#/chat', '#/projects', '#/tasks', '#/approvals']) assert.ok(!ws.includes(`'${href}'`), `${href} is not repeated inside Workspace`);
   assert.ok(app.includes('function renderBanner()'), 'the sign-in warning is a strip under the top bar');

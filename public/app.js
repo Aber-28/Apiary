@@ -204,6 +204,7 @@ applyTheme(window.apiaryTheme.get());
 
 // Small icons for the menu's pages and folders (the headings have their own).
 const P = {
+  alert: 'M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z M12 9v4 M12 17h.01',
   folder: 'M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z', task: 'M9 11l3 3L22 4 M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11',
   ok: 'M22 11.08V12a10 10 0 1 1-5.93-9.14 M22 4L12 14.01l-3-3', buoy: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4.93 4.93l4.24 4.24 M14.83 14.83l4.24 4.24 M14.83 9.17l4.24-4.24 M4.93 19.07l4.24-4.24',
   term: 'M4 17l6-6-6-6 M12 19h8', doc: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8', book: 'M4 19.5A2.5 2.5 0 0 1 6.5 17H20 M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z',
@@ -223,7 +224,7 @@ const P = {
   inbox: 'M22 12h-6l-2 3h-4l-2-3H2 M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z', alert: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01',
   zap: 'M13 2L3 14h9l-1 8 10-12h-9z', clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2', search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35', server: 'M2 4h20v7H2z M2 13h20v7H2z M6 7.5h.01 M6 16.5h.01',
 };
-const NAV_ICON = { '#/home': ICON.home, '#/chat': ICON.chat, '#/projects': P.folder, '#/tasks': P.task, '#/dependencies': P.task, '#/approvals': P.ok, '#/tickets': P.buoy, '#/terminal': P.term, '#/project-templates': P.doc, '#/runbooks': P.book, '#/reports': P.bars,
+const NAV_ICON = { '#/stuck': P.alert, '#/home': ICON.home, '#/chat': ICON.chat, '#/projects': P.folder, '#/tasks': P.task, '#/dependencies': P.task, '#/approvals': P.ok, '#/tickets': P.buoy, '#/terminal': P.term, '#/project-templates': P.doc, '#/runbooks': P.book, '#/reports': P.bars,
   '#/agents': ICON.agents, '#/organisation': P.org, '#/meetings': P.cal, '#/teams': P.layers, '#/templates': P.userplus, '#/rules': P.shuffle, '#/memory': P.db, '#/repositories': P.branch,
   '#/infrastructure': ICON.infra, '#/library': P.box, '#/infrastructure/map': P.map, '#/health': P.pulse, '#/connections': P.grid, '#/usage': P.bars, '#/connections/claude': P.cpu, '#/connections/codex': P.cpu, '#/connections/github': ICON.link, '#/repomap': P.branch,
   '#/signin': P.key, '#/secrets': P.lock, '#/policy': ICON.shield, '#/access': P.shield, '#/audit': P.clip, '#/appearance': P.palette, '#/behaviour': P.chat2, '#/telegram': P.send, '#/backups': P.save, '#/transfer': P.down, '#/reset': P.trash, '#/updates': P.refresh, '#/startup': P.power, '#/folders': P.folder, '#/setup': P.help };
@@ -233,7 +234,7 @@ const navIco = (d) => { const e = svg(d || P.dot, 16, 1.8); e.setAttribute('clas
 // ---------- sidebar ----------
 const DOCS_URL = 'https://aber-28.gitbook.io/aber-28-docs/';
 // The pages used every day sit at the top of the menu, always visible, one click away.
-const DAILY = [['#/home', 'Dashboard'], ['#/chat', 'Chat'], ['#/projects', 'Projects'], ['#/tasks', 'Tasks'], ['#/approvals', 'Approvals']];
+const DAILY = [['#/home', 'Dashboard'], ['#/chat', 'Chat'], ['#/projects', 'Projects'], ['#/tasks', 'Tasks'], ['#/approvals', 'Approvals'], ['#/stuck', "What's stuck"]];
 // A menu entry is [href, label] or { id, label, items: [...] } (a folder; folders can hold folders).
 const NAV = [
   { id: 'workspace', label: 'Workspace', icon: P.layers, items: [['#/dependencies', 'Dependencies'], ['#/tickets', 'Support tickets'], ['#/terminal', 'Terminal sessions'],
@@ -270,6 +271,7 @@ function renderSide() {
   const newBtn = h('button', { class: 'btn primary big', onclick: () => openNewProject() }, svg(ICON.plus, 16, 2.2), 'New project');
   const badgeFor = (href) => {
     if (href === '#/approvals' && pendingCount()) return { n: pendingCount(), label: 'waiting' };
+    if (href === '#/stuck' && S.taskCounts?.blocked) return { n: S.taskCounts.blocked, label: 'stuck', err: true };
     if (href === '#/runbooks' && S.runbookDrafts) return { n: S.runbookDrafts, label: 'to review' };
     if (href === '#/health' && S.health?.count) return { n: S.health.count, label: 'warnings', err: S.health.level === 'err' };
     return null;
@@ -372,6 +374,7 @@ const ROUTES = [
   [/^#\/projects$/, () => pageProjects()],
   [/^#\/project\/([\w-]+)$/, (m) => pageProject(m[1])],
   [/^#\/approvals$/, () => pageApprovals()],
+  [/^#\/stuck$/, () => pageStuck()],
   [/^#\/terminal$/, () => pageTerminals()],
   [/^#\/agents$/, () => pageAgents()],
   [/^#\/templates$/, () => pageTemplates()],
@@ -402,7 +405,7 @@ addEventListener('hashchange', route);
 function refreshConns() { return api('/api/connections').then((c) => { S.conns = c; renderSide(); }).catch(() => {}); }
 async function loadState() {
   const st = await api('/api/state');
-  Object.assign(S, { previewEnabled: !!st.previewEnabled, agents: st.agents, providers: st.providers, limits: st.limits, recur: st.recur, defs: st.defs, teams: st.teams || [], memory: st.memory || { enabled: true, count: 0 }, approvals: st.approvals || [], reviewWork: st.reviewWork !== false, approvalsDefault: st.approvalsDefault !== false, onboardingDone: st.onboardingDone !== false, orgDone: !!st.orgDone, account: st.account || { exists: false }, defaultProvider: st.defaultProvider || '', version: st.version, meeting: st.meeting || { frequency: 'off' }, autoUpdate: st.autoUpdate !== false, updateCheck: st.updateCheck || 'daily', vault: st.vault || { exists: false, unlocked: false }, update: st.update || null, plainEnglish: st.plainEnglish !== false, imageKeepDays: st.imageKeepDays ?? 30, handover: st.handover !== false, modelAuto: !!st.modelAuto });
+  Object.assign(S, { taskCounts: st.tasks || {}, checkEvidence: st.checkEvidence, fixFirst: st.fixFirst, previewEnabled: !!st.previewEnabled, agents: st.agents, providers: st.providers, limits: st.limits, recur: st.recur, defs: st.defs, teams: st.teams || [], memory: st.memory || { enabled: true, count: 0 }, approvals: st.approvals || [], reviewWork: st.reviewWork !== false, approvalsDefault: st.approvalsDefault !== false, onboardingDone: st.onboardingDone !== false, orgDone: !!st.orgDone, account: st.account || { exists: false }, defaultProvider: st.defaultProvider || '', version: st.version, meeting: st.meeting || { frequency: 'off' }, autoUpdate: st.autoUpdate !== false, updateCheck: st.updateCheck || 'daily', vault: st.vault || { exists: false, unlocked: false }, update: st.update || null, plainEnglish: st.plainEnglish !== false, imageKeepDays: st.imageKeepDays ?? 30, handover: st.handover !== false, modelAuto: !!st.modelAuto });
   S.health = st.health; S.runbookDrafts = st.runbookDrafts || 0; renderUpdateChip(); renderSignOut();
   const pv = $('#help-preview'); if (pv) pv.hidden = !S.previewEnabled;
   updateBadge();
@@ -567,6 +570,41 @@ function needBar(items, { reply, focusInput, scrollTo } = {}) {
   return h('section', { class: 'needbar', role: 'region', 'aria-label': 'Waiting for you' },
     h('div', { class: 'need-head' }, h('span', { class: 'need-badge' }, String(items.length)), h('b', {}, items.length === 1 ? 'Waiting for you' : 'Waiting for you, one at a time or all of them')), ...rows);
 }
+// What a task has to show for itself (files changed, commands run, a written answer), checked before it was closed.
+function evidenceBox(ev) {
+  const bad = !ev.ok;
+  return h('div', { class: 'evidence' + (bad ? ' bad' : '') },
+    h('p', { class: 'ev-head' }, svg(bad ? P.alert : P.ok, 15, 2), bad ? (ev.missing?.length ? ' A file it named is missing' : ' Nothing to show for it yet') : ' Evidence it was done'),
+    ev.filesCount ? h('p', {}, `${ev.filesCount} file${ev.filesCount === 1 ? '' : 's'} changed: `, h('code', {}, ev.files.slice(0, 6).join(', ')), ev.filesCount > 6 ? ' …' : '') : null,
+    ev.commandsCount ? h('details', {}, h('summary', {}, `${ev.commandsCount} command${ev.commandsCount === 1 ? '' : 's'} run`), h('ul', {}, ev.commands.map((c) => h('li', {}, h('code', {}, c))))) : null,
+    ev.kind === 'answer' ? h('p', {}, `A written answer of ${ev.words} words.`) : null,
+    ev.testsClaimed ? h('p', { class: 'hint' }, 'It says the tests passed (Apiary did not run them).') : null,
+    ev.missing?.length ? h('p', {}, 'Not found: ', h('code', {}, ev.missing.join(', '))) : null,
+    h('small', { class: 'hint' }, `Checked ${ago(ev.checkedAt)}`));
+}
+
+// Everything that is stuck, in one place, grouped by cause, with what to do.
+async function pageStuck() {
+  crumbs('Workspace', "What's stuck");
+  view.replaceChildren(h('h1', {}, "What's stuck"), h('p', { class: 'hint' }, 'Loading…'));
+  const r = await api('/api/stuck');
+  const head = h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, "What's stuck"),
+    h('p', { class: 'sub-title' }, 'Every task that is blocked or has stopped moving, grouped by cause, with what to do. Before a task lands here, Apiary retries, tries a different way and, if it is on, lets a specialist try to fix it.')));
+  const stat = (n, label, cls = '') => h('div', { class: 'stuck-stat ' + cls }, h('b', {}, String(n)), h('span', {}, label));
+  const stats = h('div', { class: 'stuck-stats' }, stat(r.blocked, 'stuck', r.blocked ? 'err' : ''), stat(r.fixing, 'being fixed'), stat(r.quiet, 'not moving'), h('a', { class: 'stuck-stat', href: '#/approvals' }, h('b', {}, String(r.approvals)), h('span', {}, 'approvals waiting')));
+  if (!r.total) { view.replaceChildren(head, stats, h('div', { class: 'card empty' }, svg(P.ok, 22, 2), h('p', {}, 'Nothing is stuck. Everything is moving or done.'))); return; }
+  const item = (it) => h('div', { class: 'card stuck-item' + (it.state === 'fixing' ? ' fixing' : '') },
+    h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' },
+      h('a', { href: `#/task/${it.id}`, class: 'stuck-title' }, h('span', { class: 'pill' }, it.code), ' ', it.title),
+      h('span', { class: 'pill ' + (it.state === 'blocked' ? 'err' : 'info') }, it.state === 'fixing' ? 'A specialist is fixing it' : it.state === 'quiet' ? 'Not moving' : 'Stuck')),
+    h('small', { class: 'hint' }, [it.assignee && `With ${it.assignee}`, it.project && `Project ${it.project}`, `since ${ago(it.since)}`].filter(Boolean).join(' · ')),
+    h('p', { style: 'margin:8px 0 4px' }, it.why),
+    it.tried?.length || it.fixTried ? h('p', { class: 'hint', style: 'margin:0 0 6px' }, 'Already tried: ', [...(it.tried || []), it.fixTried ? 'a specialist had a go' : ''].filter(Boolean).join('; ')) : null,
+    it.state !== 'fixing' && it.steps?.length ? h('ol', { class: 'stuck-steps' }, it.steps.map((x) => h('li', {}, x))) : null,
+    h('div', { class: 'kv' }, h('a', { class: 'btn', href: `#/task/${it.id}` }, 'Open the task')));
+  view.replaceChildren(head, stats, ...r.groups.flatMap((g) => [h('h2', { class: 'stuck-cause' }, g.cause, h('span', { class: 'badge' }, g.count)), ...g.items.map(item)]));
+}
+
 function pageApprovals() {
   crumbs('Workspace', 'Approvals');
   const draw = () => {
@@ -1537,13 +1575,17 @@ function pageRules() {
   const rc = S.recur || { after: 2, days: 30 };
   const recA = h('input', { type: 'number', min: '0', max: '10', value: rc.after, 'aria-label': 'Dig deeper after this many earlier fixes' }), recD = h('input', { type: 'number', min: '1', max: '365', value: rc.days, 'aria-label': 'Within this many days' });
   const rev = h('input', { type: 'checkbox', checked: S.reviewWork !== false, 'aria-label': 'A teammate reviews finished work before it counts as done' });
+  const evi = h('input', { type: 'checkbox', checked: S.checkEvidence !== false, 'aria-label': 'Check done against evidence' });
+  const fix = h('input', { type: 'checkbox', checked: S.fixFirst !== false, 'aria-label': 'Let a specialist fix stuck work before asking me' });
   view.replaceChildren(h('h1', {}, 'Delegation rules'), h('p', { class: 'sub-title' }, 'Guard rails that keep teams small and costs predictable.'),
     h('div', { class: 'card', style: 'max-width:640px' }, h('label', { class: 'check', style: 'margin-bottom:18px' }, appr, h('span', {}, h('b', {}, 'Ask me first (default for new projects)'), h('small', { class: 'hint', style: 'display:block' }, 'Approve or deny new sub-agents and merges of their work. You can change this per project when you create it.'))),
       h('label', { class: 'check', style: 'margin-bottom:18px' }, rev, h('span', {}, h('b', {}, 'Teammates review finished work'), h('small', { class: 'hint', style: 'display:block' }, 'When a teammate finishes a job, another teammate checks it. If changes are needed it goes back with notes (twice at most), then you are told. Turn off for faster, cheaper runs.'))),
+      h('label', { class: 'check', style: 'margin-bottom:18px' }, evi, h('span', {}, h('b', {}, 'Check "done" against evidence'), h('small', { class: 'hint', style: 'display:block' }, 'Before a task is closed, Apiary looks for something to show for it: files changed, commands run, or a full written answer. Files the agent says it made must really be there. If there is nothing, the agent is asked once, then the task is marked stuck.'))),
+      h('label', { class: 'check', style: 'margin-bottom:18px' }, fix, h('span', {}, h('b', {}, 'Let a specialist fix stuck work before asking me'), h('small', { class: 'hint', style: 'display:block' }, 'When a task gets stuck for a reason that is not yours to answer (a password, an approval, a decision), the strongest model has one go at finding the cause and fixing it. Only then does it come to you.'))),
       fs.map((f) => f.node(f.el)),
       h('h2', { style: 'margin:22px 0 4px;font-size:14px' }, 'Problems that come back'), h('p', { class: 'hint', style: 'margin:0 0 8px' }, 'A quick fix such as a restart can hide a problem that keeps returning. When the same problem on the same device comes back, Apiary stops repeating the quick fix as the answer: it still brings the service back, then the most capable model looks for the real cause and a permanent fix. This costs more tokens, but only for repeats.'),
       h('label', { class: 'f' }, 'Dig deeper after this many earlier fixes', recA, h('small', {}, '2 (the default) means the third time it happens, 1 the second time. 0 turns this off.')), h('label', { class: 'f' }, 'Counting problems from the last (days)', recD, h('small', {}, 'Older fixes are not counted as the same problem coming back.')),
-      h('button', { class: 'btn primary', onclick: guard(async () => { const r = await api('/api/settings', 'PUT', { recur: { after: Number(recA.value), days: Number(recD.value) }, approvalsDefault: appr.checked, reviewWork: rev.checked, limits: Object.fromEntries(fs.map((f) => [f.k, Number(f.el.value)])) }); S.limits = r.limits; S.recur = r.recur; S.approvalsDefault = r.approvalsDefault; S.reviewWork = rev.checked; toast('Saved'); }) }, 'Save')));
+      h('button', { class: 'btn primary', onclick: guard(async () => { const r = await api('/api/settings', 'PUT', { recur: { after: Number(recA.value), days: Number(recD.value) }, approvalsDefault: appr.checked, reviewWork: rev.checked, checkEvidence: evi.checked, fixFirst: fix.checked, limits: Object.fromEntries(fs.map((f) => [f.k, Number(f.el.value)])) }); S.limits = r.limits; S.recur = r.recur; S.approvalsDefault = r.approvalsDefault; S.reviewWork = rev.checked; S.checkEvidence = evi.checked; S.fixFirst = fix.checked; toast('Saved'); }) }, 'Save')));
 }
 
 // ---------- connections ----------
@@ -2322,6 +2364,7 @@ async function pageTask(id) {
       t.status === 'blocked' && !t.postgresLink ? stuckBox(t.help) : null,
       h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
         t.closure ? h('p', { style: 'color:var(--ok-text);font-weight:600' }, t.closure) : null,
+        t.evidence ? evidenceBox(t.evidence) : null,
         h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel), executionLocked ? h('p', {class:'hint'}, t.postgresLink?'Managed by PostgreSQL — use the execution and review panel.':'Activate this parent after its subtasks are managed.') : waitBox()),
       (t.subtasks?.length||eligible&&!t.postgresLink) ? h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, (t.subtasks||[]).map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`))), eligible&&!t.postgresLink?h('button',{class:'btn',onclick:addPlannedSubtask},'Add planned subtask'):null) : null,
       t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null];

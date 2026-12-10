@@ -855,7 +855,7 @@ dialog[open]::backdrop{animation:fade .2s ease-out both}
 .toast.show{transform:translate(-50%,0)}
 .wip-n{animation:pop .25s ease-out both}
 /* the system setting for less motion turns all of this off */
-@media (prefers-reduced-motion:reduce){.g-panel,.g-backdrop,.g-peek,.guide-chip{transition:none}.g-body,.guide-chip:hover svg,.g-loading span{animation:none}
+@media (prefers-reduced-motion:reduce){.stuck-item{animation:none}.g-panel,.g-backdrop,.g-peek,.guide-chip{transition:none}.g-body,.guide-chip:hover svg,.g-loading span{animation:none}
  .view.enter>*,.view.enter .dash-k,.dash-col i,.nav-group.opening>.sub,.pop,.more-menu,#thememenu,.wipmenu,.gres,dialog[open],dialog[open]::backdrop,.wip-n{animation:none!important}
  .dash-k:hover,.themegrid button:hover,.btn:active:not(:disabled){transform:none}
  .toast,.toast.show{transform:translateX(-50%);transition:opacity .2s}
@@ -988,3 +988,16 @@ html[data-density=compact] .setnav{flex-basis:200px;padding:14px 8px}html[data-d
 @keyframes g-dot{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:none}}
 .g-error{color:var(--err);padding:20px 0}
 @media (max-width:640px){.g-toc{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.g-toc a{flex:none}.g-panel{width:100vw;border-left:0}.g-scroll{padding:4px 16px 32px}.g-toc{margin:0 -16px;padding:10px 16px}}
+
+/* Getting work finished: evidence on the task page and the What's stuck page */
+.evidence{margin:10px 0 0;padding:10px 12px;border-radius:10px;border:1px solid color-mix(in srgb,var(--ok,#16a34a) 40%,transparent);background:color-mix(in srgb,var(--ok,#16a34a) 8%,var(--surface))}
+.evidence.bad{border-color:color-mix(in srgb,var(--err) 45%,transparent);background:color-mix(in srgb,var(--err) 8%,var(--surface))}
+.evidence p{margin:4px 0}.evidence .ev-head{display:flex;align-items:center;gap:6px;font-weight:700;margin:0 0 6px}
+.evidence code{font-size:12px;word-break:break-word}.evidence ul{margin:4px 0;padding-left:18px}
+.stuck-stats{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 18px}
+.stuck-stat{display:flex;flex-direction:column;min-width:110px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--text);text-decoration:none}
+.stuck-stat b{font-size:24px;line-height:1.1}.stuck-stat span{color:var(--muted);font-size:12px}.stuck-stat.err b{color:var(--err)}
+.stuck-cause{display:flex;align-items:center;gap:8px;margin:22px 0 8px;font-size:16px}
+.stuck-item{margin-bottom:10px}@media (prefers-reduced-motion:no-preference){.stuck-item{animation:rc-in .3s ease-out}}.stuck-item.fixing{border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
+.stuck-title{font-weight:600;color:var(--text);text-decoration:none}.stuck-title:hover{text-decoration:underline}
+.stuck-steps{margin:6px 0 10px;padding-left:20px}

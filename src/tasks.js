@@ -121,7 +121,7 @@ export class Tasks {
         const par = t.parent && this.all[t.parent];
         if (par) { par.log.push({ at: now, text: `${t.code} was closed by ${by}. Continuing with ${par.code}.` }); par.updatedAt = now; }
       } else { delete t.doneAt; delete t.closedBy; delete t.closure; }
-      if (t.status === 'blocked') { delete t.plain; patch._nowBlocked = true; } else delete t.plain;
+      if (t.status === 'blocked') { delete t.plain; t.reason = patch.reason ? clean(patch.reason, 200) : ''; patch._nowBlocked = true; } else delete t.plain;   // the reason is kept, so later notes in the history do not hide it
     }
     t.log = t.log.slice(-40); t.updatedAt = now; this.store.save();
     if (patch._nowBlocked) { try { this.onBlocked?.(t); } catch { /* helping is best effort */ } }

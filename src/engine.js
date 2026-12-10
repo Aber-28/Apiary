@@ -53,6 +53,7 @@ import { SupportMethods } from './engine/support.js';
 import { MeetingMethods } from './engine/meetings.js';
 import { SecretMethods } from './engine/secrets.js';
 import { UnblockMethods } from './engine/unblock.js';
+import { FinishMethods } from './engine/finish.js';
 import { NamingMethods } from './engine/naming.js';
 import { QuickMethods } from './engine/quick.js';
 
@@ -145,7 +146,7 @@ export class Engine extends EventEmitter {
     this.aiLogin = new AiLogin({ onChange: (st) => { if (st.state === 'done') this.connections._cache.clear(); this.emit('event', { type: 'ai-login', provider: st.provider }); } });
     this.tasks = new Tasks(store);
     this.tasks.backfill();
-    this.tasks.onBlocked = (t) => this._explainBlocked(t);
+    this.tasks.onBlocked = (t) => { if (!this._fixBlocked(t)) this._explainBlocked(t); };
     this.finishAsking = new Set();
     this.curTask = new Map();   // agent id -> the task it is working on right now
     this.tickets = new Tickets(store);
@@ -153,6 +154,8 @@ export class Engine extends EventEmitter {
     this.userLeases = new Map(); // agentId -> Map(secret name -> username), same lifetime as leases
     this.lazyWork = new Map(); // agentId -> a chat message that has not become a task (yet)
     this.turnStatus = new Map(); // agentId -> the apiary-status the agent gave in its current turn
+    this.workCmds = new Map();   // agentId -> commands run in the current turn (evidence that work happened)
+    this.oneTurnModel = new Map(); // agentId -> a model for the next run only (the fix-it specialist)
     this.msgRoom = new Map();  // agentId -> 'task:<id>' or 'ticket:<id>' while it works in that room
     this.projectFor = new Map(); // agentId -> project id, while a specialist is working on a project from another folder
     this.metaLeases = new Map(); // agentId -> { ENV_NAME: value } for the non-secret details of a lease (host, port, how to log in)
@@ -1386,7 +1389,8 @@ export class Engine extends EventEmitter {
     const maxRetries = this.limits.maxRetries ?? 2, maxUnblock = this.limits.unblockTries ?? 1;
     let unblocks = 0;
     const label = (id) => PROVIDER_LABEL[id] || id;
-    let cur = agent, attempt = 0, retries = 0, escalations = 0, switched = false, extra = null, modelDropped = false; const tried = [];
+    const once = this.oneTurnModel.get(agent.id); if (once) this.oneTurnModel.delete(agent.id);
+    let cur = once ? { ...agent, model: once, sessionId: null } : agent, attempt = 0, retries = 0, escalations = 0, switched = false, extra = null, modelDropped = false; const tried = [];
     for (;;) {
       if (ctl.signal.aborted) throw abortError();
       const rctl = new AbortController(), onAbort = () => rctl.abort(); ctl.signal.addEventListener('abort', onAbort, { once: true });
@@ -1401,7 +1405,7 @@ export class Engine extends EventEmitter {
           history: agent.history || [], conn: cur.method === 'api' ? this.connections.get(cur.provider) : null,
           onText: (text) => { if (rctl.signal.aborted) return; ping(); const room = this.msgRoom.get(agent.id); this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text), ...(room ? { room } : {}) }); },
           onActivity: (text) => { if (rctl.signal.aborted) return; ping(); this.emit('event', { type: 'activity', agentId: agent.id, text }); },
-          onLog: (line) => { if (rctl.signal.aborted) return; ping(); this._log(agent, line); }, env: this._leaseEnv(agent),
+          onLog: (line) => { if (rctl.signal.aborted) return; ping(); this._log(agent, line); if (typeof line === 'string' && line.startsWith('$ ')) this._noteCommand(agent, line.slice(2)); }, env: this._leaseEnv(agent),
         });
         if (ctl.signal.aborted) throw abortError();
         if (cur.provider !== agent.provider) res.switchedProvider = cur.provider;
@@ -1972,6 +1976,7 @@ export class Engine extends EventEmitter {
       [/not a git repo|git repository|merge conflict|conflict/i, 'The work could not be combined with the rest of the project (a file was changed in two places).', ['Open the project page and look at the Changes section.', 'Ask the agent to carry on: it will try to resolve the conflict.']],
       [/model.*(?:not found|not available|does not exist)|unknown model/i, 'The AI model this helper uses is not available any more.', [`Open ${name}'s page and pick another model (or "Default").`, carry]],
       [/timed? ?out|no sign of life|stopped responding/i, `${name} stopped responding for a long time.`, ['Open this task and press "Ask the agent to carry on".', 'If it happens again, ask in chat for a smaller first step.']],
+      [/without evidence|not there/i, `${name} said it was finished, but there was nothing to show for it (no changed file, no command, or a file it named is missing), even after being asked once.`, ['Open the task and read the last reply and the Evidence line in the history.', `If it is really done, move it to Done yourself. If not, tell ${name} what is missing in the box on the task page.`, carry]],
       [/needs you/i, `${name} needs something only you can give.`, ['Open this task and read the last message from the helper: it says what it needs.', 'Reply in the box on the task page, then press "Ask the agent to carry on".']],
     ];
     for (const [re, why, steps] of KNOWN) if (re.test(reason)) return ask(why, steps);
@@ -2008,8 +2013,8 @@ export class Engine extends EventEmitter {
   _openWork(agent, text, from, opts) {
     if (opts.taskId && this.tasks.all[opts.taskId]) {
       const t = this.tasks.assertLegacy(opts.taskId); this.curTask.set(agent.id, t.id); opts.onTask?.(t);
-      if (t.status === 'todo' || t.status === 'blocked') this.tasks.update(t.id, { status: 'inprogress' }, 'you');   // a follow-up carries the same task on; it never opens another
-      return { task: t, own: false };
+      if (t.status === 'todo' || t.status === 'blocked') this.tasks.update(t.id, { status: 'inprogress' }, opts.evidenceRetry ? 'Apiary' : 'you');   // a follow-up carries the same task on; it never opens another
+      return { task: t, own: !!opts.evidenceRetry, startedAt: Date.now() };   // Apiary's own follow-up (show evidence, fix it) may close the task
     }
     if (opts.noTask || (from && from.id === 'meeting')) return null;
     const sender = from && this.agents[from.id] ? this.agents[from.id] : null, root = this.rootOf(agent);
@@ -2024,7 +2029,7 @@ export class Engine extends EventEmitter {
     const task = this.tasks.add({ title: clipText(line, 100), notes: text0.slice(0, 4000), status: 'inprogress', assignee: { id: agent.id, name: agent.name }, project: root.kind === 'general' ? null : root.id, source: sender ? sender.name : 'chat', labels: [sender ? 'handover' : 'chat'], parent });
     this.curTask.set(agent.id, task.id); opts.onTask?.(task);
     this.audit.add('task', { actor: sender ? sender.name : 'You', project: this._pname(agent), action: `opened ${task.code} for ${agent.name}`, detail: clipText(line, 100) });
-    return { task, own: true };
+    return { task, own: true, startedAt: Date.now() };
   }
   // The chat message turned out to be work: open its task now (once), so what is handed on hangs under it.
   _materialize(agent) {
@@ -2048,6 +2053,8 @@ export class Engine extends EventEmitter {
       if (st ? st.state === 'blocked' || st.state === 'needs-you' : looksBlocked(text)) { this.tasks.update(t.id, { status: 'blocked', reason: clipText(st?.reason || String(text).replace(/\s+/g, ' ').trim(), 160) }, agent.name); return; }
       if (st?.state === 'working') { t.log.push({ at: Date.now(), text: `${agent.name} is still working on it${st.reason ? ': ' + clipText(st.reason, 120) : ''}` }); this.store.save(); return; }
       if (open.length) { t.log.push({ at: Date.now(), text: `${agent.name} replied, but ${open.map((k) => k.code).join(', ')} ${open.length > 1 ? 'are' : 'is'} not finished yet, so this stays open` }); this.store.save(); return; }
+      if (!this._evidenceGate(w, agent, t, text)) return;   // nothing to show for it yet: asked once, then blocked
+      delete t.evidenceAsked; delete t.workCommands; delete t.workStartedAt;
       this.tasks.update(t.id, { status: 'done' }, agent.name); this.audit.add('task', { actor: agent.name, project: this._pname(agent), action: `closed ${t.code}`, detail: this.tasks.all[t.id].closure });
     }
     else this.tasks.update(t.id, { status: 'blocked', reason: stopped ? 'Stopped' : clipText(e?.message || 'It did not finish', 160) }, 'Apiary');
@@ -2059,7 +2066,7 @@ export class Engine extends EventEmitter {
     // Work for a standalone task or a ticket is kept in that room: it does not show in the agent's chat (the general chat for the CEO).
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
     const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
-    this.turnStatus.delete(agent.id); if (w?.lazy) this.lazyWork.set(agent.id, w);
+    this.turnStatus.delete(agent.id); this.workCmds.delete(agent.id); if (w?.lazy) this.lazyWork.set(agent.id, w);
     try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true, opts.signal); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
     finally { this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
@@ -2825,5 +2832,5 @@ function useMethods(target, ...sources) {
     Object.defineProperty(target.prototype, k, Object.getOwnPropertyDescriptor(src.prototype, k));
   }
 }
-useMethods(Engine, SupportMethods, MeetingMethods, SecretMethods, UnblockMethods, NamingMethods, QuickMethods);
+useMethods(Engine, SupportMethods, MeetingMethods, SecretMethods, UnblockMethods, NamingMethods, QuickMethods, FinishMethods);
 

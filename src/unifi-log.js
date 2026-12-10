@@ -5,6 +5,8 @@ const MAX_LINE = 8192;
 const MAX_EVENTS = 3000;
 const MINUTE = 60000;
 
+const unescape = (v) => String(v || '').replace(/\\([|\\=])/g, '$1');
+
 export function parseUnifiCef(line) {
   const match = /(?:^|\s)CEF:([01])\|((?:\\.|[^|\\])*)\|((?:\\.|[^|\\])*)\|((?:\\.|[^|\\])*)\|((?:\\.|[^|\\])*)\|((?:\\.|[^|\\])*)\|(\d{1,2})\|(.*)$/.exec(line);
   if (!match || !/^(?:Ubiquiti|UniFi)$/i.test(match[2]) || !/^UniFi(?: Network)?$/i.test(match[3]) || Number(match[7]) > 10) return null;
@@ -23,8 +25,15 @@ export function parseUnifiCef(line) {
   else if (/^unknown client (?:connected|detected)$/i.test(name)) kind = 'unknown-client';
   else kind = 'activity';
   // Select structured fields only. Event names and raw extension values can
-  // contain attacker-controlled text or credentials.
-  return { kind, severity: Number(match[7]), src: isIP(fields.src) ? fields.src : null, dst: isIP(fields.dst) ? fields.dst : null };
+  // contain attacker-controlled text or credentials. The one exception is the gateway's own threat signature name
+  // (for example "ET SCAN Nmap Scripting Engine"), kept for threats only, cut short and limited to plain characters.
+  const port = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n < 65536 ? n : null; };
+  const out = { kind, severity: Number(match[7]), src: isIP(fields.src) ? fields.src : null, dst: isIP(fields.dst) ? fields.dst : null };
+  const dpt = port(fields.dpt), proto = /^(?:tcp|udp|icmp|icmpv6|gre|esp)$/i.test(fields.proto || '') ? fields.proto.toLowerCase() : null;
+  if (dpt) out.dpt = dpt;
+  if (proto) out.proto = proto;
+  if (kind.startsWith('threat-')) { const sig = unescape(name).replace(/[^A-Za-z0-9 .:_/()-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100); if (sig && !/^(?:intrusion|threat)(?: detected| blocked| and| prevented)+$/i.test(sig)) out.sig = sig; }
+  return out;
 }
 
 export class UniFiLog {
@@ -57,17 +66,36 @@ export class UniFiLog {
     this.store.save();
 
     const threshold = { 'connection-blocked': 10, 'admin-login-failed': 5 }[event.kind];
-    const burst = threshold && event.src && state.events.filter(other => other.kind === event.kind && other.src === event.src && other.at >= at - MINUTE).length === threshold;
-    const noteworthy = event.kind.startsWith('threat-') || burst || (event.kind === 'unknown-client' && this.unknownClients);
-    if (noteworthy && (!state.lastAlert || at - state.lastAlert >= 5 * MINUTE)) {
-      state.lastAlert = at;
-      this.notify(event);
-    }
+    const recent = event.src ? state.events.filter(other => other.src === event.src && other.at >= at - MINUTE) : [];
+    const burst = threshold && event.src && recent.filter(other => other.kind === event.kind).length === threshold;
+    // A port scan: one source touching many ports, or many machines, within a minute.
+    const ports = new Set(recent.filter(o => o.dpt).map(o => o.dpt)), hosts = new Set(recent.filter(o => o.dst).map(o => o.dst));
+    const scan = event.src && (ports.size >= 15 || hosts.size >= 10);
+    const kind = scan && !event.kind.startsWith('threat-') ? 'port-scan' : event.kind;
+    const noteworthy = event.kind.startsWith('threat-') || burst || scan || (event.kind === 'unknown-client' && this.unknownClients);
+    if (!noteworthy) return;
+    // One alert per kind of attack and source every 15 minutes, and never more than 12 an hour, so an attack cannot flood Telegram.
+    const keyOf = `${kind}|${event.src || ''}`;
+    state.alerts = (state.alerts || []).filter(a => a.at >= at - 3600000);
+    if (state.alerts.some(a => a.key === keyOf && a.at >= at - 15 * MINUTE) || state.alerts.length >= 12) return;
+    if (state.lastAlert && at - state.lastAlert < 5 * MINUTE && state.alerts.some(a => a.key === keyOf)) return;
+    state.alerts.push({ key: keyOf, at }); state.lastAlert = at; this.store.save();
+    const count = event.src ? state.events.filter(o => o.src === event.src && o.at >= at - 10 * MINUTE).length : 1;
+    this.notify({ ...event, kind, count, ports: ports.size, hosts: hosts.size });
   }
 
-  search({ from = 0, to = this.now(), src, dst, severity = 0, limit = 100 } = {}) {
+  search({ from = 0, to = this.now(), src, dst, ip, kind, severity = 0, limit = 100 } = {}) {
     return this.prune().events.filter(event => event.at >= from && event.at <= to && event.severity >= severity &&
-      (!src || event.src === src) && (!dst || event.dst === dst)).slice(-limit).reverse();
+      (!src || event.src === src) && (!dst || event.dst === dst) && (!ip || event.src === ip || event.dst === ip) &&
+      (!kind || (kind === 'threat' ? event.kind.startsWith('threat-') : event.kind === kind))).slice(-limit).reverse();
+  }
+
+  // Counts for a period: by kind, and the sources seen most.
+  summary({ from = this.now() - 86400000 } = {}) {
+    const list = this.prune().events.filter(e => e.at >= from), byKind = {}, bySrc = {};
+    for (const e of list) { byKind[e.kind] = (byKind[e.kind] || 0) + 1; if (e.src && e.kind !== 'activity') bySrc[e.src] = (bySrc[e.src] || 0) + 1; }
+    const all = this.store.data.unifiSecurity?.events || [];
+    return { total: list.length, byKind, topSources: Object.entries(bySrc).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([ip, count]) => ({ ip, count })), lastEventAt: all.at(-1)?.at || null, stored: all.length };
   }
 }
 

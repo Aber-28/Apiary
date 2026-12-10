@@ -34,7 +34,7 @@ export const LIBRARY = [
   { id: 'windows', name: 'Windows server', type: 'server', blurb: 'Windows computer with OpenSSH Server', icons: [di('windows-11')], methods: [{ ...SSH('Windows needs the OpenSSH Server feature switched on.'), user: 'Administrator' }] },
   { id: 'kubernetes', name: 'Kubernetes', type: 'service', blurb: 'Cluster, through its API or a control-plane node', icons: [di('kubernetes'), si('kubernetes')],
     methods: [TOKEN('Service account token', 'Create a service account and paste its token. The address is the API server.', 6443), SSH('SSH into a control-plane node and use kubectl there.')], web: { scheme: 'https', port: 6443 } },
-  { id: 'unifi', name: 'UniFi controller', type: 'service', blurb: 'UniFi network: switches and access points', icons: [di('unifi')],
+  { id: 'unifi', guide: 'unifi-security-log', name: 'UniFi controller', type: 'service', blurb: 'UniFi network: switches and access points', icons: [di('unifi')],
     methods: [TOKEN('API key (official UniFi API)', 'In UniFi Network open Settings, Control Plane, Integrations and choose Create API Key. Give it only the access you want agents to have. It is shown once.', 443)], web: { scheme: 'https', port: 443 } },
   { id: 'mikrotik', name: 'MikroTik router', type: 'router', blurb: 'RouterOS router or switch', icons: [di('mikrotik'), si('mikrotik')], methods: [{ ...SSH(), user: 'admin' }] },
   { id: 'pfsense', name: 'pfSense firewall', type: 'router', blurb: 'Firewall and router', icons: [di('pfsense'), si('pfsense')], methods: [SSH('Enable Secure Shell in System, Advanced, Admin Access.')] },

@@ -1001,3 +1001,14 @@ html[data-density=compact] .setnav{flex-basis:200px;padding:14px 8px}html[data-d
 .stuck-item{margin-bottom:10px}@media (prefers-reduced-motion:no-preference){.stuck-item{animation:rc-in .3s ease-out}}.stuck-item.fixing{border-color:color-mix(in srgb,var(--accent) 50%,transparent)}
 .stuck-title{font-weight:600;color:var(--text);text-decoration:none}.stuck-title:hover{text-decoration:underline}
 .stuck-steps{margin:6px 0 10px;padding-left:20px}
+
+/* Network security */
+.net-status.on{border-color:color-mix(in srgb,var(--ok,#16a34a) 40%,var(--line))}
+.net-status p{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.net-setup{margin-top:8px}.net-setup summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+.net-table{overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.net-table table{width:100%;border-collapse:collapse;font-size:13px}
+.net-table th,.net-table td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.net-table th{background:var(--surface2);font-weight:600;position:sticky;top:0}
+.net-table tr:last-child td{border-bottom:0}.net-table tr.net-bad td:nth-child(2){color:var(--err);font-weight:600}
+.net-table code{font-size:12px}

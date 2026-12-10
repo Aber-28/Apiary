@@ -224,7 +224,7 @@ const P = {
   inbox: 'M22 12h-6l-2 3h-4l-2-3H2 M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z', alert: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z M12 9v4 M12 17h.01',
   zap: 'M13 2L3 14h9l-1 8 10-12h-9z', clock: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 6v6l4 2', search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.35-4.35', server: 'M2 4h20v7H2z M2 13h20v7H2z M6 7.5h.01 M6 16.5h.01',
 };
-const NAV_ICON = { '#/stuck': P.alert, '#/home': ICON.home, '#/chat': ICON.chat, '#/projects': P.folder, '#/tasks': P.task, '#/dependencies': P.task, '#/approvals': P.ok, '#/tickets': P.buoy, '#/terminal': P.term, '#/project-templates': P.doc, '#/runbooks': P.book, '#/reports': P.bars,
+const NAV_ICON = { '#/stuck': P.alert, '#/network-security': P.shield, '#/home': ICON.home, '#/chat': ICON.chat, '#/projects': P.folder, '#/tasks': P.task, '#/dependencies': P.task, '#/approvals': P.ok, '#/tickets': P.buoy, '#/terminal': P.term, '#/project-templates': P.doc, '#/runbooks': P.book, '#/reports': P.bars,
   '#/agents': ICON.agents, '#/organisation': P.org, '#/meetings': P.cal, '#/teams': P.layers, '#/templates': P.userplus, '#/rules': P.shuffle, '#/memory': P.db, '#/repositories': P.branch,
   '#/infrastructure': ICON.infra, '#/library': P.box, '#/infrastructure/map': P.map, '#/health': P.pulse, '#/connections': P.grid, '#/usage': P.bars, '#/connections/claude': P.cpu, '#/connections/codex': P.cpu, '#/connections/github': ICON.link, '#/repomap': P.branch,
   '#/signin': P.key, '#/secrets': P.lock, '#/policy': ICON.shield, '#/access': P.shield, '#/audit': P.clip, '#/appearance': P.palette, '#/behaviour': P.chat2, '#/telegram': P.send, '#/backups': P.save, '#/transfer': P.down, '#/reset': P.trash, '#/updates': P.refresh, '#/startup': P.power, '#/folders': P.folder, '#/setup': P.help };
@@ -242,7 +242,7 @@ const NAV = [
   { id: 'agents', label: 'Agents', icon: ICON.agents, items: [['#/agents', 'All agents'], ['#/organisation', 'Organisation'], ['#/meetings', 'Team meetings'],
     { id: 'library', label: 'Templates', items: [['#/teams', 'Teams'], ['#/templates', 'Saved agents'], ['#/rules', 'Delegation rules']] },
     { id: 'knowledge', label: 'Knowledge', items: [['#/memory', 'Memory'], ['#/repositories', 'Repositories']] }] },
-  { id: 'infra', label: 'Infrastructure', icon: ICON.infra, items: [['#/infrastructure', 'Devices'], ['#/library', 'Library'], ['#/infrastructure/map', 'Map'], ['#/health', 'Health']] },
+  { id: 'infra', label: 'Infrastructure', icon: ICON.infra, items: [['#/infrastructure', 'Devices'], ['#/library', 'Library'], ['#/infrastructure/map', 'Map'], ['#/health', 'Health'], ['#/network-security', 'Network security']] },
 ];
 const navLeaves = (items) => items.flatMap((it) => (Array.isArray(it) ? [it] : navLeaves(it.items)));
 // Everything you set up once lives in one Settings area: a single menu entry, and a list of its pages down the side of the page.
@@ -271,6 +271,7 @@ function renderSide() {
   const newBtn = h('button', { class: 'btn primary big', onclick: () => openNewProject() }, svg(ICON.plus, 16, 2.2), 'New project');
   const badgeFor = (href) => {
     if (href === '#/approvals' && pendingCount()) return { n: pendingCount(), label: 'waiting' };
+    if (href === '#/network-security' && S.netsec?.threats24h) return { n: S.netsec.threats24h, label: 'security alerts today', err: true };
     if (href === '#/stuck' && S.taskCounts?.blocked) return { n: S.taskCounts.blocked, label: 'stuck', err: true };
     if (href === '#/runbooks' && S.runbookDrafts) return { n: S.runbookDrafts, label: 'to review' };
     if (href === '#/health' && S.health?.count) return { n: S.health.count, label: 'warnings', err: S.health.level === 'err' };
@@ -375,6 +376,7 @@ const ROUTES = [
   [/^#\/project\/([\w-]+)$/, (m) => pageProject(m[1])],
   [/^#\/approvals$/, () => pageApprovals()],
   [/^#\/stuck$/, () => pageStuck()],
+  [/^#\/network-security$/, () => pageNetSec()],
   [/^#\/terminal$/, () => pageTerminals()],
   [/^#\/agents$/, () => pageAgents()],
   [/^#\/templates$/, () => pageTemplates()],
@@ -405,7 +407,7 @@ addEventListener('hashchange', route);
 function refreshConns() { return api('/api/connections').then((c) => { S.conns = c; renderSide(); }).catch(() => {}); }
 async function loadState() {
   const st = await api('/api/state');
-  Object.assign(S, { taskCounts: st.tasks || {}, checkEvidence: st.checkEvidence, fixFirst: st.fixFirst, previewEnabled: !!st.previewEnabled, agents: st.agents, providers: st.providers, limits: st.limits, recur: st.recur, defs: st.defs, teams: st.teams || [], memory: st.memory || { enabled: true, count: 0 }, approvals: st.approvals || [], reviewWork: st.reviewWork !== false, approvalsDefault: st.approvalsDefault !== false, onboardingDone: st.onboardingDone !== false, orgDone: !!st.orgDone, account: st.account || { exists: false }, defaultProvider: st.defaultProvider || '', version: st.version, meeting: st.meeting || { frequency: 'off' }, autoUpdate: st.autoUpdate !== false, updateCheck: st.updateCheck || 'daily', vault: st.vault || { exists: false, unlocked: false }, update: st.update || null, plainEnglish: st.plainEnglish !== false, imageKeepDays: st.imageKeepDays ?? 30, handover: st.handover !== false, modelAuto: !!st.modelAuto });
+  Object.assign(S, { netsec: st.netsec || {}, taskCounts: st.tasks || {}, checkEvidence: st.checkEvidence, fixFirst: st.fixFirst, previewEnabled: !!st.previewEnabled, agents: st.agents, providers: st.providers, limits: st.limits, recur: st.recur, defs: st.defs, teams: st.teams || [], memory: st.memory || { enabled: true, count: 0 }, approvals: st.approvals || [], reviewWork: st.reviewWork !== false, approvalsDefault: st.approvalsDefault !== false, onboardingDone: st.onboardingDone !== false, orgDone: !!st.orgDone, account: st.account || { exists: false }, defaultProvider: st.defaultProvider || '', version: st.version, meeting: st.meeting || { frequency: 'off' }, autoUpdate: st.autoUpdate !== false, updateCheck: st.updateCheck || 'daily', vault: st.vault || { exists: false, unlocked: false }, update: st.update || null, plainEnglish: st.plainEnglish !== false, imageKeepDays: st.imageKeepDays ?? 30, handover: st.handover !== false, modelAuto: !!st.modelAuto });
   S.health = st.health; S.runbookDrafts = st.runbookDrafts || 0; renderUpdateChip(); renderSignOut();
   const pv = $('#help-preview'); if (pv) pv.hidden = !S.previewEnabled;
   updateBadge();
@@ -581,6 +583,60 @@ function evidenceBox(ev) {
     ev.testsClaimed ? h('p', { class: 'hint' }, 'It says the tests passed (Apiary did not run them).') : null,
     ev.missing?.length ? h('p', {}, 'Not found: ', h('code', {}, ev.missing.join(', '))) : null,
     h('small', { class: 'hint' }, `Checked ${ago(ev.checkedAt)}`));
+}
+
+// The UniFi gateway's security log: switch the receiver on, see the last day at a glance, and search the events.
+const NET_KIND = { 'threat-blocked': 'Threat blocked', 'threat-detected': 'Threat detected', 'port-scan': 'Port scan', 'connection-blocked': 'Blocked connections', 'admin-login-failed': 'Failed admin sign-ins', 'unknown-client': 'Unknown device', activity: 'Other activity' };
+async function pageNetSec() {
+  crumbs('Infrastructure', 'Network security');
+  view.replaceChildren(h('h1', {}, 'Network security'), h('p', { class: 'hint' }, 'Loading…'));
+  let sum = await api('/api/unifi/summary');
+  const filt = { range: '24h', kind: '', ip: '' };
+  const who = (w) => w?.ip ? h('span', {}, h('code', {}, w.ip), w.name ? h('span', { class: 'hint' }, ` ${w.name}`) : w.inside ? null : h('span', { class: 'hint' }, ' internet')) : h('span', { class: 'hint' }, '—');
+  const list = h('div');
+  const loadEvents = async () => {
+    if (!sum.listening && !sum.stored) { list.replaceChildren(); return; }
+    const from = Date.now() - { '1h': 3600e3, '24h': 86400e3, '7d': 7 * 86400e3 }[filt.range];
+    const p = new URLSearchParams({ from: String(Math.floor(from)), limit: '100', ...(filt.kind ? { kind: filt.kind } : {}), ...(filt.ip ? { ip: filt.ip } : {}) });
+    let ev = []; try { ev = (await api('/api/unifi/security-log?' + p)).events; } catch (e) { list.replaceChildren(h('p', { class: 'hint' }, e.message)); return; }
+    list.replaceChildren(ev.length ? h('div', { class: 'net-table' }, h('table', {}, h('thead', {}, h('tr', {}, ['Time', 'What', 'From', 'To', 'Port', 'Level'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, ev.map((e) => h('tr', { class: /^threat|port-scan|admin/.test(e.kind) ? 'net-bad' : '' }, h('td', {}, new Date(e.at).toLocaleString()), h('td', {}, e.what, e.sig ? h('small', { class: 'hint', style: 'display:block' }, e.sig) : null), h('td', {}, who(e.from)), h('td', {}, who(e.to)), h('td', {}, e.dpt ? `${e.dpt}${e.proto ? '/' + e.proto : ''}` : '—'), h('td', {}, String(e.severity))))))) : h('div', { class: 'card empty' }, 'No events for this filter.'));
+  };
+  const draw = () => {
+    const c = sum.config || {};
+    const status = h('div', { class: 'card net-status' + (sum.listening ? ' on' : '') },
+      h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;flex-wrap:wrap' }, h('h2', { style: 'margin:0' }, 'Receiver'), guideChip('unifi-security-log')),
+      sum.listening ? h('p', {}, svg(P.ok, 15, 2), ` Listening on ${c.bind}:${c.port} for the gateway at ${c.source}. Events are kept ${c.retentionDays} days.`) : h('p', {}, sum.error ? h('span', { style: 'color:var(--err)' }, sum.error) : 'Off. Switch it on to receive the gateway\'s security log.'),
+      sum.listening ? h('p', { class: 'hint' }, sum.lastEventAt ? `Last event ${ago(sum.lastEventAt)}. ${sum.stored} stored.` : 'Nothing received yet. Turn on the log export in UniFi (see the Guide).') : null,
+      c.fromEnv ? h('p', { class: 'hint' }, 'Set in Apiary\'s service environment (APIARY_UNIFI_LOG_…), so it is changed there, not here.') : setupForm(c));
+    const k = sum.last24h || {};
+    const tile = (n, label, bad) => h('div', { class: 'stuck-stat' + (bad && n ? ' err' : '') }, h('b', {}, String(n || 0)), h('span', {}, label));
+    const tiles = h('div', { class: 'stuck-stats' }, tile(k['threat-blocked'], 'threats blocked', false), tile(k['threat-detected'], 'threats not blocked', true), tile(k['port-scan'], 'port scans', true), tile(k['admin-login-failed'], 'failed admin sign-ins', true), tile(k['connection-blocked'], 'blocked connections'), tile(sum.total24h, 'events in total'));
+    const top = sum.topSources?.length ? h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Seen most in the last day'), h('ol', {}, sum.topSources.map((s) => h('li', {}, h('a', { href: '#', onclick: (e) => { e.preventDefault(); filt.ip = s.ip; ipIn.value = s.ip; loadEvents(); } }, s.ip), s.name ? ` ${s.name}` : s.inside ? ' (your network)' : ' (internet)', h('span', { class: 'hint' }, ` · ${s.count} event${s.count === 1 ? '' : 's'}`))))) : null;
+    const range = h('select', { 'aria-label': 'Period', onchange: () => { filt.range = range.value; loadEvents(); } }, ['1h', '24h', '7d'].map((r) => h('option', { value: r, selected: r === filt.range }, { '1h': 'Last hour', '24h': 'Last day', '7d': 'Last week' }[r])));
+    const kind = h('select', { 'aria-label': 'Kind', onchange: () => { filt.kind = kind.value; loadEvents(); } }, h('option', { value: '' }, 'Everything'), h('option', { value: 'threat' }, 'Threats'), ...Object.entries(NET_KIND).filter(([x]) => !x.startsWith('threat')).map(([v, l]) => h('option', { value: v }, l)));
+    const ipIn = h('input', { type: 'search', placeholder: 'IP address', 'aria-label': 'Filter by IP address', value: filt.ip, onchange: () => { filt.ip = ipIn.value.trim(); loadEvents(); } });
+    const filters = h('div', { class: 'formrow', style: 'margin:18px 0 10px' }, range, kind, ipIn);
+    view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Network security'), h('p', { class: 'sub-title' }, 'Your UniFi gateway sends its security log here. Apiary alerts you (dashboard, support ticket, Telegram) when something looks like an attack, and agents use the log when they troubleshoot the network. Apiary only reads: it never changes the gateway or the firewall.'))),
+      status, ...(sum.listening || sum.stored ? [tiles, top, h('h2', {}, 'Events'), filters, list] : []).filter(Boolean));
+    loadEvents();
+  };
+  const setupForm = (c) => {
+    const bind = h('select', { 'aria-label': 'Listen on' }, sum.lan.map((a) => h('option', { value: a.address, selected: a.address === c.bind }, `${a.address} (${a.name})`)));
+    const source = h('input', { type: 'text', value: c.source || sum.gatewayGuess || '', placeholder: '192.168.1.1', 'aria-label': 'Gateway address' });
+    const port = h('input', { type: 'number', value: c.port || 5514, min: '1024', max: '65535', 'aria-label': 'Port' });
+    const keep = h('input', { type: 'number', value: c.retentionDays || 7, min: '1', max: '30', 'aria-label': 'Keep for days' });
+    const unknown = h('input', { type: 'checkbox', checked: !!c.unknownClients });
+    const err = h('p', { class: 'hint', style: 'color:var(--err)', role: 'alert' });
+    const save = async (enabled) => { err.textContent = ''; try { sum = await api('/api/unifi/config', 'PUT', { enabled, bind: bind.value, source: source.value.trim(), port: Number(port.value), retentionDays: Number(keep.value), unknownClients: unknown.checked }); toast(enabled ? (sum.listening ? 'Receiver on' : 'Saved, but it could not start') : 'Receiver off'); draw(); } catch (e) { err.textContent = e.message; } };
+    if (!sum.lan.length) return h('p', { class: 'hint' }, 'This computer has no private network address to listen on.');
+    return h('details', { class: 'net-setup', open: !sum.listening }, h('summary', {}, sum.listening ? 'Change the settings' : 'Set it up'),
+      h('label', { class: 'f' }, 'Listen on (this computer)', bind), h('label', { class: 'f' }, 'Gateway address', source, h('small', {}, 'Only messages from this address are accepted.')),
+      h('div', { class: 'formrow' }, h('label', { class: 'f', style: 'flex:1' }, 'Port', port), h('label', { class: 'f', style: 'flex:1' }, 'Keep events (days)', keep)),
+      h('label', { class: 'check' }, unknown, h('span', {}, 'Also alert when an unknown device joins the network')), err,
+      h('div', { class: 'kv', style: 'margin-top:10px;gap:8px' }, h('button', { class: 'btn primary', onclick: guard(() => save(true)) }, sum.listening ? 'Save and restart' : 'Switch on'), sum.listening ? h('button', { class: 'btn', onclick: guard(() => save(false)) }, 'Switch off') : null));
+  };
+  draw();
 }
 
 // Everything that is stuck, in one place, grouped by cause, with what to do.

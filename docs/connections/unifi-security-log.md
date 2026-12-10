@@ -1,13 +1,62 @@
 # UniFi Gateway security logs
 
-Apiary reads CEF syslog exported by your UniFi Gateway. The existing UniFi Network API key connection is separate. The receiver is off until you configure it.
+Your UniFi gateway (for example a Gateway Ultra) can send its security log to Apiary. Apiary then shows the last day at a glance and lets you search the events. It alerts you, on the dashboard, in a support ticket and on Telegram if you use it, when something looks like an attack:
 
-1. Find the gateway's LAN IPv4 address and the private IPv4 address on the machine running Apiary. Allow inbound syslog on the Apiary machine only from the gateway's address.
-2. Set `APIARY_UNIFI_LOG_BIND` to the Apiary LAN address and `APIARY_UNIFI_LOG_SOURCE` to the gateway address in Apiary's service environment. Set `APIARY_UNIFI_LOG_PORT` if you want a port other than `5514`. Start or restart Apiary after saving the service configuration. For a user systemd service, put the variables in a drop-in for that service.
-3. In UniFi Network, find the **Activity Logging** or **Traffic Logging** settings and enable the official CEF syslog export. Select security and administration events if your controller offers event selection. Enter the Apiary LAN address and port. Use UDP, or newline-delimited TCP if that option is available. The location and labels vary across Network versions. [Ubiquiti's SIEM and logging documentation](https://help.ui.com/hc/en-us/search?query=SIEM)
-4. Use a normal gateway event to verify that records arrive. From a signed-in Apiary browser, open `/api/unifi/security-log`. Add `from` and `to` as epoch milliseconds or filter by `src`, `dst`, and minimum `severity`. UniFi device troubleshooting includes up to 20 recent normalized events from the past hour.
-5. Check **Support tickets** for threats, bursts of blocked connections, and repeated failed administrator logins. If you have enabled Telegram ticket notifications, the same alerts go there. The gateway may label identical events differently across firmware versions. Check what it actually exports on your installation.
+- the gateway blocks or detects a threat,
+- one address scans many ports or machines,
+- many connections from one address are blocked in a minute,
+- someone fails to sign in as an administrator several times.
 
-The receiver retains up to 3,000 normalized records for seven days by default. Change the age limit with `APIARY_UNIFI_LOG_RETENTION_DAYS` (1–30). Set `APIARY_UNIFI_LOG_UNKNOWN_CLIENTS=1` to alert on events explicitly identified by the gateway as unknown clients. Apiary creates at most one alert every five minutes and keeps recording suppressed events within its intake and storage limits. Telegram alerts include the category and omit the source and destination addresses.
+When agents troubleshoot the network, they get a summary of the log. Apiary only **reads**: it never changes the gateway or the firewall. If something should be blocked, it tells you how.
 
-Syslog transport is unencrypted and a source address alone cannot authenticate a UDP packet. Keep the listener on a trusted LAN and restrict traffic at the host firewall. Apiary stores only time, category, severity and IP addresses. Protect backups containing the records. The receiver does not change gateway rules or run a repair.
+**You need:** a UniFi gateway, the computer running Apiary on the same network, and about 5 minutes.
+
+## Step 1: Switch the receiver on in Apiary
+
+1. In Apiary, open **Infrastructure → Network security**.
+2. Under **Set it up**:
+    - **Listen on:** choose this computer's network address, the one the gateway can reach.
+    - **Gateway address:** enter your gateway's address, for example `192.168.1.1`. If you added the UniFi controller in the Library, it is filled in for you. Only messages from this address are accepted.
+    - **Port:** keep `5514` unless something else uses it.
+    - **Keep events:** 7 days is the default; up to 30.
+3. Press **Switch on**. The page says **Listening on …**.
+
+> Tip: if the computer has a firewall, allow UDP and TCP port 5514 from the gateway's address only. With ufw: `sudo ufw allow from 192.168.1.1 to any port 5514`.
+
+## Step 2: Turn on the log export in UniFi
+
+1. Open **UniFi Network**, then **Settings → Control Plane → Integrations**. Some versions have it under **Settings → CyberSecure → Traffic Logging** instead.
+2. Next to **Activity Logging (Syslog)**, choose **SIEM Server**. UniFi sends these logs in the CEF format, which is what Apiary reads.
+3. Under the categories, include **security** (and **admin** activity if offered).
+4. Enter the Apiary computer's address (the **Listen on** address from Step 1) and port **5514**. UniFi sends over UDP, which Apiary accepts.
+5. Check that **Threat Management** (IDS/IPS) is on under **CyberSecure**, so the gateway has threats to report.
+6. Press **Apply Changes**.
+
+Ubiquiti's own page: [UniFi System Logs & SIEM Integration](https://help.ui.com/hc/en-us/articles/33349041044119).
+
+## Step 3: Check that events arrive
+
+1. Back in **Network security**, the receiver card shows **Last event …** once the first one arrives. Normal traffic, such as a blocked connection, is enough.
+2. The tiles show the last day: threats blocked, threats not blocked, port scans, failed admin sign-ins and blocked connections.
+3. **Events** lists what came in. Filter by period, kind, or an IP address. Your own devices show their names next to their addresses.
+
+## Use it
+
+- **Alerts:** an attack opens a support ticket titled **Network security: …** that says what happened, where it came from (your device or the internet) and what to do. It goes to Telegram too if you use it. There is at most one alert per kind of attack and address every 15 minutes, and no more than 12 an hour, so an attack cannot flood your phone.
+- **Agents:** when you ask an agent about the network, the firewall or a suspicious address, it gets the last day's summary from the gateway. When Apiary troubleshoots the UniFi controller, it also gets the recent events.
+- **Unknown devices:** tick **Also alert when an unknown device joins the network** if you want those alerts too.
+
+## If something goes wrong
+
+- **Nothing arrives:**
+    - Check the address and port in UniFi.
+    - Check the firewall on the Apiary computer.
+    - Check that the gateway's address in Apiary is the address it really sends from.
+- **"Port 5514 is already in use":** choose another port in Apiary and the same one in UniFi.
+- **"Set in Apiary's service environment":** the receiver was set up with `APIARY_UNIFI_LOG_BIND` and `APIARY_UNIFI_LOG_SOURCE` (an older way). Change it there, or remove those lines to manage it from the page.
+
+## Privacy and security
+
+- **What is stored:** only the time, the kind of event, its severity, the addresses and port, and, for threats, the gateway's own threat name. Raw messages are never stored.
+- **The connection isn't encrypted.** The log travels unencrypted on your network, and a UDP message can fake its sender. Keep the receiver on your home network and limit it with the firewall, as in Step 1.
+- **To stop:** press **Switch off** on the Network security page, and turn the export off in UniFi.

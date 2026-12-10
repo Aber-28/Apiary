@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { UniFiLog, listenUniFiLog, uniFiLogConfig } from './unifi-log.js';
+import { startNetLog, netSummary, netEvents, checkNetSettings } from './netsec.js';
 // HTTP + SSE server. Binds to localhost by default because agents can run commands on this machine.
 import { typeOf } from './vault.js';
 import { alertChannelConfig, startAlertChannels } from './alert-channels.js';
@@ -533,7 +533,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         return res.end(body);
       }
       if (req.method === 'GET' && url.pathname === '/api/state') {
-        return json(res, 200, { previewEnabled: !!preview, recur: engine.recur, handover: engine.handoverOn, modelAuto: engine.modelAutoOn, agents: Object.values(engine.agents), providers: engine.available, limits: engine.limits, checkEvidence: engine.checkEvidence, fixFirst: engine.fixFirst, defs: Object.values(engine.defs), teams: Object.values(engine.teams), memory: { enabled: engine.memoryEnabled, count: engine.memory.items.length }, account: { exists: auth.exists, username: auth.username }, approvals: engine.approvals(), approvalsDefault: engine.approvalsDefault, reviewWork: engine.reviewWork, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, vault: { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto }, update: updater ? updater.status : { state: 'unsupported', error: unavailableUpdate }, tasks: engine.tasks.counts(), health: engine.health.summary, runbookDrafts: engine.runbooks.draftCount, usageLimits: engine.usage.limits, version: VERSION });
+        const ns = engine.unifiLog?.summary?.(); const netsec = { on: !!engine.netLog?.listening, threats24h: ns ? (ns.byKind['threat-blocked'] || 0) + (ns.byKind['threat-detected'] || 0) + (ns.byKind['port-scan'] || 0) + (ns.byKind['admin-login-failed'] || 0) : 0 };
+        return json(res, 200, { netsec, previewEnabled: !!preview, recur: engine.recur, handover: engine.handoverOn, modelAuto: engine.modelAutoOn, agents: Object.values(engine.agents), providers: engine.available, limits: engine.limits, checkEvidence: engine.checkEvidence, fixFirst: engine.fixFirst, defs: Object.values(engine.defs), teams: Object.values(engine.teams), memory: { enabled: engine.memoryEnabled, count: engine.memory.items.length }, account: { exists: auth.exists, username: auth.username }, approvals: engine.approvals(), approvalsDefault: engine.approvalsDefault, reviewWork: engine.reviewWork, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, vault: { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto }, update: updater ? updater.status : { state: 'unsupported', error: unavailableUpdate }, tasks: engine.tasks.counts(), health: engine.health.summary, runbookDrafts: engine.runbooks.draftCount, usageLimits: engine.usage.limits, version: VERSION });
       }
       if (url.pathname === '/api/settings') {
         if (req.method === 'GET') return json(res, 200, { limits: engine.limits, reviewWork: engine.reviewWork, checkEvidence: engine.checkEvidence, fixFirst: engine.fixFirst, approvalsDefault: engine.approvalsDefault, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, recur: engine.recur });
@@ -1068,7 +1069,18 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         const limit = Number(q.get('limit') ?? 100);
         if (![from, to, severity, limit].every(Number.isSafeInteger) || from < 0 || from > to || severity < 0 || severity > 10 || limit < 1 || limit > 100)
           return json(res, 400, { error: 'Use epoch milliseconds, a minimum severity from 0 to 10 and a limit from 1 to 100' });
-        return json(res, 200, { events: engine.unifiLog.search({ from, to, severity, limit, src: q.get('src'), dst: q.get('dst') }) });
+        const kind = q.get('kind') || undefined, ip = q.get('ip') || undefined;
+        if (kind && !/^(?:threat|threat-blocked|threat-detected|port-scan|connection-blocked|admin-login-failed|unknown-client|activity)$/.test(kind)) return json(res, 400, { error: 'Unknown kind' });
+        return json(res, 200, { events: netEvents(engine, { from, to, severity, limit, src: q.get('src') || undefined, dst: q.get('dst') || undefined, ip, kind }) });
+      }
+      if (url.pathname === '/api/unifi/summary' && req.method === 'GET') return json(res, 200, netSummary(engine));
+      if (url.pathname === '/api/unifi/config' && req.method === 'PUT') {
+        const b = checkNetSettings(await readBody(req));
+        if (netSummary(engine).config.fromEnv) return json(res, 409, { error: 'The receiver is set in Apiary\'s service environment (APIARY_UNIFI_LOG_…). Change it there, or remove those settings to manage it here.' });
+        engine.store.data.settings.unifiLog = b; engine.store.save();
+        await startNetLog(engine);
+        engine.audit?.add?.('settings', { actor: 'You', action: b.enabled ? `switched the UniFi security log on (${b.bind}:${b.port} from ${b.source})` : 'switched the UniFi security log off' });
+        return json(res, 200, netSummary(engine));
       }
       if (url.pathname === '/api/audit' && req.method === 'GET') { const q = Object.fromEntries(url.searchParams); return json(res, 200, engine.audit.search({ ...q, from: +q.from || 0, to: +q.to || 0 })); }
       if(preview&&(url.pathname==='/api/backups'||url.pathname.startsWith('/api/backups/')))return json(res,409,{error:'Legacy backups omit PostgreSQL execution records and are disabled in this preview. Back up the stopped VM and any external database together.'});
@@ -1281,25 +1293,9 @@ export async function main(links = []) {
   };
   const alertChannels = alertChannelConfig(process.env.APIARY_ALERT_CHANNELS);
   const stopAlertChannels = alertChannels.length ? startAlertChannels(engine,alertChannels) : null;
-  const config = uniFiLogConfig(process.env);
-  let stopUniFiLog;
-  if (config) {
-    engine.unifiLog = new UniFiLog(store, { ...config, notify: event => {
-      const description = {
-        'threat-blocked': 'The gateway reported blocking a threat.',
-        'threat-detected': 'The gateway reported a potential threat. Check UniFi to confirm its impact.',
-        'connection-blocked': 'The gateway reported repeated blocked connections from one source.',
-        'admin-login-failed': 'The gateway reported repeated failed administrator logins from one source.',
-        'unknown-client': 'The gateway reported an unknown client.',
-      }[event.kind];
-      const ticket = engine.tickets.add({ title: 'UniFi security alert', description, priority: 'high' });
-      engine.emit('event', { type: 'ticket', ticketId: ticket.id });
-      engine.emit('ticket', { ticket, kind: 'needs-you', text: description, by: 'UniFi' });
-    } });
-    stopUniFiLog = await listenUniFiLog(config, line => engine.unifiLog.ingest(line));
-    engine.unifiLog.prune();
-    setInterval(() => engine.unifiLog.prune(), 3600000).unref();
-  }
+  // The UniFi gateway's security log: on when set in the service environment or switched on under Infrastructure, Network security.
+  try { await startNetLog(engine); } catch (e) { console.error('UniFi security log:', e.message); }
+  setInterval(() => engine.unifiLog?.prune(), 3600000).unref();
   const server = createServer(engine, { updater, restart, preview });
   setInterval(() => engine.tickMeetings().catch(() => {}), 60000).unref();
   setInterval(() => briefTick(engine).catch(() => {}), 60000).unref();   // the morning brief, once a day at the chosen time
@@ -1332,7 +1328,7 @@ export async function main(links = []) {
   const bye = async () => {
     if(exiting)return;
     exiting=true;
-    stopUniFiLog?.();
+    try { engine.netLog?.close?.(); } catch { /* already closed */ }
     stopAlertChannels?.();
     if(server.stopManagedExecutions){
       let timer;

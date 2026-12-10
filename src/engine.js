@@ -54,6 +54,7 @@ import { MeetingMethods } from './engine/meetings.js';
 import { SecretMethods } from './engine/secrets.js';
 import { UnblockMethods } from './engine/unblock.js';
 import { FinishMethods } from './engine/finish.js';
+import { netContext } from './netsec.js';
 import { NamingMethods } from './engine/naming.js';
 import { QuickMethods } from './engine/quick.js';
 
@@ -1348,7 +1349,7 @@ export class Engine extends EventEmitter {
     const approval = agent.provider === 'claude' && agent.method !== 'api' && agent.access !== 'full' ? this.beginApprovalBridge(agent, ctl.signal) : undefined;
     try {
       const runner = providers.pick(agent);
-      const system = this._system(agent) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '');
+      const system = this._system(agent) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '') + netContext(this, prompt);   // the gateway's security log, when the work is about the network
       const res = await this._runRecovering(agent, ctl, { prompt, system, approval, runner, images: this.images.files(images), managedExecution });
       executionSignal?.throwIfAborted();
       this._usage(agent, res, system, prompt);

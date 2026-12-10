@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **"Done" needs evidence.** A task closes only when there is something to show for it: files changed, commands run, or a full written answer. Files the agent says it made must be there. Otherwise the agent is asked once, then the task is marked stuck. The task page shows the evidence.
+- **What's stuck.** A new page lists every stuck task, grouped by cause, with what was tried and the steps to fix it, plus tasks being fixed and tasks that stopped moving. `apiary why-blocked` prints the counts and causes with no content.
+- **A specialist fixes stuck work first.** When a task gets stuck for a reason that is not yours to answer, the strongest model has one go at finding the cause and fixing it before you are asked. Both new steps can be turned off under Agents, Delegation rules.
 - Personal Gmail monitoring uses owner-defined read-only searches and reports counts in ticket alerts or the morning brief.
 
 - Official backup, network, monitoring and home service checks are available from the device panel, with optional Slack, Discord and email ticket alerts.

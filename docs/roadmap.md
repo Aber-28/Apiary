@@ -31,6 +31,8 @@ Every case was tested by hand on a real server in December 2026, apart from the 
 
 **Honest messages.** For example, an approval nobody answers is now reported as "nobody answered", not as a connection error. A stored connection test also shows how old it is.
 
+**Getting work finished (December 2026).** "Done" needs evidence, a What's stuck page with `apiary why-blocked`, and a specialist that tries to fix stuck work before you are asked.
+
 ## Now (December 2026)
 
 1. **Finish the Beta acceptance.** Run the two Codex file checks: the right checksum must be accepted and a wrong one refused.
@@ -48,7 +50,6 @@ Every case was tested by hand on a real server in December 2026, apart from the 
 - Install Apiary on a phone's home screen as an app.
 
 **Getting work finished**
-- `apiary why-blocked`: a short report of how many tasks were blocked and why, with no private content, so improvements are based on real use.
 - More work moves onto managed execution, so "done" always means checked, not just reported.
 - When a task is retried, it keeps its own copy of the files and continues from it.
 

@@ -533,22 +533,26 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         return res.end(body);
       }
       if (req.method === 'GET' && url.pathname === '/api/state') {
-        return json(res, 200, { previewEnabled: !!preview, recur: engine.recur, handover: engine.handoverOn, modelAuto: engine.modelAutoOn, agents: Object.values(engine.agents), providers: engine.available, limits: engine.limits, defs: Object.values(engine.defs), teams: Object.values(engine.teams), memory: { enabled: engine.memoryEnabled, count: engine.memory.items.length }, account: { exists: auth.exists, username: auth.username }, approvals: engine.approvals(), approvalsDefault: engine.approvalsDefault, reviewWork: engine.reviewWork, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, vault: { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto }, update: updater ? updater.status : { state: 'unsupported', error: unavailableUpdate }, tasks: engine.tasks.counts(), health: engine.health.summary, runbookDrafts: engine.runbooks.draftCount, usageLimits: engine.usage.limits, version: VERSION });
+        return json(res, 200, { previewEnabled: !!preview, recur: engine.recur, handover: engine.handoverOn, modelAuto: engine.modelAutoOn, agents: Object.values(engine.agents), providers: engine.available, limits: engine.limits, checkEvidence: engine.checkEvidence, fixFirst: engine.fixFirst, defs: Object.values(engine.defs), teams: Object.values(engine.teams), memory: { enabled: engine.memoryEnabled, count: engine.memory.items.length }, account: { exists: auth.exists, username: auth.username }, approvals: engine.approvals(), approvalsDefault: engine.approvalsDefault, reviewWork: engine.reviewWork, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, vault: { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto }, update: updater ? updater.status : { state: 'unsupported', error: unavailableUpdate }, tasks: engine.tasks.counts(), health: engine.health.summary, runbookDrafts: engine.runbooks.draftCount, usageLimits: engine.usage.limits, version: VERSION });
       }
       if (url.pathname === '/api/settings') {
-        if (req.method === 'GET') return json(res, 200, { limits: engine.limits, reviewWork: engine.reviewWork, approvalsDefault: engine.approvalsDefault, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, recur: engine.recur });
+        if (req.method === 'GET') return json(res, 200, { limits: engine.limits, reviewWork: engine.reviewWork, checkEvidence: engine.checkEvidence, fixFirst: engine.fixFirst, approvalsDefault: engine.approvalsDefault, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, recur: engine.recur });
         if (req.method === 'PUT') {
           const b = await readBody(req);
           const limits = engine.setLimits(b.limits || {});
           if (b.approvalsDefault !== undefined) engine.setApprovalsDefault(b.approvalsDefault);
           if (b.reviewWork !== undefined) engine.setReviewWork(b.reviewWork);
+          if (b.checkEvidence !== undefined) engine.setCheckEvidence(b.checkEvidence);
+          if (b.fixFirst !== undefined) engine.setFixFirst(b.fixFirst);
           if (b.memory !== undefined) engine.setMemoryEnabled(b.memory);
           if (b.imageKeepDays !== undefined) engine.setImageKeepDays(b.imageKeepDays);
           engine.setSettings(b);
-          return json(res, 200, { limits, approvalsDefault: engine.approvalsDefault, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, recur: engine.recur });
+          return json(res, 200, { limits, checkEvidence: engine.checkEvidence, fixFirst: engine.fixFirst, approvalsDefault: engine.approvalsDefault, onboardingDone: engine.onboardingDone, defaultProvider: engine.defaultProvider, orgDone: engine.orgDone, meeting: engine.meeting, autoUpdate: engine.autoUpdate, updateCheck: engine.updateCheck, plainEnglish: engine.plainEnglish, imageKeepDays: engine.imageKeepDays, recur: engine.recur });
         }
       }
       // ----- task board -----
+      if (url.pathname === '/api/stuck' && req.method === 'GET') return json(res, 200, engine.stuckReport());
+      if (url.pathname === '/api/stuck/summary' && req.method === 'GET') return json(res, 200, { text: engine.stuckSummary() });
       if (url.pathname === '/api/library' && req.method === 'GET') return json(res, 200, engine.library());
       { const gm = /^\/api\/guides\/([a-z0-9-]{1,60})$/.exec(url.pathname); if (gm && req.method === 'GET') return json(res, 200, readGuide(gm[1])); }
       { // a Library icon is fetched live from the public internet the first time, then the kept copy is used for good

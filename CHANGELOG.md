@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Personal Gmail monitoring uses owner-defined read-only searches and reports counts in ticket alerts or the morning brief.
+
 - Official backup, network, monitoring and home service checks are available from the device panel, with optional Slack, Discord and email ticket alerts.
 
 - Periodic website expiry and official service API checks turn actionable findings into health warnings and support tickets.

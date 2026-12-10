@@ -42,3 +42,5 @@ Searches use normal Gmail search words.
 ## If it stops working
 
 "connect Gmail again" means Google no longer accepts the sign-in (you removed it, or the app was still in *Testing* for more than 7 days). Delete the old secret and connect again.
+
+To check for matching messages on a schedule, see [Monitor a personal Gmail inbox](gmail-monitoring.md).

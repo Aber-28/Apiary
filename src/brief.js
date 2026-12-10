@@ -1,6 +1,7 @@
 // The morning brief: one short, plain-words summary of the last 24 hours and what needs you now.
 // It only reads what Apiary already knows. Nothing here changes anything.
 import { dayKey } from './usage.js';
+import { gmailBriefItems } from './gmail-monitor.js';
 
 const DAY = 86400000, cut = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -47,10 +48,13 @@ export function buildBrief(engine, now = Date.now()) {
   const tot = ids.reduce((n, p) => n + (used[p] ? (used[p].input || 0) + (used[p].output || 0) : 0), 0);
   add('ai', 'AI used yesterday', 'info', [...ids.map((p) => { const u = used[p], n = u ? (u.input || 0) + (u.output || 0) : 0; return `${name(p)}: ${n ? fmtTok(n) : '0'} tokens${u?.estimated ? ' (estimate)' : ''}`; }), ...(ids.length > 1 ? [`Total: ${fmtTok(tot)} tokens`] : [])]);
 
+  const mail = gmailBriefItems(engine.store,now);
+  add('gmail','Gmail matches','info',mail);
+
   const calm = !needs.length;
   const headline = calm ? 'All quiet. Nothing needs you right now.' : `${plural(pending.length + down.length + warns.length, 'thing needs', 'things need')} you.`;
   const date = new Date(now).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  const short = [`☀️ Morning brief, ${date}`, headline, ...needs.slice(0, 3).map((x) => `• ${x}`), done.length ? `${plural(done.length, 'task', 'tasks')} finished in the last day.` : ''].filter(Boolean).join('\n');
+  const short = [`☀️ Morning brief, ${date}`, headline, ...needs.slice(0, 3).map((x) => `• ${x}`), mail.length ? `Gmail: ${plural(mail.length, 'rule matched', 'rules matched')} messages.` : '', done.length ? `${plural(done.length, 'task', 'tasks')} finished in the last day.` : ''].filter(Boolean).join('\n');
   return { at: now, day: dayKey(now), date, headline, calm, sections, short };
 }
 

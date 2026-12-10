@@ -9,6 +9,7 @@ import { verifyArtifact } from './artifact-verification.js';
 import { previewAccess, previewSecure, previewOriginMatches, checkPreviewRequest } from './preview-access.js';
 import { realpath } from 'node:fs/promises';
 import * as gmail from './gmail.js';
+import { GmailMonitor, viewGmailMonitor, setGmailMonitor } from './gmail-monitor.js';
 import { createHash, timingSafeEqual, randomBytes } from 'node:crypto';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
@@ -1101,6 +1102,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         if (req.method === 'POST' && act === 'answer') { const it = engine.infra.answer(id, (await readBody(req)).text); engine.emit('event', { type: 'infra' }); return json(res, 200, it); }
       }
       if (url.pathname === '/api/vault' && req.method === 'GET') return json(res, 200, { exists: engine.vault.exists, unlocked: engine.vault.unlocked, auto: engine.vault.auto, autoProblem: engine.vault.autoProblem, secrets: engine.vault.list(), eligible: engine.eligibleAgents() });
+      if (url.pathname === '/api/gmail/monitor' && req.method === 'GET') return json(res,200,viewGmailMonitor(engine));
+      if (url.pathname === '/api/gmail/monitor' && req.method === 'PUT') return json(res,200,setGmailMonitor(engine,await readBody(req)));
       // Read-only Gmail sign-in (the person's own Google Cloud project). The client secret waits here in memory for ten minutes, then goes into the vault with the sign-in.
       if (req.method === 'POST' && (url.pathname === '/api/gmail/start' || url.pathname === '/api/gmail/finish')) {
         const gb = await readBody(req), v = engine.vault;
@@ -1297,6 +1300,9 @@ export async function main(links = []) {
   setInterval(() => engine.tickMeetings().catch(() => {}), 60000).unref();
   setInterval(() => briefTick(engine).catch(() => {}), 60000).unref();   // the morning brief, once a day at the chosen time
   setTimeout(() => engine.telegram.poll(), 3000).unref();
+  const gmailMonitor = new GmailMonitor(engine);
+  setTimeout(() => void gmailMonitor.poll(), 15000).unref();
+  setInterval(() => void gmailMonitor.poll(), 5 * 60000).unref();
   setTimeout(() => engine.health.run().catch(() => {}), 15000).unref();
   setInterval(() => engine.health.run().catch(() => {}), 5 * 60000).unref();   // the map turns red by itself
   setInterval(() => engine.audit.prune(), 3600000).unref();

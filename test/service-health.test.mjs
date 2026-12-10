@@ -35,13 +35,26 @@ const fetchImpl = async (url, opts) => {
   assert.ok(Object.hasOwn(apis,url.pathname), 'unexpected endpoint ' + url.pathname);
   return reply(apis[url.pathname]);
 };
+const runGovc = async (_cmd,[command,json,simple,reference,property],options) => {
+  assert.deepEqual([command,json,simple],['object.collect','-json','-s']);
+  assert.equal(options.env.GOVC_INSECURE,'false');
+  assert.equal(options.env.GOVC_PERSIST_SESSION,'false');
+  const data = {
+    triggeredAlarmState:[{alarm:{value:'alarm-4'},overallStatus:'red'}],
+    datastore:[{value:'datastore-1'}], summary:{capacity:100,freeSpace:4}, 'runtime.powerState':'poweredOff',
+  };
+  assert.match(reference,/^(HostSystem|Datastore|VirtualMachine):/);
+  assert.ok(Object.hasOwn(data,property));
+  return {code:0,stdout:JSON.stringify(data[property])};
+};
 const item = { url:'https://test.example', secret:'Fixture' };
 const keys = findings => findings.map(f => f.key);
 assert.deepEqual(keys(await inspectService({ ...item,monitor:{type:'proxmox',expectedGuests:['100']} },'synthetic',{fetchImpl})),['guest-stopped:Expected','node-memory:TestNode']);
 assert.deepEqual(keys(await inspectService({ ...item,monitor:{type:'kubernetes'} },'synthetic',{fetchImpl})),['node-not-ready:node','crash-loop:demo/loop']);
 assert.deepEqual(keys(await inspectService({ ...item,monitor:{type:'portainer',endpointId:4,expectedContainers:['dead']} },'synthetic',{fetchImpl})),['container-exited:/dead','container-restarting:/loop']);
-assert.deepEqual(keys(await inspectService({ ...item,monitor:{type:'vsphere',expectedGuests:['vm-1']} },{username:'test',password:'synthetic'},{fetchImpl})),['host-disconnected:host-1','vm-stopped:vm-1','datastore:store-1']);
+assert.deepEqual(keys(await inspectService({ ...item,monitor:{type:'vsphere',expectedGuests:['vm-1']} },{username:'test',password:'synthetic'},{fetchImpl,runGovc})),['host-alarm-host-1:alarm-4','host-disconnected:host-1','vm-stopped:vm-1','datastore:store-1']);
 assert.equal(calls.at(-1)[1].method,'DELETE');
+assert.deepEqual(keys(await inspectService({ ...item,monitor:{type:'esxi',hostId:'ha-host',expectedGuests:['vm-1']} },{username:'test',password:'synthetic'},{runGovc})),['host-alarm-ha-host:alarm-4','datastore:datastore-1','vm-stopped:vm-1']);
 assert.deepEqual(keys(await inspectService({ ...item,url:'https://github.com/owner/repo',monitor:{type:'github',repository:'owner/repo'} },'synthetic',{fetchImpl})),['github-1']);
 const web = { host:'test.example',http:{status:200},tls:{ok:true,validTo:Date.now(),daysLeft:3},domain:{ok:true,daysLeft:5} };
 assert.deepEqual(keys(await inspectService({ ...item,type:'website' },null,{inspectWeb:async()=>web})),['tls-expiry','domain-expiry']);

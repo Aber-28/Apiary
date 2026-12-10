@@ -3252,15 +3252,17 @@ function deviceHistory(i) {
 // Opt-in, per device: when the regular check finds it down, Apiary opens the ticket and starts troubleshooting by itself.
 function editServiceMonitor(item, redraw) {
   const prior = item.monitor || {};
-  const kinds = [['proxmox','Proxmox VE'],['kubernetes','Kubernetes'],['portainer','Portainer'],['github','GitHub'],['vsphere','VMware vCenter']];
+  const kinds = [['proxmox','Proxmox VE'],['kubernetes','Kubernetes'],['portainer','Portainer'],['github','GitHub'],['esxi','VMware ESXi'],['vsphere','VMware vCenter']];
   const type = h('select', {}, ...kinds.map(([id,label]) => h('option',{ value:id, selected:id === (prior.type || item.lib) },label)));
   const endpoint = h('input', { type:'number', min:1, value:prior.endpointId || '' });
   const repository = h('input', { placeholder:'owner/repository', value:prior.repository || '' });
   const expected = h('input', { value:[...(prior.expectedGuests || []), ...(prior.expectedContainers || [])].join(', ') });
+  const hostId = h('input', { value:prior.hostId || 'ha-host' });
   const rows = [
+    ['esxi', h('label',{class:'f'},'ESXi host object ID',hostId)],
     ['portainer', h('label',{class:'f'},'Portainer endpoint ID',endpoint)],
     ['github', h('label',{class:'f'},'GitHub repository',repository)],
-    ['proxmox vsphere portainer', h('label',{class:'f'},'Expected running guest IDs or container names, comma separated',expected)],
+    ['proxmox vsphere esxi portainer', h('label',{class:'f'},'Expected running guest IDs or container names, comma separated',expected)],
   ];
   const show = () => { for (const [types, row] of rows) row.hidden = !types.split(' ').includes(type.value); };
   type.onchange = show;
@@ -3273,7 +3275,7 @@ function editServiceMonitor(item, redraw) {
     prior.type ? h('button',{class:'btn',onclick:guard(()=>save({enabled:false}))},'Disable') : null,
     h('button',{class:'btn primary',onclick:guard(()=> {
       const entries = expected.value.split(',').map(value=>value.trim()).filter(Boolean);
-      return save({ type:type.value, endpointId:Number(endpoint.value), repository:repository.value.trim(), expectedGuests:entries, expectedContainers:entries });
+      return save({ type:type.value, endpointId:Number(endpoint.value), repository:repository.value.trim(), expectedGuests:entries, expectedContainers:entries, hostId:hostId.value.trim() });
     })},'Save health check')));
   dlg.addEventListener('close',()=>dlg.remove(),{once:true});
   document.body.append(dlg);

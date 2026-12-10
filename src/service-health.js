@@ -1,4 +1,5 @@
 import { API } from './cloud.js';
+import { run } from './exec.js';
 import { webChain, webVerdict } from './webchain.js';
 
 const issue = (key, summary) => ({ key, summary });
@@ -15,7 +16,35 @@ async function read(base, path, headers, fetchImpl) {
   return response.json();
 }
 
-export async function inspectService(item, token, { fetchImpl = fetch, inspectWeb = webChain } = {}) {
+// govc is VMware's supported command-line client for the vSphere Web
+// Services API. Use fixed property reads and keep credentials out of argv.
+async function collectVsphere(origin, credential, reference, property, runGovc) {
+  if (!/^(HostSystem|VirtualMachine|Datastore):[a-zA-Z0-9_-]+$/.test(reference)) throw Error('Invalid vSphere object reference');
+  const result = await runGovc('govc', ['object.collect','-json','-s',reference,property], {
+    timeout:8000, env:{
+      GOVC_URL:origin, GOVC_USERNAME:credential.username, GOVC_PASSWORD:credential.password,
+      GOVC_INSECURE:'false', GOVC_PERSIST_SESSION:'false', GOVC_DEBUG:'false',
+    },
+  });
+  if (result.code !== 0) throw Error('vSphere property check failed');
+  return JSON.parse(result.stdout);
+}
+
+async function hostAlarms(collect, hostIds) {
+  const findings = [];
+  if (hostIds.length > 12) findings.push(issue('vmware-coverage','vSphere alarm monitoring is limited to 12 hosts per configured endpoint'));
+  const results = await Promise.allSettled(hostIds.slice(0,12).map(async id => {
+    const alarms = await collect('HostSystem:' + id,'triggeredAlarmState');
+    if (alarms != null && !Array.isArray(alarms)) throw Error('Unexpected vSphere alarm response');
+    return (alarms || []).filter(alarm => !alarm.disabled && /^(red|yellow)$/.test(alarm.overallStatus)).map(alarm =>
+      named('host-alarm-' + id,alarm.alarm?.value || alarm.key,'vSphere host alarm is active on ' + safeLabel(id)));
+  }));
+  for (const result of results) if (result.status === 'fulfilled') findings.push(...result.value);
+  if (results.some(result => result.status === 'rejected')) findings.push(issue('vmware-alarms-unavailable','Could not check every vSphere host alarm through govc'));
+  return findings;
+}
+
+export async function inspectService(item, token, { fetchImpl = fetch, inspectWeb = webChain, runGovc = run } = {}) {
   const type = item.monitor?.type || (item.type === 'website' ? 'website' : item.lib);
   if (type === 'website') {
     const web = await inspectWeb(item);
@@ -71,6 +100,27 @@ export async function inspectService(item, token, { fetchImpl = fetch, inspectWe
       return [];
     });
   }
+  const collect = (ref, prop) => collectVsphere(target.origin, token, ref, prop, runGovc);
+  if (type === 'esxi') {
+    const host = item.monitor.hostId;
+    const stores = await collect('HostSystem:' + host,'datastore');
+    if (!Array.isArray(stores)) throw Error('Unexpected ESXi datastore response');
+    const findings = await hostAlarms(collect,[host]);
+    if (stores.length > 12 || item.monitor.expectedGuests.length > 12) findings.push(issue('vmware-coverage','ESXi monitoring is limited to 12 datastores and 12 configured guests per endpoint'));
+    const selected = await Promise.allSettled([
+      ...stores.slice(0,12).map(async ds => {
+        const summary = await collect('Datastore:' + ds.value,'summary');
+        return high(summary.capacity - summary.freeSpace,summary.capacity) ? named('datastore',ds.value,'ESXi datastore is at least 90% used') : null;
+      }),
+      ...item.monitor.expectedGuests.slice(0,12).map(async id => {
+        const power = await collect('VirtualMachine:' + id,'runtime.powerState');
+        return power === 'poweredOff' ? named('vm-stopped',id,'Expected ESXi virtual machine is powered off') : null;
+      }),
+    ]);
+    findings.push(...selected.filter(r => r.status === 'fulfilled' && r.value).map(r => r.value));
+    if (selected.some(r => r.status === 'rejected')) findings.push(issue('vmware-inventory-unavailable','Could not check all selected ESXi guests and datastores through govc'));
+    return findings;
+  }
   if (type === 'vsphere') {
     const authorization = 'Basic ' + Buffer.from(token.username + ':' + token.password).toString('base64');
     const sessionUrl = new URL('/api/session', target.origin);
@@ -86,6 +136,7 @@ export async function inspectService(item, token, { fetchImpl = fetch, inspectWe
       const [hosts, vms, stores] = await Promise.all([get('/api/vcenter/host',headers),get('/api/vcenter/vm',headers),get('/api/vcenter/datastore',headers)]);
       if (![hosts,vms,stores].every(Array.isArray)) throw Error('Unexpected vCenter inventory response');
       return [
+        ...await hostAlarms(collect,hosts.map(host=>host.host)),
         ...hosts.filter(h => h.connection_state !== 'CONNECTED').map(h => named('host-disconnected', h.host, 'vCenter host is disconnected')),
         ...vms.filter(vm => vm.power_state === 'POWERED_OFF' && item.monitor.expectedGuests?.includes(vm.vm)).map(vm => named('vm-stopped', vm.vm, 'Expected vSphere virtual machine is powered off')),
         ...stores.filter(ds => high(ds.capacity - ds.free_space, ds.capacity)).map(ds => named('datastore', ds.datastore, 'vSphere datastore is at least 90% used')),
@@ -130,7 +181,7 @@ const validRepository = value => typeof value === 'string' && /^[\w.-]+\/[\w.-]+
 export function serviceMonitorConfig(item, body) {
   const invalid = message => Object.assign(Error(message), { status: 400 });
   if (body === null || body?.enabled === false) return null;
-  if (!body || typeof body !== 'object' || !['proxmox','kubernetes','portainer','github','vsphere'].includes(body.type)) throw invalid('Choose a supported service monitor');
+  if (!body || typeof body !== 'object' || !['proxmox','kubernetes','portainer','github','esxi','vsphere'].includes(body.type)) throw invalid('Choose a supported service monitor');
   let url;
   try { url = new URL(item.url); } catch { throw invalid('Set the service HTTPS address on the device first'); }
   if (url.protocol !== 'https:' || url.username || url.password) throw invalid('Use an HTTPS address without embedded credentials');
@@ -144,6 +195,12 @@ export function serviceMonitorConfig(item, body) {
   if (body.type === 'portainer') {
     if (!Number.isSafeInteger(body.endpointId) || body.endpointId < 1) throw invalid('Enter the Portainer endpoint ID');
     return { ...binding, endpointId: body.endpointId, expectedContainers: list(body.expectedContainers) };
+  }
+  if (body.type === 'esxi') {
+    const hostId = body.hostId || 'ha-host';
+    const expectedGuests = list(body.expectedGuests);
+    if (![hostId,...expectedGuests].every(id => /^[a-zA-Z0-9_-]+$/.test(id))) throw invalid('Enter ESXi host and guest object IDs');
+    return { ...binding, hostId, expectedGuests };
   }
   return { ...binding, ...(['proxmox','vsphere'].includes(body.type) ? { expectedGuests: list(body.expectedGuests) } : {}) };
 }
@@ -164,8 +221,8 @@ export async function checkServiceHealth(engine) {
       const metadata = monitor && engine.vault.list().find(entry => entry.name === secret);
       const record = metadata && engine.vault.unlocked && engine.vault.byName(secret);
       const value = record && engine.vault.value(record.id);
-      if (monitor && !(value && metadata.type === (monitor.type === 'vsphere' ? 'login' : 'token'))) return;
-      const credential = monitor?.type === 'vsphere' ? { username: engine.vault.user(record.id), password: value } : value;
+      if (monitor && !(value && metadata.type === (['esxi','vsphere'].includes(monitor.type) ? 'login' : 'token'))) return;
+      const credential = ['esxi','vsphere'].includes(monitor?.type) ? { username: engine.vault.user(record.id), password: value } : value;
       let findings;
       try { findings = await inspect(item, credential); }
       catch { findings = [issue('monitor-unavailable', 'The monitoring check could not read the official service API. Check access, certificate trust and the saved credential.')]; }
@@ -190,7 +247,7 @@ export async function checkServiceHealth(engine) {
       for (const [key,id] of Object.entries(previous)) {
         if (Object.hasOwn(active,key) || !engine.tickets.all[id] || engine.tickets.all[id].awaitingFix || engine.tickets.all[id].status !== 'open') continue;
         // An unavailable endpoint is not evidence that an earlier issue cleared.
-        if (Object.hasOwn(active,'monitor-unavailable') || key.startsWith('github-') && Object.hasOwn(active,key.replace('github-','github-unavailable-'))) {
+        if (Object.hasOwn(active,'monitor-unavailable') || key.startsWith('host-alarm-') && Object.hasOwn(active,'vmware-alarms-unavailable') || /^(datastore|vm-stopped):/.test(key) && Object.hasOwn(active,'vmware-inventory-unavailable') || key.startsWith('github-') && Object.hasOwn(active,key.replace('github-','github-unavailable-'))) {
           active[key] = id;
           continue;
         }

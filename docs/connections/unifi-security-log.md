@@ -1,0 +1,13 @@
+# UniFi Gateway security logs
+
+Apiary reads CEF syslog exported by your UniFi Gateway. The existing UniFi Network API key connection is separate. The receiver is off until you configure it.
+
+1. Find the gateway's LAN IPv4 address and the private IPv4 address on the machine running Apiary. Allow inbound syslog on the Apiary machine only from the gateway's address.
+2. Set `APIARY_UNIFI_LOG_BIND` to the Apiary LAN address and `APIARY_UNIFI_LOG_SOURCE` to the gateway address in Apiary's service environment. Set `APIARY_UNIFI_LOG_PORT` if you want a port other than `5514`. Start or restart Apiary after saving the service configuration. For a user systemd service, put the variables in a drop-in for that service.
+3. In UniFi Network, find the **Activity Logging** or **Traffic Logging** settings and enable the official CEF syslog export. Select security and administration events if your controller offers event selection. Enter the Apiary LAN address and port. Use UDP, or newline-delimited TCP if that option is available. The location and labels vary across Network versions. [Ubiquiti's SIEM and logging documentation](https://help.ui.com/hc/en-us/search?query=SIEM)
+4. Use a normal gateway event to verify that records arrive. From a signed-in Apiary browser, open `/api/unifi/security-log`. Add `from` and `to` as epoch milliseconds or filter by `src`, `dst`, and minimum `severity`. UniFi device troubleshooting includes up to 20 recent normalized events from the past hour.
+5. Check **Support tickets** for threats, bursts of blocked connections, and repeated failed administrator logins. If you have enabled Telegram ticket notifications, the same alerts go there. The gateway may label identical events differently across firmware versions. Check what it actually exports on your installation.
+
+The receiver retains up to 3,000 normalized records for seven days by default. Change the age limit with `APIARY_UNIFI_LOG_RETENTION_DAYS` (1–30). Set `APIARY_UNIFI_LOG_UNKNOWN_CLIENTS=1` to alert on events explicitly identified by the gateway as unknown clients. Apiary creates at most one alert every five minutes and keeps recording suppressed events within its intake and storage limits. Telegram alerts include the category and omit the source and destination addresses.
+
+Syslog transport is unencrypted and a source address alone cannot authenticate a UDP packet. Keep the listener on a trusted LAN and restrict traffic at the host firewall. Apiary stores only time, category, severity and IP addresses. Protect backups containing the records. The receiver does not change gateway rules or run a repair.

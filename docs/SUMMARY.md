@@ -76,6 +76,7 @@
   * [Connect Cloudflare (MCP)](connections/cloudflare-mcp.md)
   * [Connect Notion (MCP)](connections/notion-mcp.md)
   * [Connect Home Assistant (MCP)](connections/home-assistant-mcp.md)
+  * [UniFi Gateway security logs](connections/unifi-security-log.md)
 
 ## GitHub
 

@@ -216,6 +216,9 @@ export class SupportMethods {
   async _troubleRun(it) {
     const t = it.trouble, red = (x) => this.vault.redact(String(x));
     const facts = await gatherFacts(this.infra, it, this.troubleProbe || {});
+    if (this.unifiLog && it.lib === 'unifi') {
+      facts.unifiSecurityEvents = this.unifiLog.search({ from: Date.now() - 3600000, limit: 20 });
+    }
     const report = t.report = { at: Date.now(), basic: basicAdvice(facts), ai: '', manual: [], tried: triedFromFacts(facts), couldnt: [], needYou: [] };
     t.kind = report.basic.kind;   // kept: later steps rewrite the summary
     this.infra._save(); this.emit('event', { type: 'infra' });

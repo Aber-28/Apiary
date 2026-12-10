@@ -111,7 +111,7 @@ export function managedTaskPanel({h,api,onChange}) {
   drawRecurrence();
   details.replaceChildren(
    linked?h('p',{class:'hint'},'Instructions are locked after activation. An execution report is not proof of completion; only an independent review can close the task.'):null,
-   linked?h('p',{},h('a',{href:'/preview.html?board='+encodeURIComponent(task.id)},'Artifact contracts and scheduled execution')):null,
+   linked?h('p',{},h('a',{class:'btn mt-artifact-link',href:'/preview.html?board='+encodeURIComponent(task.id)},'Artifact contracts and scheduled execution')):null,
    state?.task?.artifact_contract?h('p',{class:'hint'},'Locked artifact: '+state.task.artifact_contract.relativePath):null,
    artifact?h('p',{},'Independent artifact check: '+artifact.reason):null,
    interrupted()&&pg==='todo'?h('p',{class:'hint',role:'alert'},'Previous schedule was interrupted. It will not be replayed automatically. Inspect the worker and any external effects before explicitly starting or scheduling new work.'):null,

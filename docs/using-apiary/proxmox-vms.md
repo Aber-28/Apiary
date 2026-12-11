@@ -11,3 +11,5 @@ Ask in chat, for example “Create a VM named shop on Proxmox with 2 cores and 4
 Use a token with permission to list nodes, allocate a VM and read its configuration, over HTTPS with a certificate trusted by the Apiary host. A read-only monitoring token can support inventory but creation requires provisioning permissions. If a submission is interrupted or Proxmox reports a failure, check the saved result and inspect the node for partial changes before starting another request.
 
 If Proxmox uses its own cluster CA, copy the public CA certificate (by default `/etc/pve/pve-root-ca.pem` on Proxmox) to the Apiary host. Set `NODE_EXTRA_CA_CERTS` to the absolute path of that copy in the Apiary service environment and restart Apiary. Use a Proxmox hostname that matches the server certificate.
+
+If Proxmox still uses its default self-signed certificate, you can instead open the Proxmox device under **Infrastructure → Devices**, select **Update** and tick **Trust this device's own certificate**. Apiary then accepts only that exact certificate from that address. See [Self-signed certificates](infrastructure.md#self-signed-certificates).

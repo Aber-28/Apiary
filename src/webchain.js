@@ -1,3 +1,4 @@
+import { fetchFor, pinOf, readCertificate } from './tls-trust.js';
 // Checks the whole path a website depends on, from the outside in, so a website that is down gets a reason and not just "down":
 // the domain (registered? expired?), the name (DNS), Cloudflare in front (and what its error code means),
 // the certificate (expired, for another name, self-signed), the reverse proxy (it answers, but the app behind it does not),
@@ -83,11 +84,18 @@ export function dependencyChain(infra, it, max = 8) {
 }
 
 // Everything above for one website, ready for the report and for the AI.
-export async function webChain(it, infra, { fetchImpl = fetch, cert = certInfo, domain = domainInfo } = {}) {
+export async function webChain(it, infra, { fetchImpl = fetchFor(it), cert = certInfo, domain = domainInfo } = {}) {
   if (!it.url) return null;
   let u; try { u = new URL(it.url); } catch { return null; }
   const host = u.hostname, reg = registrable(host), https = u.protocol === 'https:';
-  const [http, tlsr, dom] = await Promise.all([httpInfo(it.url, fetchImpl), https ? cert(host, Number(u.port) || 443) : null, reg ? domain(reg, fetchImpl) : null]);
+  let [http, tlsr, dom] = await Promise.all([httpInfo(it.url, fetchImpl), https ? cert(host, Number(u.port) || 443) : null, reg ? domain(reg, fetchImpl) : null]);
+  // A certificate the person trusted on this device counts as fine, as long as it is exactly that one.
+  const pin = pinOf(it);
+  if (pin && tlsr && !tlsr.ok && cert === certInfo) {
+    const c = await readCertificate(pin.host, pin.port).catch(() => null);
+    if (c?.fp === pin.fp) tlsr = { ok: true, why: '', validTo: c.validTo, issuer: c.issuer, names: c.names, pinned: true };
+    else if (c) tlsr = { ok: false, why: 'CERT_PIN_MISMATCH' };
+  }
   if (tlsr?.validTo) tlsr.daysLeft = Math.trunc((tlsr.validTo - Date.now()) / 86400000);
   if (dom?.expires) dom.daysLeft = Math.trunc((dom.expires - Date.now()) / 86400000);
   return { host, domain: reg ? { name: reg, ...dom } : null, http, tls: tlsr, chain: infra ? dependencyChain(infra, it) : [] };
@@ -103,6 +111,7 @@ export function webVerdict(w) {
   }
   if (t && t.validTo && t.daysLeft < 0) return { kind: 'cert', summary: `The security certificate for ${w.host} expired ${-t.daysLeft} day(s) ago${t.issuer ? ` (issued by ${t.issuer})` : ''}. Browsers refuse the site.`, checks: ['Renew the certificate in your reverse proxy (in Nginx Proxy Manager: SSL Certificates, the three dots, Renew Now).', 'If it does not renew, check that port 80 reaches the proxy (Let\'s Encrypt needs it) or that the DNS challenge token is still valid.'] };
   if (t && !t.ok && t.why === 'CERT_HAS_EXPIRED') return { kind: 'cert', summary: `The security certificate for ${w.host} has expired. Browsers refuse the site.`, checks: ['Renew the certificate in your reverse proxy.'] };
+  if (t && !t.ok && t.why === 'CERT_PIN_MISMATCH') return { kind: 'cert', summary: `${w.host} now shows a different certificate from the one you trusted.`, checks: ['If you renewed or replaced the certificate yourself, open the device under Infrastructure, choose Update and trust the new one.', 'If you did not, do not trust it: something may be between Apiary and the device.'] };
   if (t && !t.ok && /ALTNAME|HOSTNAME|IP: /i.test(t.why)) return { kind: 'cert', summary: `The site’s certificate is not valid for ${w.host}.`, checks: [`In the reverse proxy, attach the certificate for ${w.host} to this site.`] };
   if (t && !t.ok && /SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/i.test(t.why)) return { kind: 'cert', summary: `The site shows a certificate browsers do not trust (${t.why}).`, checks: ['Use a Let\'s Encrypt certificate in the reverse proxy instead of a self-signed one.'] };
   const down = chain.filter((x) => x.ok === false).sort((a, b) => b.depth - a.depth)[0];

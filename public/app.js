@@ -3296,16 +3296,33 @@ async function openInfraForm(types, items, secrets, item, done) {
   const os = h('input', { type: 'text', value: cur.os || '', placeholder: 'For example Debian 12' });
   const where = h('input', { type: 'text', value: cur.location || '', placeholder: 'For example rack in the garage' });
   const notes = h('textarea', { rows: '3', maxlength: '1000' }); notes.value = cur.notes || '';
+  // Trust this device's own certificate (self-signed home devices). Shown when updating, because the certificate is read from the saved address.
+  const certLine = (c) => `Issued to ${c.subject || 'an unnamed device'} by ${c.issuer || 'an unnamed issuer'}${c.validTo ? `, valid until ${new Date(c.validTo).toLocaleDateString()}` : ''}. SHA-256 fingerprint: ${c.fp}`;
+  const trustBox = h('input', { type: 'checkbox', checked: !!cur.tlsPin });
+  const trustInfo = h('p', { class: 'hint', style: 'overflow-wrap:anywhere' }, cur.tlsPin ? certLine(cur.tlsPin) : 'For your own devices that use a self-signed certificate, such as UniFi, Proxmox or Portainer. Apiary then accepts only that exact certificate from this address.');
+  let shownFp = cur.tlsPin?.fp || null;
+  trustBox.addEventListener('change', async () => {
+    if (!trustBox.checked) { shownFp = null; trustInfo.textContent = cur.tlsPin ? 'Apiary will stop trusting this certificate when you save.' : 'Not trusted.'; return; }
+    trustInfo.textContent = 'Reading the certificate the device shows…';
+    try {
+      const c = await api(`/api/infra/${cur.id}/cert`); shownFp = c.fp;
+      trustInfo.textContent = `${certLine(c)}.${c.trustedAnyway ? ' This certificate is already trusted normally, so you do not need this.' : ' Check this is your device, then Save to trust it.'}`;
+    } catch (x) { trustBox.checked = false; shownFp = null; trustInfo.textContent = x.message; }
+  });
+  const trustRow = cur.id ? h('div', { class: 'f' }, h('label', { class: 'kv', style: 'gap:8px;font-weight:600' }, trustBox, "Trust this device's own certificate"), trustInfo) : null;
   const err = h('p', { class: 'hint', style: 'color:var(--err)', role: 'alert' });
   const dlg = h('dialog', {}, h('form', { method: 'dialog' }, h('h2', {}, item ? `Update ${cur.name}` : 'Add something new'),
-    f('Name', name), f('What is it?', type), f('Address (name or IP)', address), f('Port (optional)', port), f('Web address (for websites and web tools)', url),
+    f('Name', name), f('What is it?', type), f('Address (name or IP)', address), f('Port (optional)', port), f('Web address (for websites and web tools)', url), trustRow,
     f('Runs on', parent), others.length ? h('div', { class: 'f' }, h('b', { style: 'font-weight:600' }, 'Connects to'), links.map((l) => l.row)) : null,
     f('Login to use (from the Secrets vault)', secret), h('p', { class: 'hint' }, 'Only the name is kept here. The password stays encrypted in the vault.'),
     f('Operating system (optional)', os), f('Where it is (optional)', where), f('Notes (optional)', notes), err,
     h('div', { class: 'dlg-actions' }, h('button', { class: 'btn', value: 'cancel' }, 'Cancel'), h('button', { class: 'btn primary', value: 'save', onclick: (e) => { e.preventDefault(); (async () => {
       try {
         const body = { name: name.value, type: type.value, address: address.value, port: port.value, url: url.value, parentId: parent.value, links: links.filter((l) => l.cb.checked).map((l) => ({ to: l.id, label: l.lab.value })), secret: secret.value, os: os.value, location: where.value, notes: notes.value };
-        await (item ? api(`/api/infra/${cur.id}`, 'PUT', body) : api('/api/infra', 'POST', body));
+        const saved = await (item ? api(`/api/infra/${cur.id}`, 'PUT', body) : api('/api/infra', 'POST', body));
+        if (item && trustBox.checked && shownFp && saved?.tlsPin?.fp !== shownFp) await api(`/api/infra/${cur.id}/cert`, 'POST', { trust: true, fp: shownFp });
+        else if (item && !trustBox.checked && saved?.tlsPin) await api(`/api/infra/${cur.id}/cert`, 'POST', { trust: false });
+        if (item && (trustBox.checked !== !!cur.tlsPin || shownFp !== (cur.tlsPin?.fp || null))) await api(`/api/infra/${cur.id}/test`, 'POST', {}).catch(() => {});
         dlg.close(); toast(item ? 'Updated' : 'Added'); done();
       } catch (x) { err.textContent = x.message; }
     })(); } }, item ? 'Save' : 'Add'))));

@@ -6,7 +6,7 @@ description: A simple, chat-first way to run teams of Claude Code and Codex agen
 
 Apiary is a local web app for Linux. You tell one **lead agent** what you want done. The lead can create **sub-agents** (using Claude, Codex, or both), hand out work in parallel, and report back to you in a single chat.
 
-It was built to be easy: no accounts, no API keys required, no config files. If you can already run `claude` or `codex` in a terminal, Apiary can use them.
+Apiary runs on your machine and can reuse your existing Claude Code or Codex terminal login. Set up a local Apiary sign-in for access from another device.
 
 > **Use at your own risk.** Agents can run commands and change files. You are responsible for how you use Apiary and for what the agents do. The author is not liable for any damage, data loss or costs. See [Licence and limits](reference/limits.md).
 
@@ -16,7 +16,8 @@ It was built to be easy: no accounts, no API keys required, no config files. If 
 * **Claude and Codex together.** A lead on Claude can ask a Codex sub-agent for a second opinion.
 * **Terminal or web connections.** Reuse your existing CLI logins, or paste an API key in the browser.
 * **You stay in control.** Agents ask before creating sub-agents or merging work, and you can review the changes first.
-* **Never stuck on a limit.** If Claude runs out, Codex picks up exactly where it left off using a short handover note, and the other way round. [How it works](using-apiary/continuity.md)
+* **Provider handover.** Chat work can switch between Claude and Codex using a short handover note when both providers are connected. Managed tasks require review before retrying failed attempts. [How handover works](using-apiary/continuity.md)
+* **Managed tasks.** The PostgreSQL beta supports independent review, artifact checks, delegation approval, and scheduling. [PostgreSQL-managed tasks](using-apiary/managed-tasks.md)
 * **A real team.** Agents can message each other and hand work across the team.
 * **GitHub built in.** Work on a repository from GitHub; every agent gets its own branch; open a pull request when you are happy.
 * **Support tickets that learn.** A device goes down, you press Troubleshoot, and every step is logged in a ticket. Solved tickets are kept so the same fix is tried first next time.

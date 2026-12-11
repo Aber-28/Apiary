@@ -14,19 +14,19 @@ Claude and Codex each have a usage limit, and neither can read the other's conve
 
 Apiary is a web app that runs on your own Linux computer or server. You describe what you want in a chat. A lead agent (the "CEO") makes a plan, brings in specialists (a network engineer, a security reviewer, a researcher…), and they do the work in separate branches while you stay in charge: nothing important happens until you approve it.
 
-It uses the **Claude Code** and **Codex** logins you already have. There is nothing to host in the cloud, no account with us, and no dependencies to install beyond Node.js.
+It uses the **Claude Code** and **Codex** logins you already have. You run Apiary on your own machine and use a local sign-in for access from another device. Standalone installations run on Node.js, and managed execution also uses PostgreSQL.
 
 ## Install
 
-### Managed execution developer preview (DP9)
+### PostgreSQL-managed beta
 
-For PostgreSQL-backed tasks, independent verification, controlled delegation, durable scheduling and recurring work, use the [approved DP9 guided installer](docs/development/developer-preview-9.md#upgrade-from-dp8). The pinned installer uses a separate preview data directory and defaults to port 7790. It can configure LAN access or an existing HTTPS reverse proxy and a systemd user service. It requires local Docker PostgreSQL or an external PostgreSQL instance; the guide handles prerequisites. DP9 is approved for controlled personal testing, not production deployment.
+For the PostgreSQL-managed pilot, follow the [Beta installation guide](docs/development/beta-1-release.md#clean-installation). This build supports independently verified tasks, artifact checks, approved delegation, and one-time and recurring schedules. The installer uses port 7790 by default and supports Docker-managed or external PostgreSQL.
 
-Do not use the legacy installer below to upgrade a managed preview. Back up the VM and PostgreSQL before upgrading. The preview's forward-only migrations require data restoration to downgrade. Managed execution deliberately stops on provider failure and requires explicit review before retrying; the legacy chat handover described elsewhere on this page is not an automatic retry guarantee for managed tasks. The preview's local-database offline recovery and its limitations are documented in the [DP7 recovery guide](docs/development/developer-preview-7.md).
+Use the [offline upgrade procedure](docs/development/beta-1-release.md#upgrade-an-existing-managed-installation) for an existing PostgreSQL-managed installation.
 
-### Legacy standalone installation
+### Standalone installation
 
-Linux with Node.js 20+ and git (the installer can fetch them on Debian/Ubuntu):
+Use the standalone installer for the file-backed edition. It requires Node.js 20+ and git. On Debian or Ubuntu, the installer can fetch them for you.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/main/install.sh | bash
@@ -44,7 +44,7 @@ Then open <http://127.0.0.1:7777>. A short setup wizard finds your AI logins and
 | **Reviewer agents** | A second agent reviews finished work and sends it back until it passes. |
 | **Parallel work** | Several agents work at once; merges are queued and conflicts fix themselves. |
 | **Model suggestions** | Suggests a stronger model (or the other AI) when an agent struggles, and a cheaper one when the work is easy. Optional automatic mode with a clear warning. |
-| **Recovery** | Failed jobs retry, switch between Claude and Codex with a handover note so work continues, and explain themselves in plain words. |
+| **Recovery** | Chat work can retry or hand off between Claude and Codex. Managed tasks record failed attempts and require review before a retry. |
 | **GitHub repository map** | See which repository and branch you are on, who is working where, and what is open on GitHub. Click the map or use buttons to merge, pull, push and branch, with live output. |
 | **Support tickets that learn** | Press Troubleshoot on a device that is down: a ticket opens, every step is logged in it, and a solved one is kept so the same fix is tried first next time, saving tokens. |
 | **Best AI for each role** | One click shows the best AI (Claude or Codex) and model for every agent, and you choose what to apply. |
@@ -64,7 +64,7 @@ Then open <http://127.0.0.1:7777>. A short setup wizard finds your AI logins and
 </p>
 <p align="center"><img src="docs/images/mobile.png" alt="Apiary on a phone" width="80%"></p>
 
-All screenshots use made-up projects and example addresses. They are made with `scripts/docs-screenshots.mjs`, so they can be redone after any change.
+The screenshots use demo projects and example addresses. The main tour can be regenerated with `scripts/docs-screenshots.mjs`. For the managed task screens, see [PostgreSQL-managed tasks](docs/using-apiary/managed-tasks.md).
 
 ## Roadmap
 
@@ -90,7 +90,7 @@ Apiary is free to use. If it saves you time, a coffee helps keep it going. Nothi
 
 ## Documentation
 
-Full guides (install, using Apiary, reference, security) are in [`docs/`](docs/README.md) and online at <https://aber-28.gitbook.io/aber-28-docs/>.
+Full guides (install, using Apiary, reference, security) are in [`docs/`](docs/README.md) and online at <https://aber-28.gitbook.io/apiary>.
 
 ## Licence
 

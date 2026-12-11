@@ -1,6 +1,6 @@
 # Delegation rules
 
-Open **Agents → Delegation rules**.
+Open **Agents → Templates → Delegation rules**.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

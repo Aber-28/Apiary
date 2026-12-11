@@ -6,6 +6,7 @@
 ## Getting started
 
 * [Install on Linux](getting-started/install.md)
+  * [PostgreSQL-managed beta](development/beta-1-release.md)
 * [Installing Claude Code or Codex](getting-started/install-ai.md)
 * [The setup wizard](getting-started/setup-wizard.md)
 * [First run and connections](getting-started/first-run.md)
@@ -43,6 +44,7 @@
 * [The Server chip (machine usage)](using-apiary/machine-usage.md)
 * [Factory reset](using-apiary/factory-reset.md)
 * [Tasks](using-apiary/tasks.md)
+  * [PostgreSQL-managed tasks](using-apiary/managed-tasks.md)
 * [Live activity](using-apiary/live-activity.md)
 * [Support tickets](using-apiary/support-tickets.md)
 * [The standing team](using-apiary/standing-team.md)

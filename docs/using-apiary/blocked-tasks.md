@@ -2,15 +2,17 @@
 
 A blocked task always tells you, in plain words, three things: **what happened**, **what Apiary already tried**, and **what you can do**, as numbered steps. Open the task (or the Needs you list) to see them.
 
-## Apiary tries hard before it stops
+## Recovery for ordinary tasks
+
+For managed work, use the [PostgreSQL execution panel](managed-tasks.md#run-and-verify-a-task) to review failures and retries.
 
 1. **Picks up after a restart.** If Apiary was restarted while a task was in progress, it carries on by itself (twice at most). If that does not work, the task is marked blocked and says so, instead of looking busy forever.
 2. **Objections are not stop signs.** When a teammate's pre-check says BLOCK for a reason that is not about safety, the work goes ahead and the concern is passed to the worker and noted on the task. Real safety reasons (deleting data, secrets, production systems, security) still stop and ask you.
 3. **Finished work is kept.** If a reviewer is still not happy after two rounds, the task is marked done with the concerns written on it, rather than thrown away as failed.
-4. **Believes the helper.** Each helper says whether it is done, working, blocked or needs you. Apiary trusts that, and only guesses from the first words of a reply when the helper did not say.
-5. **Tries a different way.** After the usual retries, a helper that failed for an unclear reason is asked to find another approach, using the most capable model. Turn this off or up under **Agents → Delegation rules** (*Try a different way*, 0 to 3, default 1).
+4. **Uses the reported state.** A helper can report whether it is done, working, blocked or needs you. The evidence check below can hold a reported completion open.
+5. **Tries a different way.** After the usual retries, a helper that failed for an unclear reason is asked to find another approach, using the most capable model. Turn this off or up under **Agents → Templates → Delegation rules** (*Try a different way*, 0 to 3, default 1).
 6. **Hands it to the other AI.** See [Retries and recovery](recovery.md).
-7. **Lets a specialist fix it first.** When a task gets stuck for a reason that is not yours to answer, the strongest model has one go at it before it is put to you. It looks for the real cause (the files, the history, the error), fixes what is safe to fix and finishes the task, or comes back with exactly what it needs from you. It never deletes data or changes secrets to make something pass. Reasons only you can deal with (an approval, a password or sign-in, the vault, a decision) skip this step and come straight to you. Turn it off under **Agents → Delegation rules** (*Let a specialist fix stuck work before asking me*).
+7. **Lets a specialist fix it first.** When a task gets stuck for a reason that is not yours to answer, the strongest model has one go at it before it is put to you. It looks for the real cause (the files, the history, the error), fixes what is safe to fix and finishes the task, or comes back with exactly what it needs from you. It never deletes data or changes secrets to make something pass. Reasons only you can deal with (an approval, a password or sign-in, the vault, a decision) skip this step and come straight to you. Turn it off under **Agents → Templates → Delegation rules** (*Let a specialist fix stuck work before asking me*).
 
 Only then does it **ask you**.
 
@@ -26,7 +28,7 @@ Files the agent says it made or changed must really be there. If there is nothin
 
 The task page shows what was found in an **Evidence** box: the files, the commands (open the list to read them) and when it was checked. If the agent says the tests passed, the box says so, and that Apiary did not run them itself.
 
-Turn this off under **Agents → Delegation rules** (*Check "done" against evidence*). Tasks run through managed execution (PostgreSQL) have their own, stricter check and are not affected.
+Turn this off under **Agents → Templates → Delegation rules** (*Check "done" against evidence*). Tasks run through managed execution (PostgreSQL) have their own, stricter check and are not affected.
 
 ## What's stuck
 

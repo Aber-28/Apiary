@@ -1,6 +1,6 @@
 # The setup wizard
 
-The first time you open Apiary it walks you through setup. It takes about two minutes and you can skip it and come back any time under **Settings → General → Setup guide** or from the **Help** menu (the **?** at the top).
+The first time you open Apiary it walks you through setup. You can return to it later under **Settings → General → Setup guide** or from the **Help** menu (the **?** at the top).
 
 ## Step 1: Connect your AI
 
@@ -25,11 +25,21 @@ For every connected AI, pick the model it should use by default:
 
 If both AIs are connected, you also choose **which one leads new projects** by default. Individual projects and saved agents can still override the model.
 
-## Step 3: GitHub (optional)
+## Steps 3–5: Team, CEO and meetings
+
+Choose names and a starting workforce in **Your team**. You can start with the CEO alone or review a starter workforce. Answer the CEO’s questions about your goals, then review the setup before creating the team. Set a meeting schedule or leave meetings off. See [Your CEO and the setup interview](../using-apiary/ceo-and-setup-interview.md).
+
+## Step 6: GitHub (optional)
 
 Press **Sign in with GitHub** and type the code it shows on github.com (no terminal needed), or use a personal access token, or skip it. See [Connect GitHub](../github/connect.md).
 
-## Step 4: Run automatically?
+## Steps 7–8: Vault and sign-in
+
+Create a [secrets vault](../using-apiary/secrets-vault.md) if you need to save credentials, and keep its passphrase somewhere safe. The standalone wizard can create a local [sign-in](../using-apiary/sign-in.md). The managed installer creates this account before you open the app.
+
+## Step 9: Run automatically?
+
+For the PostgreSQL-managed beta, choose service startup in the installer. The options below apply to standalone installations.
 
 Choose whether Apiary should **start by itself when you log in**:
 
@@ -38,7 +48,7 @@ Choose whether Apiary should **start by itself when you log in**:
 
 If this machine has no systemd user session (for example inside a container), Apiary says so and you can continue without it.
 
-## Step 5: All set
+## Step 10: All set
 
 A summary of what is connected, the default models, and whether Apiary starts automatically. Press **Open Apiary** to start your first project.
 

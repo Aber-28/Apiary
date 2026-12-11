@@ -2,7 +2,11 @@
 
 Apiary can ask for a username and password, so you can open it from any laptop on your network without the long access link.
 
-## Turn it on
+## Managed installations
+
+The managed installer creates your Apiary sign-in. Use the URL it printed, typically port 7790. Manage the account in **Settings → Security → Sign-in** while signed in.
+
+## Standalone installations
 
 * **In the app:** **Settings → Security → Sign-in**, choose a username and a password (at least 10 characters; three or four random words works well), then press **Turn on sign-in**.
 * **From the terminal:** `apiary user set <name>`. The password is typed hidden.
@@ -18,7 +22,7 @@ Then open `http://<ip-of-the-machine>:7777` on any laptop and sign in. On the ma
 * **Changing the password signs every other device out.**
 * Changing or removing the account needs the current password.
 
-## Forgot the password?
+## Forgot the standalone password?
 
 On the machine running Apiary: `apiary user set <name>` (or `apiary user remove` to turn sign-in off). The access link from `apiary token` also still works.
 
@@ -28,4 +32,4 @@ Apiary speaks plain http. At home that is usually fine, but the password is not 
 
 ## During setup
 
-The setup wizard has a required step, **Create your sign-in**, before the Startup step. Setup cannot be finished or skipped until a username and password exist. If an install has none, a red reminder in the sidebar links to Security > Sign-in.
+The standalone setup wizard offers **Create your sign-in** before **Startup**. If you skip it, any existing network access token still applies. You can use **Create one now** in the top banner to set up sign-in later.

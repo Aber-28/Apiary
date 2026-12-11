@@ -2,6 +2,8 @@
 
 ## Terminal
 
+On the provider page under **Settings â†’ Connections**, choose **Terminal**. If the CLI is installed, **Sign in to Codex** opens the browser sign-in flow. You can also sign in from a terminal on the Apiary machine.
+
 ```bash
 npm install -g @openai/codex
 codex login
@@ -15,4 +17,4 @@ Paste an OpenAI API key and **enter a model name** (required) under **Settings â
 
 ## Test it
 
-Press **Test connection**, or run `apiary status`.
+Press **Test connection** to send a small request. The page shows the result and when the last explicit test ran.

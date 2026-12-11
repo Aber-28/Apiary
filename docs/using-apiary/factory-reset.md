@@ -1,5 +1,7 @@
 # Factory reset
 
+The in-app reset below is for standalone installations. For PostgreSQL-managed installations, use the [managed uninstall guide](../development/beta-1-release.md#uninstall-a-managed-installation) if you need to remove that installation.
+
 **Settings → Data → Factory reset** deletes everything Apiary holds and starts again from the setup wizard, as on a brand-new install.
 
 ## What is deleted

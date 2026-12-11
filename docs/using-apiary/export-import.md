@@ -1,5 +1,7 @@
 # Export and import (move to another computer)
 
+The in-app export and import below are for standalone data. To move a PostgreSQL-managed installation, preserve the database and application files together using the [coordinated backup and recovery procedure](../development/beta-1-release.md#upgrade-an-existing-managed-installation).
+
 **Settings → Data → Export and import** moves everything from one Apiary to another.
 
 ## Export

@@ -1,6 +1,6 @@
 # Configuration
 
-Apiary needs no config file. Everything is set in the interface or with environment variables.
+Configure Apiary in the interface or with environment variables. The defaults below are for standalone installations. The [PostgreSQL-managed installer](../development/beta-1-release.md#clean-installation) uses port 7790 by default and stores its application data separately in `~/.apiary-preview`.
 
 ## Environment variables
 
@@ -19,17 +19,17 @@ Apiary needs no config file. Everything is set in the interface or with environm
 | Path | Contents |
 | --- | --- |
 | `~/.apiary/memory.json` | Agent memory: notes and task history (mode 0600) |
-| `~/.apiary/state.json` | Projects, chats, logs, saved agents, settings, keys (mode 0600) |
+| `~/.apiary/state.json` | Projects, chats, logs, saved agents and settings (mode 0600) |
 | `~/.apiary/workspaces/` | Folders for projects without a repository |
 | `~/.apiary/repos/` | Repositories cloned from GitHub |
 | `~/.apiary/worktrees/` | One checkout per agent |
 
 ## Backup
 
-Copy `~/.apiary/state.json`. Work in repositories is on git branches.
+Use [standalone export and import](../using-apiary/export-import.md) or the [managed backup procedure](../development/beta-1-release.md#upgrade-an-existing-managed-installation), depending on the installation.
 
 
-## Files (0.5.0)
+## Agent, organisation and vault files
 
 - `~/.apiary/agents/<scope>/<role>.md`: agent profiles
 - `~/.apiary/org/company.md`: what the interview learned about your setup

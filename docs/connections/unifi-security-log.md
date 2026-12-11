@@ -13,6 +13,8 @@ When agents troubleshoot the network, they get a summary of the log. Apiary only
 
 ## Step 1: Switch the receiver on in Apiary
 
+![The receiver setup form with example addresses](../images/network-security.png)
+
 1. In Apiary, open **Infrastructure → Network security**.
 2. Under **Set it up**:
     - **Listen on:** choose this computer's network address, the one the gateway can reach.

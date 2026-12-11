@@ -1,5 +1,7 @@
 # Update and uninstall
 
+Use the [offline upgrade procedure](../development/beta-1-release.md#upgrade-an-existing-managed-installation) to upgrade a PostgreSQL-managed installation. Use its [managed uninstaller](../development/beta-1-release.md#uninstall-a-managed-installation) to remove it. The commands below apply to standalone installations.
+
 ## Update
 
 ```bash
@@ -29,8 +31,6 @@ Press **Install**. Apiary restarts and shows a progress screen. If applying the 
 ### If agents are working
 
 Apiary holds new work while existing jobs finish. When the count reaches zero, press **Update now!** to install the reviewed commit. New work resumes after the restart. You can cancel while waiting.
-
-PostgreSQL-managed installations use the [offline upgrade procedure](../development/beta-1-release.md#upgrade-a-dp9-installation-on-installer-managed-docker) with a coordinated backup.
 
 ### After the update: What's new
 

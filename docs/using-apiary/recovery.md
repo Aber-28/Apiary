@@ -1,5 +1,7 @@
 # Retries and recovery
 
+This page covers chat and ordinary tasks. PostgreSQL-managed tasks record failures and require an operator to review external effects before [retrying](managed-tasks.md#run-and-verify-a-task).
+
 Agents sometimes fail for reasons that have nothing to do with the work: the network drops, a service is busy, a usage limit is reached, a login expires, or a run simply goes quiet. Apiary handles this in a fixed order, so you are only bothered when it really matters.
 
 1. **Try again.** A short hiccup (network error, "overloaded") or a run that has shown no sign of life for 20 minutes is stopped and retried, up to two times, with a short pause.
@@ -9,7 +11,7 @@ Agents sometimes fail for reasons that have nothing to do with the work: the net
 
 The new AI is told to read a short [handover note](continuity.md) first, so it carries on instead of starting over.
 
-Nothing is silently dropped, and a stuck step never blocks the team forever.
+Open **What’s stuck** from the sidebar to see the cause, what Apiary tried, and what you can do next. When enabled in **Agents → Templates → Delegation rules**, a specialist can try to fix a problem that does not require your input.
 
 ## Settings
 

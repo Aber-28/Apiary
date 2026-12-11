@@ -1,8 +1,8 @@
 # Roadmap
 
-This page shows what has just landed, what is being worked on, and what is planned next. It was last updated on **9 December 2026**, at version **0.106.0-beta.3**.
+This page shows what has just landed, what is being worked on, and what is planned next. It was last updated on **11 December 2026**, at version **0.106.0-beta.3**.
 
-Plans can change. Nothing below is a promise of a date. For what each released version contains, see the [changelog](https://github.com/Aber-28/Apiary/blob/Gpt-branch/CHANGELOG.md).
+Plans can change. Nothing below is a promise of a date. For what each released version contains, see the [changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md).
 
 ## Recently finished
 
@@ -12,9 +12,9 @@ Plans can change. Nothing below is a promise of a date. For what each released v
 - can require an exact file with a known checksum,
 - can hand work to another agent only with your approval,
 - can run once at a set time or on a daily or weekly schedule,
-- survives restarts, reboots and lost database leases without running twice.
+- keeps queued work through a restart and records interrupted attempts for review before retrying.
 
-Every case was tested by hand on a real server in December 2026, apart from the Codex file check, which is scheduled next.
+On Lighthouse, the Codex artifact checks accepted a matching digest and rejected a mismatch. Controlled delegation and one-time execution were verified, including a queued run that dispatched after reboot. The [managed beta build](development/beta-1-release.md) passed the release checks on GitHub.
 
 **Safer upgrades.** A pinned offline upgrade checks a backup before it changes anything. A populated older install was upgraded with no record lost, and a preview can be removed cleanly with `scripts/preview-uninstall.sh`.
 
@@ -35,9 +35,7 @@ Every case was tested by hand on a real server in December 2026, apart from the 
 
 ## Now (December 2026)
 
-1. **Finish the Beta acceptance.** Run the two Codex file checks: the right checksum must be accepted and a wrong one refused.
-2. **Release notes and the Beta release.** Bring the release notes up to 0.106.0-beta.3, then decide on merging the Beta into `main` and publishing it.
-3. **Documentation.** Fresh screenshots and pages for the new look. Done with this update.
+The PostgreSQL-managed beta is merged and ready for the single-owner pilot. The pilot will check live AI workflows and event delivery from a UniFi gateway. The scheduled Lighthouse recurrence is a separate acceptance check.
 
 ## Next
 

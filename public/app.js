@@ -781,7 +781,14 @@ function providerPicker(a) {
 }
 
 async function ensureMsgs(id) {
-  if (!S.msgs[id]) { const p = await api(`/api/agents/${id}/messages?page=1`); S.msgs[id] = p.messages; S.msgsMore[id] = p.more; }
+  if (Object.hasOwn(S.msgsMore, id)) return;
+  const p = await api(`/api/agents/${id}/messages?page=1`);
+  if (Object.hasOwn(S.msgsMore, id)) return;
+  // Live events can arrive before the first history request finishes.
+  const loaded = new Set(p.messages.map(message => message.id));
+  const live = (S.msgs[id] || []).filter(message => !loaded.has(message.id));
+  S.msgs[id] = [...p.messages, ...live].sort((a, b) => a.ts - b.ts);
+  S.msgsMore[id] = p.more;
   if (!S.logs[id]) S.logs[id] = await api(`/api/agents/${id}/logs`);
 }
 

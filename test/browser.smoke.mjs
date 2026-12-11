@@ -85,6 +85,24 @@ try {
   await page.getByRole('tab', { name: 'Chat', selected: true }).waitFor();
   await page.getByText('You said: Say hello to the project owner', { exact: true }).waitFor();
 
+  // Maintenance setup and a saved Proxmox request are available from the UI.
+  await call('/api/infra', 'POST', { name: 'Demo website', type: 'website', url: 'https://shop.example.test' });
+  await call('/api/projects/' + projectId + '/stage', 'PUT', { stage: 'maintenance' });
+  await open('#/project/' + projectId);
+  await page.getByRole('tab', { name: 'Maintenance', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'Demo website · Page title and meta description' }).check();
+  await page.getByRole('button', { name: 'Approve and enable checks' }).click();
+  await page.getByText('Enabled', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Pause checks' }).click();
+  await page.getByText('Paused', { exact: true }).waitFor();
+  await open('#/chat');
+  const message = page.getByRole('textbox', { name: 'Message', exact: true });
+  await message.fill('Create a VM on Proxmox');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByRole('link', { name: 'Open VM request' }).click();
+  await page.getByRole('heading', { name: 'Create a Proxmox VM' }).waitFor();
+  await page.getByRole('button', { name: 'Connect Proxmox' }).waitFor();
+
   // A slow connection test can finish after the wizard replaces its panel.
   // Route fixtures isolate the browser state race from a paid AI request.
   await call('/api/whatsnew/seen','POST',{});

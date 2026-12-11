@@ -1,6 +1,7 @@
 // Things you ask in plain words that Apiary can do itself, instantly, without asking any AI (so it costs nothing and works even when
 // an AI has run out of credits): "cancel", and "change all agents to Codex". Also the real Cancel for a task.
 // Engine methods; engine.js adds them with useMethods().
+import { proxmoxChatDraft, vmRequestView } from '../proxmox-vm.js';
 const CANCEL_RE = /^\s*(?:ok(?:ay)?[,\s]+)?(?:please\s+)?(?:cancel|stop|abort|never\s?mind|forget\s+it|enough)(?:\s+(?:it|that|this|everything|all|the\s+(?:task|job|work)|now))?\s*[.!]*\s*$/i;
 const SWITCH_RE = /^\s*(?:please\s+)?(?:change|switch|set|move|make)\s+(?:all|every|each)(?:\s+of)?(?:\s+the|\s+my)?\s+(?:agents|team|team\s*members|helpers|everyone)\s+(?:to\s+use|to|onto|use)\s+(codex|claude)(?:\s+code)?(?:\s+(?:instead\s+of|rather\s+than|from)\s+(?:codex|claude)(?:\s+code)?)?\s*[.!]*\s*$|^\s*(?:please\s+)?use\s+(codex|claude)(?:\s+code)?\s+for\s+(?:all|every|each)(?:\s+of)?(?:\s+the|\s+my)?\s+(?:agents|team|helpers)\s*[.!]*\s*$/i;
 const LABEL = { claude: 'Claude Code', codex: 'Codex' };
@@ -19,6 +20,16 @@ export class QuickMethods {
       this.stop(agent.id);
       let n = 0; for (const x of open) if (x.status !== 'done') { this.cancelTask(x.id); n++; }
       return say(n ? `Stopped. Cancelled ${n === 1 ? this.tasks.all[open[0].id].code : `${n} tasks`}.` : 'Stopped.');
+    }
+    const request = !opts.taskId && !opts.images?.length && proxmoxChatDraft(this, t);
+    if (request) {
+      const vm = vmRequestView(this, request.id);
+      const reply = vm.suggested ? 'I found a linked Proxmox connection. Review the VM settings there.'
+        : vm.targets.length ? 'Choose the Proxmox connection for this request.'
+        : 'No Proxmox API connection is linked. Connect one to continue this request.';
+      this._msg(agent, { role: 'user', text: t });
+      this._msg(agent, { role: 'system', text: reply, vmRequestId: request.id });
+      return reply;
     }
     const m = SWITCH_RE.exec(t);
     if (m && !agent.parentId) {

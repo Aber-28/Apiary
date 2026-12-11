@@ -4,6 +4,8 @@ import { startNetLog, netSummary, netEvents, checkNetSettings } from './netsec.j
 import { typeOf } from './vault.js';
 import { alertChannelConfig, startAlertChannels } from './alert-channels.js';
 import { serviceMonitorConfig } from './service-health.js';
+import { maintenanceView, saveMaintenance } from './maintenance.js';
+import { newVmRequest, recheckVmRequest, submitVmRequest, vmInventory, vmRequestView } from './proxmox-vm.js';
 import { watchExecutionLease } from './execution-lease.js';
 import { verifyArtifact } from './artifact-verification.js';
 import { previewAccess, previewSecure, previewOriginMatches, checkPreviewRequest } from './preview-access.js';
@@ -1091,6 +1093,20 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         const f = engine.backups.file(r[1]);
         res.writeHead(200, { 'content-type': 'application/gzip', 'content-disposition': `attachment; filename="${r[1]}"`, 'cache-control': 'no-store' });
         return createReadStream(f).pipe(res);
+      }
+      if ((r = m(/^\/api\/projects\/([\w-]+)\/maintenance$/))) {
+        if (req.method === 'GET') return json(res, 200, maintenanceView(engine, r[1]));
+        if (req.method === 'PUT') return json(res, 200, saveMaintenance(engine, r[1], await readBody(req)));
+      }
+      if (url.pathname === '/api/proxmox/vm-requests' && req.method === 'POST') {
+        return json(res, 201, newVmRequest(engine));
+      }
+      if ((r = m(/^\/api\/proxmox\/vm-requests\/([a-f0-9-]+)(?:\/(inventory|submit|recheck))?$/))) {
+        const [, id, action] = r;
+        if (req.method === 'GET' && !action) return json(res, 200, vmRequestView(engine, id));
+        if (req.method === 'GET' && action === 'inventory') return json(res, 200, await vmInventory(engine, id, url.searchParams.get('target')));
+        if (req.method === 'POST' && action === 'submit') return json(res, 200, await submitVmRequest(engine, id, await readBody(req)));
+        if (req.method === 'POST' && action === 'recheck') return json(res, 200, await recheckVmRequest(engine, id));
       }
       // ----- infrastructure map -----
       if (req.method === 'PUT' && (r = m(/^\/api\/infra\/([\w-]+)\/monitor$/))) {

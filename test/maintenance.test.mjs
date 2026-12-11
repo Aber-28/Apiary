@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';
+import { setup } from './harness.mjs';
+import { runMaintenance } from '../src/maintenance.js';
+
+const { call, engine, done } = await setup('apiary-maintenance');
+const project = (await call('/api/agents', 'POST', { name: 'Bike shop', provider: 'mock' })).body;
+const endpoint = '/api/projects/' + project.id + '/maintenance';
+const website = (await call('/api/infra', 'POST', { type: 'website', name: 'Shop', url: 'https://shop.example.com/' })).body;
+const repo = engine.infra.add({ type: 'service', name: 'Source repository', url: 'https://github.com/example/shop' });
+repo.monitor = { type: 'github', origin: 'https://github.com', repository: 'example/shop' };
+const initial = (await call(endpoint)).body;
+const websiteChecks = initial.candidates.filter(check => check.name === website.name);
+assert.deepEqual(websiteChecks.map(check => check.check).sort(), ['availability', 'domain', 'seo', 'tls']);
+assert.deepEqual(initial.candidates.filter(check => check.name === repo.name).map(check => check.check), ['monitor']);
+const approved = { enabled: true, cadence: 'daily', selected: [website.id + ':seo', repo.id + ':monitor'] };
+assert.equal((await call(endpoint, 'PUT', approved)).status, 400, 'enable checks only after delivery');
+engine.agents[project.id].stage = 'maintenance';
+assert.equal((await call(endpoint, 'PUT', { ...approved, selected: [website.id + ':other'] })).status, 400);
+assert.equal((await call(endpoint, 'PUT', approved)).status, 200);
+const due = (await call(endpoint)).body.plan.nextDue;
+let checks = 0;
+const inspect = async (_engine, item, check) => {
+  checks++;
+  if (check === 'monitor') return [];
+  assert.equal(item.id, website.id);
+  assert.equal(check, 'seo');
+  return [{ key: 'title', summary: 'The page is missing a title.' }];
+};
+await runMaintenance(engine, due - 1, inspect);
+assert.equal(checks, 0);
+await runMaintenance(engine, due, inspect);
+const followups = () => engine.tasks.list.filter(task => task.project === project.id);
+assert.equal(followups().length, 1);
+assert.equal(followups()[0].status, 'todo');
+assert.equal((await call(endpoint)).body.plan.lastRun.created, 1);
+await runMaintenance(engine, due + 86400000, inspect);
+assert.equal(checks, 4);
+assert.equal(followups().length, 1, 'repeated issue uses the same open task');
+assert.equal((await call(endpoint)).body.plan.lastRun.created, 0);
+assert.equal((await call(endpoint, 'PUT', { enabled: false })).status, 200);
+await runMaintenance(engine, due + 2 * 86400000, inspect);
+assert.equal(checks, 4, 'paused plans stop scheduled checks');
+
+await call(endpoint, 'PUT', { ...approved, selected: [website.id + ':seo'] });
+const newDue = (await call(endpoint)).body.plan.nextDue;
+engine.infra.update(website.id, { url: 'https://changed.example.com/' });
+await runMaintenance(engine, newDue, inspect);
+assert.equal(checks, 4, 'a changed address requires a new review');
+assert.equal(followups().length, 2);
+assert.match(followups()[0].notes, /changed or was removed/);
+
+const reapproval = (await call(endpoint, 'PUT', { ...approved, selected: [website.id + ':seo'] })).body;
+let resume, entered;
+const started = new Promise(resolve => { entered = resolve; });
+const delayedCheck = runMaintenance(engine, reapproval.plan.nextDue, () => {
+  entered();
+  return new Promise(resolve => { resume = resolve; });
+});
+await started;
+await call(endpoint, 'PUT', { enabled: false });
+resume([{ key: 'in-flight', summary: 'Ignore a result from the paused plan.' }]);
+await delayedCheck;
+assert.equal(followups().length, 2, 'pausing while a check runs prevents publication');
+console.log('Asset-specific checks, approval, schedule, deduplication, pause and changed target passed');
+done();

@@ -5,6 +5,7 @@ import { statfsSync, existsSync } from 'node:fs';
 import { damaged } from './safefile.js';
 import path from 'node:path';
 import { checkServiceHealth } from './service-health.js';
+import { runMaintenance } from './maintenance.js';
 
 const GB = (n) => (n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + ' GB' : Math.round(n / 1e6) + ' MB');
 const mins = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };
@@ -70,7 +71,13 @@ export class Health {
     this.running = true;
     try {
       if (probe) await Promise.all(this.engine.infra.items.filter((i) => i.address || i.url).map((i) => this.engine.infra.test(i.id).catch(() => {})));
-      if (probe) await checkServiceHealth(this.engine);
+      if (probe) {
+        await checkServiceHealth(this.engine);
+        if (!this.maintenanceRunning) {
+          this.maintenanceRunning = true;
+          runMaintenance(this.engine).catch(() => console.error('Project maintenance sweep failed')).finally(() => { this.maintenanceRunning = false; });
+        }
+      }
       if (probe) await this.engine.connections.view('github').catch(() => {});
       const items = this.evaluate().filter((i) => !(i.level === 'info' && this.isSnoozed(i.id)));
       const level = items.reduce((m, i) => (LEVEL[i.level] > LEVEL[m] ? i.level : m), 'ok');

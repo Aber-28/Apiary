@@ -29,7 +29,7 @@ The test first checks that the address answers on its port. For an **SSH login**
 ## The best way in
 
 - **Servers, hypervisors, routers, NAS:** SSH, ideally with a private key. This also lets [Discovery](discovery.md) list virtual machines and containers.
-- **Proxmox:** SSH for Discovery, or an API token.
+- **Proxmox:** SSH for Discovery, or an API token. Use the saved API connection to [create and verify a VM](proxmox-vms.md).
 - **UniFi Gateway:** configure the gateway’s official CEF syslog export to receive security alerts. See [UniFi Gateway security logs](../connections/unifi-security-log.md).
 - **Home Assistant:** a long-lived access token. Agents use Home Assistant's own MCP server. See [Connect Home Assistant (MCP)](../connections/home-assistant-mcp.md).
 - **n8n, Coolify:** an API key.

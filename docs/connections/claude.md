@@ -2,6 +2,8 @@
 
 ## Terminal
 
+On the provider page under **Settings → Connections**, choose **Terminal**. If the CLI is installed, **Sign in to Claude Code** opens the browser sign-in flow. You can also sign in from a terminal on the Apiary machine.
+
 ```bash
 npm install -g @anthropic-ai/claude-code
 claude          # sign in once
@@ -17,4 +19,4 @@ Paste an Anthropic API key under **Settings → Connections → Claude Code → 
 
 ## Test it
 
-Press **Test connection**, or run `apiary status`.
+Press **Test connection** to send a small request. The page shows the result and when the last explicit test ran.

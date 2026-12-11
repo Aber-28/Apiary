@@ -1,5 +1,7 @@
 # Run it as a service
 
+For a managed PostgreSQL installation, choose the boot startup option in the [guided installer](../development/beta-1-release.md#clean-installation). Check it with `systemctl --user status apiary-preview.service` and read its logs with `journalctl --user -u apiary-preview.service`. The commands below configure the standalone service.
+
 The easiest way: answer **Yes** in the [setup wizard](setup-wizard.md), turn it on under **Settings → System → Startup**, or run:
 
 ```bash

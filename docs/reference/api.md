@@ -41,7 +41,7 @@ The web interface uses a small JSON API. It is the same API the `apiary` command
 
 
 
-## 0.5.0 endpoints
+## Setup, accounts and system operations
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -67,7 +67,7 @@ The web interface uses a small JSON API. It is the same API the `apiary` command
 | POST | `/api/projects/:id/plan/ask` | Ask the lead to draft a plan |
 
 
-## 0.6.0 endpoints
+## Tasks, usage, repositories and tickets
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -95,6 +95,8 @@ The web interface uses a small JSON API. It is the same API the `apiary` command
 * `GET /api/library` lists the connectors. `POST /api/library/:id/add` `{name, address, port, method, username, auth, secret}` makes the vault login and a linked device. `GET /api/library/icon/:id` returns the icon (fetched once, then kept).
 
 ## Factory reset
+
+This endpoint applies to standalone installations.
 
 `POST /api/reset` `{action:"start"}` begins; then `{id, answer}` answers each check in order (YES, YES, a sum). `{action:"cancel"}` cancels. `removeAccount:true` on the last answer also removes the sign-in account.
 

@@ -1,6 +1,12 @@
 # Install on Linux
 
-Apiary has **no dependencies** beyond Node.js. You install it by pulling it from GitHub.
+## PostgreSQL-managed beta
+
+Use the [guided beta installer](../development/beta-1-release.md#clean-installation) for verified execution, artifact contracts, and durable schedules. The guide gives the tested commit, PostgreSQL requirements, and commands to check the installation. Open the URL printed by the installer. The default port is 7790.
+
+## Standalone installation
+
+The rest of this page covers the standalone installer, which defaults to port 7777.
 
 ## Requirements
 
@@ -35,7 +41,7 @@ Arch:
 sudo pacman -S nodejs npm git
 ```
 
-## Option 1: one-line installer (recommended)
+## Install standalone with one command
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/main/install.sh | bash
@@ -54,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/Aber-28/Apiary/main/install.sh | ba
 
 If the page does not open from another device, the firewall may block port 7777 (for example `sudo ufw allow 7777/tcp`).
 
-## Option 2: clone it yourself
+## Install from a checkout
 
 ```bash
 git clone https://github.com/Aber-28/Apiary.git ~/.local/share/apiary
@@ -69,9 +75,9 @@ Make sure `~/.local/bin` is on your `PATH`:
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc && source ~/.bashrc
 ```
 
-## Option 3: private repository
+## Clone with GitHub CLI
 
-If the repository is private, sign in first and clone with the GitHub CLI:
+If your checkout requires GitHub authentication, sign in before cloning.
 
 ```bash
 gh auth login

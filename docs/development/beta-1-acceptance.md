@@ -1,6 +1,6 @@
 # Beta 1 operator acceptance
 
-Status: not yet approved for merge. Test the approved DP9 pin `05876ee6ce2194383fb732f91547e331bb4c0cde`, not moving Gpt-branch. [Installation and backup instructions](developer-preview-9.md#upgrade-from-dp8).
+Use this checklist for a fresh run on the exact commit from the [managed beta installation guide](beta-1-release.md). [Release PR #5](https://github.com/Aber-28/Apiary/pull/5) has merged.
 
 ## Safety and evidence
 
@@ -13,8 +13,6 @@ Use an isolated test project with a new disposable workspace and no production c
 - [ ] Finish setup without a manual page refresh; the provider card changes to Connected and Continue becomes enabled.
 - [ ] Test Codex and Claude separately under Connections and note the configured model. A successful quickCheck is not a successful managed task.
 - [ ] Confirm intended LAN or existing HTTPS reverse proxy access and sign-in; a successful proxy-header simulation in CI does not verify the actual proxy.
-
-DP8 Codex quickCheck was confirmed live by the operator. DP9 provider and onboarding results must be recorded separately; Claude remains unverified.
 
 ## B. Verified work (repeat for each CLI provider)
 
@@ -45,10 +43,6 @@ On the now verified standalone task (without artifact contract, prerequisites or
 
 On an isolated test VM only, when no work is active, reboot through your normal host controls. Confirm service is enabled and reachable without an SSH session, task history is retained, no duplicate execution, and recurrence state persists. Test ordinary failure only if safely reproducible; do not intentionally exhaust paid quota, revoke production credentials or disconnect production services. A failed managed task must remain incomplete, record the failure, and require explicit reviewed retry. If genuine failure is not reproduced, record not tested.
 
-## Merge gates
+## Release checks
 
-- All 12 exact DP9 runtime jobs passed. The expanded test-only candidate `00afb42fc977c5f52ec1bded7633e6f9f2eaf45f` also passed all 13 jobs, including the direct DP8-to-DP9 upgrade, without changing application runtime. [Expanded CI](https://github.com/Aber-28/Apiary/actions/runs/47937984497). Both dedicated uninstaller jobs [passed](https://github.com/Aber-28/Apiary/actions/runs/47938724916), including dry-run/cancellation/scoped Docker cleanup and a full Docker/PostgreSQL package and default-storage purge in disposable Ubuntu. Custom storage, other users and manual tool installations remain outside the known purge scope. Preview, PostgreSQL and reset workflows now also trigger for relevant main pushes after an approved merge; the final review candidate must pass all four workflows. Do not execute destructive reset on the operator's test VM.
-- Record operator outcomes A–E; unresolved severe issues or untested critical paths block promotion.
-- Review Gpt-branch against main, including dependency/migration, security, release docs and installer entry point. The legacy installer and managed preview installer are intentionally separate today. Decide whether Beta 1 is published as the pinned managed preview or whether to promote the managed installer as the main entry point; the latter needs its own tested change. Do not assume a merge switches installer mode.
-- [Draft PR #5](https://github.com/Aber-28/Apiary/pull/5) is open but not authorized for merge. Require explicit operator approval of the merge. Verify current main and branch SHAs again before merging the release PR; do not overwrite main or force push. Keep the approved pin and pre-upgrade backup available.
-- After merge, check resulting commit and CI, publish exact tested installation instructions, and document migration/rollback limitations. No claim of production readiness.
+The managed beta passed application and browser CI, CodeQL, PostgreSQL 16 and 17 integration, installed preview smoke tests, and disposable VM reset. Keep operator results tied to the installed commit and record a verification as pending when there is no result for that environment. [Merged build checks](https://github.com/Aber-28/Apiary/actions?query=branch%3Amain)

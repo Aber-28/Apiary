@@ -1,5 +1,7 @@
 # Uninstall Apiary completely
 
+For PostgreSQL-managed installations, use the [managed uninstaller](../development/beta-1-release.md#uninstall-a-managed-installation). This page covers the standalone installer and its data.
+
 One command removes Apiary and everything it created on this computer. It shows you the full list first and asks before it deletes anything.
 
 ```bash

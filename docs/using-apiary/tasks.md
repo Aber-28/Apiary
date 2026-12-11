@@ -6,15 +6,15 @@ The **Tasks** page is a board with five columns:
 
 | Column | Meaning |
 |---|---|
-| Back burner | An unfinished idea. You will add more detail later |
-| To do | Ready: the work is described and can start |
-| In progress | Someone is working on it |
-| Blocked | Stuck. It needs a decision or something is missing |
+| Needs you | Waiting for a decision, an answer or a review |
+| Working | Someone is working on it |
+| Waiting on another task | A prerequisite is unfinished |
+| Not started | A ready task or an idea on the back burner |
 | Done | Finished |
 
-Add your own tasks at the top: choose **Back burner** for an unfinished idea, or **To do** for work that is ready to start. Give a task labels (for example `website`, `money`) to find it later. Use the menu on a card to move it, or **Edit** to change the details and see its history.
+Use **New task** to add work. Choose **Back burner** for an idea or **To do (ready to start)** for work that is ready. Set the project, agent and labels as needed. Open a task by its title. For cards in **Needs you**, **Open and answer** takes you to the action that needs your attention.
 
-Agents use the board too. When your CEO hands a job to a team member, a task appears as *In progress*, then moves to *Done* (or *Blocked* if the job could not start). Support tickets show up here as well.
+On the PostgreSQL-managed beta, see [PostgreSQL-managed tasks](managed-tasks.md) for running, scheduling and independently reviewing a task. The chat and task controls described below apply to ordinary tasks.
 
 ## Every task has an agent
 
@@ -28,7 +28,7 @@ Every project has a **Tasks** tab between Chat and Plan. It lists the project's 
 
 ## Closing a task or a project by saying so
 
-Tell an agent on a task page that the task is done ("this task is done, close it") and the task closes. For a project, when everything looks finished, or when you say "the project is done", Apiary asks whether to close it out. Yes puts it at 100% and in Maintenance. No keeps it going and asks what the team should do now.
+For an ordinary task, ask its agent to close it. Apiary's evidence check can require files, command results, or a written answer before the task counts as done. For a project, say “the project is done” and review the closeout prompt. Confirming puts it at 100% and in Maintenance.
 
 ## When a task is stuck
 
@@ -42,7 +42,7 @@ Type your reply in the box directly under the conversation. Enter sends it, Shif
 
 ## Dependencies (what waits for what)
 
-Open **Dependencies** in the Workspace menu (it used to be called *What waits for what*) to see, on one screen, which tasks are held up and by what. Each task is a box (colour shows ready, working, waiting, blocked). An arrow goes from the task that must finish first to the task waiting for it. A task that holds up several others has a thick orange outline and says "holding up 3", and the longest chain of waiting is drawn in orange because it decides when everything is finished. Hover a task to light up everything connected to it; click it to open it. "Only blocked or waiting" hides the rest.
+Open **Workspace → Dependencies** to see, on one screen, which tasks are held up and by what. Each task is a box (colour shows ready, working, waiting, blocked). An arrow goes from the task that must finish first to the task waiting for it. A task that holds up several others has a thick orange outline and says "holding up 3", and the longest chain of waiting is drawn in orange because it decides when everything is finished. Hover a task to light up everything connected to it; click it to open it. "Only blocked or waiting" hides the rest.
 
 To make a task wait for another, open it and use **Waiting for** in the Details. Apiary refuses a choice that would make two tasks wait for each other forever and says which tasks are involved. A task also waits for its own unfinished subtasks, shown as a dashed arrow. Finished tasks leave the picture.
 

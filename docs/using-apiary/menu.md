@@ -2,13 +2,13 @@
 
 The menu on the left has three parts.
 
-**1. The pages you use every day, always at the top:** Dashboard, Chat, Projects, Tasks and Approvals. Approvals shows how many requests are waiting for you.
+**1. The pages you use every day, always at the top:** Dashboard, Chat, Projects, Tasks, Approvals and What’s stuck. Approvals shows how many requests are waiting for you.
 
 **2. Three groups that open and close:**
 
 - **Workspace:** Dependencies, Support tickets, Terminal sessions. Folder *Plan and reuse*: Project templates, Runbooks, Weekly report.
 - **Agents:** All agents, Organisation, Team meetings. Folder *Templates*: Teams, Saved agents, Delegation rules. Folder *Knowledge*: Memory, Repositories.
-- **Infrastructure:** Devices, Library, Map, Health.
+- **Infrastructure:** Devices, Library, Map, Health, Network security.
 
 A number on a group or folder (runbooks to review, health warnings) shows even when it is closed. Only one group is open at a time, and the one holding the page you are on opens by itself.
 

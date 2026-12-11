@@ -1,5 +1,7 @@
 # Automatic backups
 
+The automatic backups below are for standalone installations. For PostgreSQL-managed installations, use the [coordinated backup and recovery procedure](../development/beta-1-release.md#upgrade-an-existing-managed-installation) to preserve both files and database records.
+
 **Settings → Data → Backups** makes a copy of everything on a schedule, so you do not rely on remembering to export.
 
 ## How it works

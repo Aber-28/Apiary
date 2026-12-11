@@ -656,7 +656,8 @@ details.col>summary h3{justify-content:flex-start;text-align:left;gap:6px}detail
 }
 
 /* task page: the side panel is quieter and smaller than the conversation */
-.task-grid{grid-template-columns:minmax(0,1fr) 280px;gap:16px}
+@media (min-width:981px){.task-grid{grid-template-columns:minmax(0,1fr) 280px;gap:16px}}   /* below 981px the page is one column (see above) */
+.mt-artifact-link{display:inline-flex;align-items:center;text-decoration:none;white-space:normal;text-align:left}
 .task-side{font-size:11.5px;line-height:1.4}
 .task-side .card{padding:10px 12px;margin-bottom:8px;border-radius:10px}
 .task-side h2,.task-side h3{font-size:12px;margin:0 0 6px}

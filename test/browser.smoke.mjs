@@ -32,6 +32,31 @@ try {
   assert.deepEqual(overlaps(after), [], 'no boxes overlap');
   assert.ok(await page.evaluate(() => localStorage.getItem('apiary.map.offsets')), 'the move is remembered');
 
+  // The device selected on the map can be deleted from the bottom of its dialog.
+  const bravo = page.getByRole('button', { name: /^Bravo,/ });
+  await bravo.click();
+  const deviceDialog = page.getByRole('dialog', { name: 'Update Bravo' });
+  const deleteDevice = deviceDialog.locator('.dlg-actions').getByRole('button', { name: 'Delete', exact: true });
+  const confirmDeletion = async (accept) => {
+    const confirmation = page.waitForEvent('dialog').then(async (dialog) => {
+      const message = dialog.message();
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+      return message;
+    });
+    await deleteDevice.click();
+    assert.match(await confirmation, /Delete "Bravo".*from Apiary’s map/);
+  };
+  await confirmDeletion(false);
+  assert.ok(await deviceDialog.isVisible(), 'cancelling leaves the device editor open');
+  assert.ok((await call('/api/infra')).body.items.some((i) => i.name === 'Bravo'));
+  await confirmDeletion(true);
+  await deviceDialog.waitFor({ state: 'hidden' });
+  await bravo.waitFor({ state: 'detached' });
+  assert.deepEqual((await call('/api/infra')).body.items.map((i) => i.name).sort(), ['Alpha', 'Charlie']);
+  await open('#/infrastructure/map');
+  assert.equal(await bravo.count(), 0, 'the device stays deleted after reload');
+
   // support tickets: a chat, newest at the bottom, line breaks kept, code on black, one ticket opens alone
   const tk = (await call('/api/tickets', 'POST', { title: 'Smoke ticket', description: 'SHA: abc123\n\n\nExpires Sunday\nsecond line\n\n```bash\nsystemctl restart nginx\n```', run: false })).body;
   for (let i = 0; i < 12; i++) await call(`/api/tickets/${tk.id}/comment`, 'POST', { text: `Reply ${i} with enough words to wrap a little in the bubble.`, run: false });

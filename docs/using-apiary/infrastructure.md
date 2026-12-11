@@ -21,7 +21,8 @@ A diagram drawn from your devices.
 * **Layout.** Groups that talk to each other are placed next to each other. Things that run on nothing go in a tidy block underneath, "On their own".
 * **Arrows.** Connections are drawn as smooth right-angle lines with rounded corners. They go around boxes instead of through them, and they carry the label you gave. Where two arrows cross, one hops over the other with a small bump, so you can tell they are separate.
 * **Follow one box.** Hover over a box (or tab to it) and its arrows light up while everything else fades. Hover over an arrow to see which two things it joins.
-* **Moving around.** Drag to move, use the slider or Ctrl + scroll to zoom, **Fit all** shows everything. Click a box to update it. The map redraws by itself as things change.
+* **Moving around.** Drag to move, use the slider or Ctrl + scroll to zoom, **Fit all** shows everything.
+* **Editing or deleting a device.** Click its box. To remove the device and its links from Apiary’s map, select **Delete** at the bottom of the dialog and confirm.
 
 ## Help me map it
 

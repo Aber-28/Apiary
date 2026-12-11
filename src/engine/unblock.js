@@ -1,12 +1,49 @@
 // Getting stuck work moving again: one part of the Engine, kept in its own file so it is easier to read and change.
 // These are Engine methods (they use `this` the same way); engine.js adds them to the Engine with useMethods().
 const MAX_RESUMES = 2;
+export const NO_ACTIVE_TASK_RUN = 'No active run. Review what happened before restarting this task.';
+
+const isChatWork = (t) => t.source === 'chat' || t.labels?.includes('handover');
 
 export class UnblockMethods {
+  _beginTaskRun(id) {
+    if (!id) return () => {};
+    this.taskRuns.set(id, (this.taskRuns.get(id) || 0) + 1);
+    return () => {
+      const count = this.taskRuns.get(id);
+      if (count > 1) this.taskRuns.set(id, count - 1);
+      else { this.taskRuns.delete(id); this._reviewIdleTask(id); }
+    };
+  }
+
+  _hasTaskRun(t) {
+    const active = new Set([...this.taskRuns.keys(), ...this.curTask.values()]);
+    for (const id of active) {
+      for (let task = this.tasks.all[id]; task; task = this.tasks.all[task.parent]) {
+        if (task.id === t.id) return true;
+      }
+    }
+    return false;
+  }
+
+  _reviewIdleTask(id) {
+    for (let t = this.tasks.all[id]; t; t = this.tasks.all[t.parent]) {
+      if (t.status !== 'inprogress' || t.postgresLink) continue;
+      const children = this.tasks.children(t);
+      if (!isChatWork(t) && !children.some(isChatWork)) continue;
+      if (this._hasTaskRun(t) || this.tasks.hasManagedDescendant(t)) continue;
+      if (t.blockedBy?.some((key) => this.tasks.all[key] && this.tasks.all[key].status !== 'done')) continue;
+      if (children.some((child) => child.status === 'todo' || child.status === 'backburner')) continue;
+      this.tasks.update(t.id, { status: 'blocked', reason: NO_ACTIVE_TASK_RUN }, 'Apiary');
+    }
+  }
+
   // Work that was "in progress" when Apiary stopped is not really running any more. Pick it up again (twice at most),
   // and if that cannot be done say so in plain words, so a restart never leaves a task looking busy forever.
   _resumeStranded() {
-    const stranded = this.tasks.list.filter((t) => !t.postgresLink && t.status === 'inprogress' && !this.tasks.children(t).some((k) => k.status !== 'done'));
+    // Chat and delegated jobs can have changed an external service. Review their state before replaying work.
+    for (const t of this.tasks.list) if (t.status === 'inprogress') this._reviewIdleTask(t.id);
+    const stranded = this.tasks.list.filter((t) => !t.postgresLink && t.status === 'inprogress' && !this.tasks.waitsFor(t).some((id) => this.tasks.all[id]?.status !== 'done'));
     const go = [];
     for (const t of stranded) {
       const who = t.assignee && this.agents[t.assignee.id];

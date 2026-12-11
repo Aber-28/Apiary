@@ -3,6 +3,7 @@
 // Secrets are never sent (everything goes through the vault's redaction). The bot token is kept in the secrets vault.
 // Only the one chat you linked is ever answered; anyone else who finds the bot is ignored.
 import crypto from 'node:crypto';
+import { NO_ACTIVE_TASK_RUN } from './engine/unblock.js';
 
 const API = () => (process.env.APIARY_TELEGRAM_API || 'https://api.telegram.org').replace(/\/$/, '');
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -257,7 +258,7 @@ export class Telegram {
     const task = (id) => (id && e.tasks.all[id]) || null;
     let t = fresh ? null : task(ref?.task), why = t ? 'reply' : '';
     if (!t && !fresh && task(conv.taskId)) {
-      const c = task(conv.taskId), waiting = c.status === 'blocked' || (c.status === 'inprogress' && now - conv.at < 6 * 3600e3 && conv.asked);
+      const c = task(conv.taskId), waiting = (c.status === 'blocked' && c.reason !== NO_ACTIVE_TASK_RUN) || (c.status === 'inprogress' && now - conv.at < 6 * 3600e3 && conv.asked);
       const recent = now - conv.at < 10 * 60e3 && text.length <= 240;   // a quick follow-up right after the last answer
       if (waiting || recent) { t = c; why = waiting ? 'waiting' : 'recent'; }
     }

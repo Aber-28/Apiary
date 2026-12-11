@@ -29,9 +29,10 @@ await check('done closes the task even when the words sound gloomy', async () =>
   const t = engine.tasks.list.find((x) => /Failed earlier/.test(x.title)); assert.equal(t.status, 'done', 'the block wins over the "Failed" at the start');
 });
 
-await check('working keeps the task open', async () => {
+await check('a working report keeps the task open for review if no run is active', async () => {
   await engine.send(gen.id, 'Part one done.\n' + fence({ state: 'working', reason: 'copying files next' }));
-  const t = engine.tasks.list.find((x) => /Part one done/.test(x.title)); assert.equal(t.status, 'inprogress'); assert.match(t.log.at(-1).text, /still working on it: copying files next/);
+  const t = engine.tasks.list.find((x) => /Part one done/.test(x.title)); assert.equal(t.status, 'blocked'); assert.match(t.reason, /No active run/);
+  assert.ok(t.log.some((entry) => /copying files next/.test(entry.text)));
 });
 
 await check('without a block the old wording rules still apply', async () => {

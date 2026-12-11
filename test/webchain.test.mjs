@@ -38,6 +38,10 @@ assert.deepEqual(chain.map((x) => [x.name, x.depth, x.how]), [['Proxy', 1, 'conn
   const v = webVerdict(await webChain(site, null, { fetchImpl: async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'CERT_HAS_EXPIRED' } }); }, cert: async () => ({ ok: false, why: 'CERT_HAS_EXPIRED', validTo: now - 2 * DAY, issuer: "Let's Encrypt" }), domain: okDomain }));
   assert.equal(v.kind, 'cert'); assert.match(v.summary, /expired 2 day/); assert.match(v.checks[0], /Nginx Proxy Manager/);
 }
+{ // a strict TLS handshake can report expiration without returning certificate details
+  const v = webVerdict({host: 'example.com', tls: {ok: false, why: 'CERT_HAS_EXPIRED'}});
+  assert.equal(v.kind, 'cert'); assert.match(v.summary, /expired/); assert.match(v.checks[0], /Renew/);
+}
 { // the reverse proxy answers, the app behind it does not
   const v = webVerdict(await webChain({ ...site, links: [] }, null, { fetchImpl: async () => res(502, { server: 'openresty' }), cert: okCert, domain: okDomain }));
   assert.equal(v.kind, 'proxy'); assert.match(v.summary, /openresty/);

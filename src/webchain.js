@@ -2,6 +2,7 @@
 // the domain (registered? expired?), the name (DNS), Cloudflare in front (and what its error code means),
 // the certificate (expired, for another name, self-signed), the reverse proxy (it answers, but the app behind it does not),
 // and the devices it connects to or runs on (proxy, VM, host). Read-only. Nothing here changes anything.
+import { isIP } from 'node:net';
 import tls from 'node:tls';
 
 // What Cloudflare's own 5xx codes mean, in plain words, and which part of the chain they point at.
@@ -24,14 +25,15 @@ export function registrable(host) {
   return p.slice(TWO_PART.test(h) ? -3 : -2).join('.');
 }
 
-// The certificate the site shows, without trusting it, so an expired one can still be read.
+// Read certificate details from a verified connection and report verification errors separately.
 export function certInfo(host, port = 443, timeout = 6000) {
+  const address = host.replace(/^\[(.*)\]$/, '$1');
   return new Promise((res) => {
-    const s = tls.connect({ host, port, servername: host, rejectUnauthorized: false, timeout }, () => {
+    const s = tls.connect({ host: address, port, servername: isIP(address) ? undefined : address, rejectUnauthorized: true, timeout }, () => {
       const c = s.getPeerCertificate() || {}; s.end();
       if (!c.valid_to) return res({ ok: false, why: 'The site showed no certificate.' });
       const until = new Date(c.valid_to).getTime();
-      res({ ok: s.authorized, why: s.authorized ? '' : String(s.authorizationError || 'not trusted'), validTo: until, issuer: c.issuer?.O || c.issuer?.CN || '', names: String(c.subjectaltname || '').replace(/DNS:/g, '').slice(0, 200) });
+      res({ ok: true, why: '', validTo: until, issuer: c.issuer?.O || c.issuer?.CN || '', names: String(c.subjectaltname || '').replace(/DNS:/g, '').slice(0, 200) });
     });
     s.on('timeout', () => { s.destroy(); res({ ok: false, why: 'No secure connection within 6 seconds.' }); });
     s.on('error', (e) => res({ ok: false, why: e.code || e.message }));
@@ -100,7 +102,8 @@ export function webVerdict(w) {
     return { kind: 'domain', summary: `The domain ${d.name} expired on ${new Date(d.expires).toLocaleDateString()}.`, checks: [`Renew ${d.name} at your registrar now. It can take a few hours to work again after renewing.`, 'Turn on auto-renew.'] };
   }
   if (t && t.validTo && t.daysLeft < 0) return { kind: 'cert', summary: `The security certificate for ${w.host} expired ${-t.daysLeft} day(s) ago${t.issuer ? ` (issued by ${t.issuer})` : ''}. Browsers refuse the site.`, checks: ['Renew the certificate in your reverse proxy (in Nginx Proxy Manager: SSL Certificates, the three dots, Renew Now).', 'If it does not renew, check that port 80 reaches the proxy (Let\'s Encrypt needs it) or that the DNS challenge token is still valid.'] };
-  if (t && !t.ok && /ALTNAME|HOSTNAME|IP: /i.test(t.why)) return { kind: 'cert', summary: `The certificate the site shows is for another name (${t.names || 'unknown'}), not ${w.host}.`, checks: [`In the reverse proxy, attach the certificate for ${w.host} to this site.`] };
+  if (t && !t.ok && t.why === 'CERT_HAS_EXPIRED') return { kind: 'cert', summary: `The security certificate for ${w.host} has expired. Browsers refuse the site.`, checks: ['Renew the certificate in your reverse proxy.'] };
+  if (t && !t.ok && /ALTNAME|HOSTNAME|IP: /i.test(t.why)) return { kind: 'cert', summary: `The site’s certificate is not valid for ${w.host}.`, checks: [`In the reverse proxy, attach the certificate for ${w.host} to this site.`] };
   if (t && !t.ok && /SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/i.test(t.why)) return { kind: 'cert', summary: `The site shows a certificate browsers do not trust (${t.why}).`, checks: ['Use a Let\'s Encrypt certificate in the reverse proxy instead of a self-signed one.'] };
   const down = chain.filter((x) => x.ok === false).sort((a, b) => b.depth - a.depth)[0];
   const cf = http.cloudflare && CF_CODES[http.status];

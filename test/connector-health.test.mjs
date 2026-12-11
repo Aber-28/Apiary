@@ -40,7 +40,7 @@ assert.deepEqual(keys(await inspectConnector('nextcloud',{},null,opts)),['mainte
 assert.deepEqual(keys(await inspectConnector('jellyfin',{},null,opts)),['unconfigured']);
 assert.deepEqual(keys(await inspectConnector('frigate',{},'test',opts)),['camera-offline:office']);
 assert.throws(()=>extraMonitorConfig({type:'pbs'},{scope:'..'},new URL('https://pbs.example'),Error));
-assert.throws(()=>serviceMonitorConfig({secret:'Tailnet',url:'https://example.test'},{type:'tailscale',scope:'team.example'}),/api.tailscale.com/);
+assert.throws(()=>serviceMonitorConfig({secret:'Tailnet',url:'https://example.test'},{type:'tailscale',scope:'team.example'}),/api\.tailscale\.com/);
 assert.deepEqual(await inspectService({ url:'https://vault.example',monitor:{type:'vaultwarden'} },null,{fetchImpl:async(url,init)=>{
   assert.equal(url.pathname,'/alive');
   assert.equal(init.headers.authorization,undefined);

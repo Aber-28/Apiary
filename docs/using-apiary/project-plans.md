@@ -1,6 +1,8 @@
 # Project plans and progress
 
-Big projects are done in phases. For anything large, the lead agent first writes a plan: a goal and a list of phases, each with steps. The plan is shown to you as an approval. Nothing starts until you approve it.
+Use a plan to break a project goal into phases and steps. In **New project**, select **Draft a plan first** to have the lead draft a plan and open the **Plan** tab. Apiary creates the plan’s work items after you approve it. You can then ask the lead to begin the first phase.
+
+If you leave the box unticked, the project opens in **Chat** as usual. The lead can still suggest a plan for a large project. You can also ask for one from Chat or the Plan tab.
 
 ## Edit the plan as you approve it
 The approval shows every step as an editable row. Change the wording, **choose who does it** (a teammate, or the lead), remove a step or add one, then press **Approve plan**. The lead is told it must follow your edited version. Nothing starts before you approve.

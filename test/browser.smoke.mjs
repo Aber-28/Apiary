@@ -85,6 +85,28 @@ try {
   await page.getByRole('tab', { name: 'Chat', selected: true }).waitFor();
   await page.getByText('You said: Say hello to the project owner', { exact: true }).waitFor();
 
+  // Repeated approving notices collapse in live chat and in the saved task conversation.
+  const chatLead = engine.agents[new URL(page.url()).hash.split('/').pop()];
+  const task = engine.createTask({ title: 'Review command approvals', project: chatLead.id, assignee: chatLead.id });
+  const allowedCommand = 'Allowed automatically by your rule: Router Rex wants to run a command';
+  const blockedCommand = 'Blocked automatically by your rule: Router Rex wants to run a command';
+  const groupedCommands = 'Allowed automatically by your rule: 3 commands for Router Rex';
+  for (let i = 0; i < 3; i++) engine._msg(chatLead, { role: 'system', text: allowedCommand });
+  engine._msg(chatLead, { role: 'system', text: blockedCommand });
+  engine._msg(chatLead, { role: 'system', text: allowedCommand });
+  const checkApprovals = async () => {
+    await page.getByText(groupedCommands, { exact: true }).waitFor();
+    await page.getByText(blockedCommand, { exact: true }).waitFor();
+    await page.getByText(allowedCommand, { exact: true }).waitFor();
+    assert.equal(await page.getByText(allowedCommand, { exact: true }).count(), 1);
+    assert.equal(await page.getByText(blockedCommand, { exact: true }).count(), 1);
+  };
+  await checkApprovals();
+  await open('#/task/' + task.id);
+  await checkApprovals();
+  await page.getByRole('button', { name: 'Show newest on top' }).click();
+  await checkApprovals();
+
   // Maintenance setup and a saved Proxmox request are available from the UI.
   await call('/api/infra', 'POST', { name: 'Demo website', type: 'website', url: 'https://shop.example.test' });
   await call('/api/projects/' + projectId + '/stage', 'PUT', { stage: 'maintenance' });

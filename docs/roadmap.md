@@ -1,6 +1,6 @@
 # Roadmap
 
-This page shows what has just landed, what is being worked on, and what is planned next. It was last updated on **11 December 2026**, at version **0.106.0-beta.3**.
+This page shows what has just landed, what is being worked on, and what is planned next. It was last updated on **11 December 2026**, at version **0.106.0-beta.4**.
 
 Plans can change. Nothing below is a promise of a date. For what each released version contains, see the [changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md).
 

@@ -1,5 +1,7 @@
 # Infrastructure map
 
+![The infrastructure map, with made-up devices](../images/map.png)
+
 The **Infrastructure** menu keeps a living map of what you run: servers, Proxmox, Raspberry Pis, VMs, containers, NAS, routers, websites and services, and how they connect.
 
 ## Devices
@@ -43,7 +45,22 @@ Apiary records a change each time the regular check (every 5 minutes) or a test 
 
 ## Troubleshoot by itself
 
-Tick **Troubleshoot by itself when it goes down** on a device card to have Apiary do what pressing Troubleshoot does, without you. When the regular check finds the device down, Apiary checks again a minute later. If it is still down, it opens the support ticket (saying it started by itself) and starts troubleshooting. Repairs still need your yes, once per outage, as before. It is off for every device until you turn it on.
+Tick **Troubleshoot by itself when it goes down** on a device card to have Apiary do what pressing Troubleshoot does, without you. When the regular check finds the device down, Apiary checks again a minute later. If it is still down, it opens the support ticket (saying it started by itself) and starts troubleshooting. Repairs still need your yes, once per outage, as before. It is on for new websites and off for every other device until you turn it on.
+
+## When a website is down
+
+Apiary does not stop at "the website is down". It tells you, and at the same time checks the whole chain the site depends on, from the outside in, and names the first link that is broken:
+
+1. **The domain:** is it still registered, or has it expired or been put on hold? (Asked from the registry's public RDAP service. Some registries, such as .mt, do not offer it, and the report says so.)
+2. **The name (DNS):** does it still point somewhere?
+3. **Cloudflare:** if Cloudflare answers, what its error code means. For example 521 means the web server refused, 522 the server or VM is off or overloaded, 526 the certificate on your server is not valid, and error 1033 the Cloudflare tunnel connector is not running.
+4. **The certificate:** expired, for another name, or self-signed. You also get a warning two weeks before it runs out, and 30 days before the domain does.
+5. **The reverse proxy:** if it answers 502, 503 or 504, the proxy is fine and the app behind it is down.
+6. **The devices behind it:** everything the website "connects to" on the map, and what those "run on" (for example the proxy, its VM and the Proxmox host). The deepest one that is down is named as the most likely cause, and if it has an SSH login, the AI looks inside it for why: a stopped service, memory, a full disk, or a crash in the logs.
+
+For this to work, link the website to its reverse proxy on the map (Connects to), and set what the proxy runs on.
+
+Why it was down is kept on the outage, so the device history says, for example, "The web app ran out of memory" and not just "HTTP 502". If the same thing keeps happening, see [Problems that come back](support-tickets.md#problems-that-come-back).
 
 ## Troubleshoot a device that is down
 

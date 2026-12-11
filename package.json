@@ -1,6 +1,6 @@
 {
   "name": "apiary",
-  "version": "0.105.1",
+  "version": "0.106.0-beta.3",
   "description": "Simple, chat-first orchestrator for Claude Code and Codex agents and sub-agents",
   "type": "module",
   "bin": {
@@ -21,7 +21,8 @@
     "public",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "docs/connections"
   ],
   "repository": {
     "type": "git",

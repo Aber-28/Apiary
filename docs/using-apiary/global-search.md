@@ -1,6 +1,6 @@
 # Global search
 
-The box at the top of every page (press **Ctrl+K** to jump to it) searches everything at once:
+The wide box at the top of every page searches everything at once. Press **Ctrl+K** (**⌘K** on a Mac) from anywhere to jump to it. On a phone, tap the magnifier.
 
 | Group | What is matched |
 | --- | --- |

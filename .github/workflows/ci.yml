@@ -18,6 +18,7 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: git config --global user.email ci@example.com && git config --global user.name CI
       - run: npm test
+      - run: node --test test/provider-integrity.mjs test/connection-readiness.mjs test/recurrence-calendar.mjs
   browser:
     runs-on: ubuntu-latest
     steps:
@@ -31,3 +32,15 @@ jobs:
       - run: npm install --no-save --no-package-lock playwright@1
       - run: npx playwright install --with-deps chromium
       - run: node test/browser.smoke.mjs
+
+  recovery-unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Validate recovery scripts without Docker or PostgreSQL
+        run: |
+          bash -n scripts/preview-backup.sh
+          python3 -m py_compile scripts/preview-verify-backup.py scripts/preview-restore.py scripts/preview-activate-recovery.py
+          python3 db/preview-backup-test.py -v

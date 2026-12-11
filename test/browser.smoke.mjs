@@ -53,6 +53,59 @@ try {
   await page.click('.hist summary'); await page.waitForTimeout(500);
   assert.ok(await page.evaluate(() => /Watched since/.test(document.querySelector('.hist').innerText)), 'opening it shows the details');
   await page.screenshot({ path: process.env.SMOKE_SHOT || '/tmp/apiary-smoke-devices.png' });
+  // A slow connection test can finish after the wizard replaces its panel.
+  // Route fixtures isolate the browser state race from a paid AI request.
+  await call('/api/whatsnew/seen','POST',{});
+  const setupPage=await browser.newPage();
+  setupPage.on('pageerror',e=>errors.push(String(e)));
+  const connections=(await call('/api/connections')).body.map(c=>c.id==='codex'?{...c,method:'cli',cli:{found:true,path:'/fixture/codex',version:'fixture'},ready:true,readiness:{status:'untested'}}:c.id==='claude'?{...c,method:'cli',cli:{found:false,path:null,version:null},ready:false,readiness:{status:'missing'}}:c);
+  let attempts=0,release,started;
+  const pending=new Promise(resolve=>{release=resolve;});
+  const firstStarted=new Promise(resolve=>{started=resolve;});
+  await setupPage.route('**/api/connections',route=>route.fulfill({json:connections}));
+  await setupPage.route('**/api/connections/codex/test',async route=>{
+    attempts++;
+    if(attempts===1){started();await pending;await route.fulfill({json:{ok:false,error:'Fixture connection failed'}});}
+    else {connections.find(c=>c.id==='codex').readiness={status:'verified',at:Date.now()};await route.fulfill({json:{ok:true,detail:'Provider responded successfully'}});}
+  });
+  let signedIn=false;
+  await setupPage.route('**/api/ai-login/codex',route=>{
+    if(route.request().method()==='POST'){
+      signedIn=true;
+      return route.fulfill({json:{state:'waiting',device:true,url:'https://example.invalid/device',code:'FIXTURE'}});
+    }
+    return route.fulfill({json:{state:signedIn?'done':'idle'}});
+  });
+  try{
+    await setupPage.goto(base+'/#/setup');
+    const wizard=setupPage.getByRole('dialog',{name:'Set up Apiary'});
+    await wizard.getByRole('button',{name:'Start setup'}).click();
+    await firstStarted;
+    await wizard.getByText('Checking…',{exact:true}).waitFor();
+    await wizard.getByRole('button',{name:'Back',exact:true}).click();
+    await wizard.getByRole('button',{name:'Start setup'}).click();
+    await wizard.getByText('Checking…',{exact:true}).waitFor();
+    release();
+    await wizard.getByText('Fixture connection failed',{exact:true}).waitFor();
+    assert.equal(await wizard.getByRole('button',{name:'Continue',exact:true}).isEnabled(),false);
+    assert.equal(attempts,1);
+    await wizard.getByRole('button',{name:'Check connection',exact:true}).click();
+    await wizard.getByText('Connected',{exact:true}).waitFor();
+    assert.equal(await wizard.getByRole('button',{name:'Continue',exact:true}).isEnabled(),true);
+    assert.equal(attempts,2);
+    await setupPage.reload();
+    await wizard.getByRole('button',{name:'Start setup'}).click();
+    await wizard.getByText('Connected',{exact:true}).waitFor();
+    assert.equal(await wizard.getByRole('button',{name:'Continue',exact:true}).isEnabled(),true);
+    assert.equal(attempts,2,'a persisted successful test avoids another provider request on reload');
+    await wizard.getByRole('button',{name:'Change how it connects'}).click();
+    await wizard.getByRole('button',{name:'Sign in to Codex',exact:true}).click();
+    await wizard.getByText('Connected',{exact:true}).waitFor();
+    assert.equal(signedIn,true);
+    assert.equal(await wizard.getByRole('button',{name:'Continue',exact:true}).isEnabled(),true);
+    assert.equal(attempts,3,'completed device sign-in starts one check and updates the wizard');
+    console.log('Onboarding redraw, failed test, explicit retry, persisted successful check and device sign-in passed');
+  }finally{release();await setupPage.close();}
   assert.deepEqual(errors, [], 'no errors in the page');
   console.log('browser smoke checks passed');
 } finally { await browser.close(); }

@@ -1,0 +1,367 @@
+name: Developer preview smoke
+on:
+  push:
+    branches: [Gpt-branch, main]
+    paths: ['db/**','src/**','public/**','install-preview.sh','scripts/preview-service.sh','scripts/preview-upgrade.sh','scripts/preview-backup.sh','scripts/preview-verify-backup.py','scripts/preview-restore.py','scripts/preview-activate-recovery.py','.github/workflows/preview-smoke.yml']
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [docker, external]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: preview-test-only
+          POSTGRES_DB: apiary_preview
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1 pg@8.16.3
+      - run: npx playwright install --with-deps chromium
+      - name: Install and test preview
+        env:
+          MODE: ${{ matrix.database }}
+          APIARY_MOCK: '1'
+          APIARY_PREVIEW_YES: '1'
+          APIARY_PREVIEW_PORT: '7790'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n install-preview.sh
+          git switch --detach HEAD
+          git branch -f Gpt-branch HEAD
+          export APIARY_PREVIEW_REPO="$PWD"
+          export APIARY_PREVIEW_COMMIT="$(git rev-parse HEAD)"
+          if [ "$MODE" = external ]; then
+            export APIARY_PREVIEW_DATABASE_URL=postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview
+          fi
+          TEST_HOME=$(mktemp -d)
+          LOG=$(mktemp)
+          HOME="$TEST_HOME" bash install-preview.sh >"$LOG" 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true; cat "$LOG"; if [ "$MODE" = docker ]; then docker rm -f apiary-preview-db || true; docker volume rm apiary-preview-db || true; fi; rm -rf "$TEST_HOME"' EXIT
+          ready=0
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:7790/api/preview/health >/dev/null 2>&1; then ready=1; break; fi
+            kill -0 "$PID" || exit 1
+            sleep 1
+          done
+          test "$ready" = 1
+          test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$APIARY_PREVIEW_COMMIT"
+          export PREVIEW_RESTART_RECORD="$TEST_HOME/restart-record.json"
+          PREVIEW_RECURRENCE_DB_FILE="$TEST_HOME/.apiary-preview/db-url" node db/preview-smoke.mjs
+          kill "$PID"
+          wait "$PID"
+          # Simulate a stale legacy cache after a process interruption.
+          node --input-type=module -e 'import fs from "node:fs";const root=process.argv[1];const r=JSON.parse(fs.readFileSync(process.env.PREVIEW_RESTART_RECORD));const f=root+"/.apiary-preview/state.json";const s=JSON.parse(fs.readFileSync(f));const t=s.tasks[r.id];t.status="inprogress";t.postgresStatus="running";delete t.doneAt;delete t.closedBy;delete t.closure;fs.writeFileSync(f,JSON.stringify(s));' "$TEST_HOME"
+          # Startup without the database must not silently revert to legacy mode.
+          if env -u APIARY_PREVIEW_DATABASE_URL HOME="$TEST_HOME" APIARY_HOME="$TEST_HOME/.apiary-preview" APIARY_PORT=7791 timeout 15s node "$TEST_HOME/.local/share/apiary-preview/src/server.js" >"$TEST_HOME/no-db.log" 2>&1; then
+            echo "Unexpected startup without managed database"; exit 1
+          fi
+          grep -q 'configure the original preview database' "$TEST_HOME/no-db.log"
+          HOME="$TEST_HOME" bash install-preview.sh >>"$LOG" 2>&1 &
+          PID=$!
+          ready=0
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:7790/api/preview/health >/dev/null 2>&1; then ready=1; break; fi
+            kill -0 "$PID" || exit 1
+            sleep 1
+          done
+          test "$ready" = 1
+          node db/preview-restart-smoke.mjs
+          if [ "$MODE" = external ]; then python3 db/preview-guided-smoke.py; fi
+          if [ "$MODE" = docker ]; then
+            bash -n scripts/preview-backup.sh
+            mkdir -m 700 "$TEST_HOME/backup-output"
+            if HOME="$TEST_HOME" bash scripts/preview-backup.sh "$TEST_HOME/backup-output" >"$TEST_HOME/backup-active.log" 2>&1; then
+              echo "Backup unexpectedly ran with an active application"; exit 1
+            fi
+            grep -q 'backup requires exclusive access' "$TEST_HOME/backup-active.log"
+            # Preserve a future intent to prove that activation quarantines it.
+            node --input-type=module -e 'import fs from "node:fs";const record=JSON.parse(fs.readFileSync(process.env.PREVIEW_RESTART_RECORD));async function call(path,body){const r=await fetch("http://127.0.0.1:7790"+path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});if(!r.ok)throw Error(path+" "+r.status);const d=await r.json();return d.result??d;}const t=await call("/api/tasks",{title:"Recovery quarantine fixture"});const b=await call("/api/preview/board",{legacyTaskId:t.id});const s=await call("/api/preview/schedule",{...b.link,realAgentId:record.agentId,dueAt:new Date(Date.now()+3600000).toISOString()});if(s.state!=="queued")throw Error("Expected queued recovery fixture");fs.writeFileSync(process.env.PREVIEW_RESTART_RECORD,JSON.stringify({...record,quarantineId:s.id}));'
+            kill "$PID"; wait "$PID"; PID=
+            # Simulate interruption after reserving, before publishing an occurrence.
+            # Only this disposable CI database is modified; the application is stopped.
+            docker exec -u postgres apiary-preview-db psql -X -v ON_ERROR_STOP=1 -d apiary_preview -c "INSERT INTO recurrence_occurrences (organisation_id,id,recurrence_id,due_at) SELECT organisation_id,gen_random_uuid(),id,next_due_at FROM recurrence_rules WHERE enabled"
+            test "$(docker exec -u postgres apiary-preview-db psql -XAt -d apiary_preview -c "SELECT count(*) FROM recurrence_occurrences WHERE state='reserved'")" = 1
+            if HOME="$TEST_HOME" bash scripts/preview-backup.sh "$TEST_HOME/.apiary-preview" >"$TEST_HOME/backup-nested.log" 2>&1; then
+              echo "Backup accepted a recursive destination"; exit 1
+            fi
+            grep -q 'outside the installation and data directories' "$TEST_HOME/backup-nested.log"
+            HOME="$TEST_HOME" bash scripts/preview-backup.sh "$TEST_HOME/backup-output"
+            mapfile -t bundles < <(find "$TEST_HOME/backup-output" -mindepth 1 -maxdepth 1 -type d)
+            test "${#bundles[@]}" = 1
+            bundle="${bundles[0]}"
+            test "$(stat -c %a "$bundle")" = 700
+            (cd "$bundle" && sha256sum -c SHA256SUMS)
+            grep -Fxq "commit=$APIARY_PREVIEW_COMMIT" "$bundle/manifest.txt"
+            test "$(stat -c %a "$bundle/local-state.tar.gz")" = 600
+            test "$(stat -c %a "$bundle/database.dump")" = 600
+            mkdir "$TEST_HOME/extracted"
+            tar -xzf "$bundle/local-state.tar.gz" -C "$TEST_HOME/extracted"
+            cmp "$TEST_HOME/.apiary-preview/state.json" "$TEST_HOME/extracted/.apiary-preview/state.json"
+            cmp "$TEST_HOME/.apiary-preview/db-url" "$TEST_HOME/extracted/.apiary-preview/db-url"
+            test ! -e "$TEST_HOME/extracted/.apiary-preview/install.lock"
+            # Restore only into a fresh isolated database inside this disposable
+            # test container, never into the live source database.
+            docker exec -u postgres apiary-preview-db createdb apiary_backup_restore_test
+            docker exec -i -u postgres apiary-preview-db pg_restore --exit-on-error --no-owner --no-acl -d apiary_backup_restore_test <"$bundle/database.dump"
+            task_id=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.PREVIEW_RESTART_RECORD)).link.taskId')
+            schedule_id=$(node -p 'JSON.parse(require("fs").readFileSync(process.env.PREVIEW_RESTART_RECORD)).scheduleId')
+            [[ "$task_id" =~ ^[0-9a-f-]{36}$ && "$schedule_id" =~ ^[0-9a-f-]{36}$ ]]
+            test "$(docker exec -u postgres apiary-preview-db psql -At -d apiary_backup_restore_test -c "SELECT status FROM tasks WHERE id='$task_id'")" = done
+            test "$(docker exec -u postgres apiary-preview-db psql -At -d apiary_backup_restore_test -c "SELECT state FROM execution_schedule WHERE id='$schedule_id'")" = dispatched
+            test "$(docker exec -u postgres apiary-preview-db psql -At -d apiary_backup_restore_test -c "SELECT count(*) FROM attempts WHERE task_id='$task_id'")" = 1
+            python3 db/preview-backup-test.py
+            python3 scripts/preview-verify-backup.py "$bundle"
+            echo "Offline backup locked out running server, verified checksums, restored local state and restored PostgreSQL execution records into an isolated database"
+            # Fresh VM simulation: only this disposable CI job's resources are
+            # removed, never an operator's source installation.
+            export BUNDLE="$bundle"
+            if HOME="$TEST_HOME" script -qec 'python3 scripts/preview-restore.py "$BUNDLE"' /dev/null >"$TEST_HOME/restore-existing.log" 2>&1; then
+              echo "Restoration accepted existing installation"; exit 1
+            fi
+            grep -q 'Existing Apiary installation' "$TEST_HOME/restore-existing.log"
+            mv "$TEST_HOME/.apiary-preview" "$TEST_HOME/original-state"
+            mv "$TEST_HOME/.local/share/apiary-preview" "$TEST_HOME/original-checkout"
+            docker rm -f apiary-preview-db
+            docker volume rm apiary-preview-db
+            printf 'RESTORE FRESH VM\n' | HOME="$TEST_HOME" script -qec 'python3 scripts/preview-restore.py "$BUNDLE"' /dev/null
+            cmp "$TEST_HOME/original-state/state.json" "$TEST_HOME/.apiary-preview/state.json"
+            cmp "$TEST_HOME/original-state/db-url" "$TEST_HOME/.apiary-preview/db-url"
+            grep -q verified-restoration-staged "$TEST_HOME/.apiary-preview/recovery-hold"
+            test "$(docker inspect -f '{{.State.Running}}' apiary-preview-db)" = false
+            if HOME="$TEST_HOME" bash install-preview.sh >"$TEST_HOME/held-install.log" 2>&1; then
+              echo "Installer bypassed recovery hold"; exit 1
+            fi
+            grep -q 'Recovery hold is active' "$TEST_HOME/held-install.log"
+            if HOME="$TEST_HOME" APIARY_HOME="$TEST_HOME/.apiary-preview" node "$TEST_HOME/original-checkout/src/server.js" >"$TEST_HOME/held-server.log" 2>&1; then
+              echo "Server bypassed recovery hold"; exit 1
+            fi
+            grep -q 'Recovery hold is active' "$TEST_HOME/held-server.log"
+            echo "Fresh VM restoration staged without overwriting existing state or starting scheduled work"
+            printf 'CANCEL\n' | HOME="$TEST_HOME" script -qec 'python3 scripts/preview-activate-recovery.py' /dev/null
+            test -f "$TEST_HOME/.apiary-preview/recovery-hold"
+            test "$(docker inspect -f '{{.State.Running}}' apiary-preview-db)" = false
+            printf 'QUARANTINE AND RELEASE\n' | HOME="$TEST_HOME" script -qec 'python3 scripts/preview-activate-recovery.py' /dev/null
+            test ! -e "$TEST_HOME/.apiary-preview/recovery-hold"
+            test "$(docker inspect -f '{{.State.Running}}' apiary-preview-db)" = false
+            python3 - "$TEST_HOME/.apiary-preview" <<'PY'
+          import json, pathlib, sys
+          receipts = list(pathlib.Path(sys.argv[1]).glob('recovery-activation-*.json'))
+          assert len(receipts) == 1
+          receipt = json.loads(receipts[0].read_text())
+          assert receipt['schedule_states_before']['queued'] >= 1
+          assert not receipt['schedule_states_after'].get('queued')
+          assert not receipt['schedule_states_after'].get('leased')
+          assert receipt['schedule_states_after']['interrupted'] >= receipt['schedule_states_before']['queued']
+          assert receipt['schedule_states_after']['dispatched'] == receipt['schedule_states_before']['dispatched']
+          assert receipt['recurrences_before'] == {'enabled': 1, 'reserved': 1}
+          assert receipt['recurrences_after'] == {'enabled': 0, 'reserved': 0}
+          PY
+            echo "Activation cancellation retained hold; explicit review quarantined queued schedules while preserving dispatched history and leaving server stopped"
+          fi
+  clean-ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: preview-test-only
+          POSTGRES_DB: apiary_preview
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Bootstrap minimal Ubuntu 24.04
+        shell: bash
+        run: |
+          set -euo pipefail
+          git switch --detach HEAD
+          git branch -f Gpt-branch HEAD
+          export APIARY_PREVIEW_COMMIT="$(git rev-parse HEAD)"
+          docker run --rm --network host -v "$PWD:/source:ro" \
+            -e APIARY_PREVIEW_COMMIT -e APIARY_PREVIEW_REPO=/source \
+            -e APIARY_PREVIEW_DATABASE_URL=postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview \
+            ubuntu:24.04 bash -c '
+              set -euo pipefail
+              apt-get update -qq
+              apt-get install -y --no-install-recommends sudo ca-certificates
+              uid=$(stat -c %u /source)
+              test "$uid" -ne 0
+              name=$(getent passwd "$uid" | cut -d: -f1 || true)
+              if [ -z "$name" ]; then name=previewtest; useradd -m -s /bin/bash -u "$uid" "$name"; fi
+              printf "%s ALL=(ALL) NOPASSWD:ALL\n" "$name" >/etc/sudoers.d/preview-test
+              chmod 440 /etc/sudoers.d/preview-test
+              home=$(getent passwd "$name" | cut -d: -f6)
+              mkdir -p "$home"; chown "$name" "$home"
+              runuser -u "$name" -- env HOME="$home" bash /source/db/preview-clean-ubuntu.sh
+            '
+
+  systemd-service:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [docker, external]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: preview-test-only
+          POSTGRES_DB: apiary_preview
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate actual systemd service install and restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n install-preview.sh scripts/preview-service.sh
+          git switch --detach HEAD
+          git branch -f Gpt-branch HEAD
+          export APIARY_PREVIEW_REPO="$PWD"
+          export APIARY_PREVIEW_COMMIT="$(git rev-parse HEAD)"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          sudo loginctl enable-linger "$(id -un)"
+          ready=0
+          for i in $(seq 1 30); do
+            if systemctl --user show-environment >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          PREVIEW_SYSTEMD_SMOKE=1 PREVIEW_SERVICE_DATABASE=${{ matrix.database }} python3 db/preview-guided-smoke.py
+
+  populated-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [DP4, DP8]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: preview-test-only
+          POSTGRES_DB: apiary_preview
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Upgrade populated preview to exact candidate commit
+        shell: bash
+        env:
+          APIARY_MOCK: '1'
+          APIARY_PREVIEW_YES: '1'
+          APIARY_PREVIEW_PORT: '7793'
+          APIARY_PREVIEW_DATABASE_URL: postgresql://postgres:preview-test-only@127.0.0.1:5432/apiary_preview
+        run: |
+          set -euo pipefail
+          export PREVIEW_UPGRADE_BASELINE=${{ matrix.baseline }}
+          case "$PREVIEW_UPGRADE_BASELINE" in
+            DP4) OLD=76ceca93dffdcdf2d87e5d86cdb8c955281dc594 ;;
+            DP8) OLD=b166426a3190a5d4177333cecbf51a8e314d3062 ;;
+            *) exit 1 ;;
+          esac
+          git switch --detach HEAD
+          git branch -f Gpt-branch HEAD
+          export APIARY_PREVIEW_REPO="$PWD"
+          export APIARY_PREVIEW_COMMIT="$(git rev-parse HEAD)"
+          TEST_HOME=$(mktemp -d)
+          LOG=$(mktemp)
+          PID=
+          trap 'if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true; fi; cat "$LOG"; rm -rf "$TEST_HOME"' EXIT
+          export PREVIEW_UPGRADE_RECORD="$TEST_HOME/upgrade-record.json"
+          export PREVIEW_UPGRADE_TEST_PASSWORD="UpgradeTest$(openssl rand -hex 16)"
+          git show "$OLD:install-preview.sh" >"$TEST_HOME/old-installer.sh"
+          wait_ready(){
+            for i in $(seq 1 120); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:7793/api/preview/health || true)
+              if [ "$code" = "$1" ]; then return 0; fi
+              kill -0 "$PID" || return 1
+              sleep 1
+            done
+            return 1
+          }
+          HOME="$TEST_HOME" APIARY_PREVIEW_COMMIT="$OLD" bash "$TEST_HOME/old-installer.sh" >"$LOG" 2>&1 &
+          PID=$!
+          wait_ready 200
+          test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$OLD"
+          printf '%s\n' "$PREVIEW_UPGRADE_TEST_PASSWORD" | HOME="$TEST_HOME" APIARY_HOME="$TEST_HOME/.apiary-preview" node "$TEST_HOME/.local/share/apiary-preview/bin/apiary.js" user set upgrade-user
+          node db/preview-upgrade-smoke.mjs before
+          kill "$PID"; wait "$PID"; PID=
+          HOME="$TEST_HOME" bash install-preview.sh >>"$LOG" 2>&1 &
+          PID=$!
+          wait_ready 401
+          test "$(git -C "$TEST_HOME/.local/share/apiary-preview" rev-parse HEAD)" = "$APIARY_PREVIEW_COMMIT"
+          node db/preview-upgrade-smoke.mjs after
+  dp9-offline-upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [DP9, 'Beta 3']
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Back up and upgrade a populated preview installation
+        shell: bash
+        env:
+          BASELINE: ${{ matrix.baseline }}
+        run: |
+          set -euo pipefail
+          git switch --detach HEAD
+          git branch -f Gpt-branch HEAD
+          docker pull postgres:16
+          bash db/beta1-upgrade-smoke.sh "$BASELINE"

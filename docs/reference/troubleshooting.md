@@ -19,7 +19,7 @@ Apiary can only install the service from a normal login session (SSH or desktop)
 Press **Check again** after signing in. The check makes a real request, so it also fails if the account has no access or no credit. The message shown is the CLI's own.
 
 ## I want to see the setup wizard again
-**Settings → Setup guide**.
+**Settings → General → Setup guide** (also in the **Help** menu, the **?** at the top).
 
 ## “Port 7777 is already in use”
 `APIARY_PORT=7790 apiary`, or stop the other process.
@@ -34,7 +34,7 @@ You opened Apiary using a name or address it was not told to accept. Start it wi
 Open the full link once (`/?token=…`). Run `apiary token` on the server to see it again.
 
 ## GitHub: “Not signed in”
-Open Connections → GitHub and press Sign in with GitHub, or save a token there.
+Open Settings → Connections → GitHub and press Sign in with GitHub, or save a token there.
 
 ## “Could not open the pull request”
 Push needs write access and an `origin` remote on GitHub. Check the token scopes ([Connect GitHub](../github/connect.md)).

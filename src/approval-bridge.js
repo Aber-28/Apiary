@@ -24,7 +24,8 @@ async function decide(args) {
     if (r.ok && out && (out.behavior === 'allow' || out.behavior === 'deny')) return out;
     return deny(out?.error || 'The command was not approved.');
   } catch {
-    return deny('Apiary could not reach its approval queue.');
+    // Either Apiary was unreachable or no answer arrived before the request gave up; the command does not run in both cases.
+    return deny('No answer came back from Apiary\'s approval queue in time, so this command was not run.');
   }
 }
 

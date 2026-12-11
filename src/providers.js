@@ -39,23 +39,33 @@ function logOutput(onLog, text) {
   if (lines.length > 8) onLog(`  … ${lines.length - 8} more lines`);
 }
 
-// What an agent's process gets to see: our environment, without Apiary's own access token,
+// What an agent's process gets to see: a minimal host environment,
 // plus only the secrets that were approved for this turn.
 export function childEnv(extra = {}) {
-  const env = { ...process.env }; delete env.APIARY_TOKEN;
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LANGUAGE', 'TERM', 'COLORTERM', 'TMPDIR', 'TMP', 'TEMP', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'TZ', 'SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATHEXT'].includes(k) || /^LC_[A-Z_]+$/.test(k)));
   env.PATH = [HELPERS, env.PATH].filter(Boolean).join(path.delimiter);   // apiary-ssh and friends
-  return { ...env, ...extra };
+  return { ...env, ...Object.fromEntries(Object.entries(extra).filter(([k]) => /^APIARY_SECRET_[A-Z0-9_]+$/.test(k))) };
 }
 // Codex hides variables with KEY, SECRET or TOKEN in the name from its shell unless told not to,
 // which would hide an approved secret from the agent. Only turned on when a secret was approved.
 export const codexSecretFlags = (env = {}) => Object.keys(env).some((k) => k.startsWith('APIARY_SECRET_')) ? ['-c', 'shell_environment_policy.ignore_default_excludes=true'] : [];
 
-function runProc(cmd, args, { cwd, input, signal, onLine, env }) {
+function runProc(cmd, args, { cwd, input, signal, onLine, env, connectionTest = false, managedExecution = false }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(abortErr());
-    const child = spawn(cmd, args, { cwd, env: childEnv(env), stdio: ['pipe', 'pipe', 'pipe'] });
+    const boundedStop = connectionTest || managedExecution;
+    const group = boundedStop && process.platform !== 'win32';
+    const child = spawn(cmd, args, { cwd, env: childEnv(env), detached: group, stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '', buf = '';
-    const onAbort = () => child.kill('SIGTERM');
+    let abortTimer;
+    const stop = sig => { try { if(group && child.pid)process.kill(-child.pid,sig);else child.kill(sig); } catch {} };
+    const onAbort = () => {
+      stop('SIGTERM');
+      if(boundedStop)abortTimer=setTimeout(()=>{
+        stop('SIGKILL');signal?.removeEventListener('abort',onAbort);child.stdout.destroy();child.stderr.destroy();child.stdin.destroy();child.unref();
+        reject(abortErr());
+      },2000);
+    };
     signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout.on('data', (d) => {
       buf += d;
@@ -67,8 +77,10 @@ function runProc(cmd, args, { cwd, input, signal, onLine, env }) {
       }
     });
     child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
-    child.on('error', (e) => { signal?.removeEventListener('abort', onAbort); reject(e); });
+    child.on('error', (e) => { clearTimeout(abortTimer); signal?.removeEventListener('abort', onAbort); reject(e); });
     child.on('close', (code) => {
+      clearTimeout(abortTimer);
+      if(boundedStop&&signal?.aborted&&group)stop('SIGKILL');
       signal?.removeEventListener('abort', onAbort);
       if (buf.trim()) onLine(buf.trim());
       if (signal?.aborted) return reject(abortErr());
@@ -112,7 +124,7 @@ export function claudeCliArgs({ access, model, system, dirs = [], sessionId, app
 }
 
 const claudeCli = {
-  async run({ agent, prompt, system, env, dirs = [], signal, approval, connectors, images = [], onText, onActivity, onLog }) {
+  async run({ agent, prompt, system, env, dirs = [], signal, approval, connectors, images = [], onText, onActivity, onLog, connectionTest = false, managedExecution = false }) {
     prompt += imageNote(images);
     const useBridge = approval && agent.access !== 'full', has = connectors && Object.keys(connectors).length;
     const cfg = useBridge || has ? writeApprovalConfig(useBridge ? approval : null, connectors || {}) : null;
@@ -121,7 +133,7 @@ const claudeCli = {
     let runResult;
     try {
     runResult = await runProc('claude', args, {
-      cwd: agent.cwd, input: prompt, signal, env,
+      cwd: agent.cwd, input: prompt, signal, env, connectionTest, managedExecution,
       onLine: (line) => {
         let ev; try { ev = JSON.parse(line); } catch { return; }
         if (ev.session_id) sessionId = ev.session_id;
@@ -146,7 +158,8 @@ const claudeCli = {
     } finally { cfg?.cleanup(); }
     const { code, stderr } = runResult;
     if (isError) throw new Error(final || 'Claude reported an error');
-    if (final == null && code !== 0) throw new Error(stderr.trim() || `claude exited with code ${code}`);
+    if (code !== 0) throw new Error(stderr.trim() || `claude exited with code ${code}`);
+    if (typeof final !== 'string') throw new Error('Claude stream ended without a final result');
     return { text: (final ?? streamed).trim(), sessionId, usage };
   },
 };
@@ -158,7 +171,7 @@ function describeTool(b) {
 }
 
 const codexCli = {
-  async run({ agent, prompt, system, env, signal, images = [], onText, onActivity, onLog }) {
+  async run({ agent, prompt, system, env, signal, images = [], onText, onActivity, onLog, connectionTest = false, managedExecution = false }) {
     const full = agent.access === 'full';
     // Codex has no system-prompt flag, so the instructions ride along on the first turn.
     const input = agent.sessionId ? prompt : `${system}\n\n---\n\n${prompt}`;
@@ -168,9 +181,9 @@ const codexCli = {
     if (agent.model) flags.push('-m', agent.model);
     for (const f of images) flags.push('-i', f.path);
     const args = [...(agent.sessionId ? ['-c', `sandbox_mode="${mode}"`] : []), ...codexSecretFlags(env), ...(agent.sessionId ? ['exec', 'resume', agent.sessionId, ...flags, '-'] : ['exec', ...flags, '-'])];
-    let sessionId = agent.sessionId, last = '', err = null, usage = null;
+    let sessionId = agent.sessionId, last = '', err = null, usage = null, completed = false, failed = false;
     const { code, stderr } = await runProc('codex', args, {
-      cwd: agent.cwd, input, signal, env,
+      cwd: agent.cwd, input, signal, env, connectionTest, managedExecution,
       onLine: (line) => {
         let ev; try { ev = JSON.parse(line); } catch { return; }
         if (ev.type === 'thread.started' && ev.thread_id) sessionId = ev.thread_id;
@@ -181,14 +194,13 @@ const codexCli = {
           onActivity(`Running: ${String(it.command).slice(0, 80)}`); onLog(`$ ${clip(String(it.command), 300)}`);
         } else if (ev.type === 'item.completed' && it?.type === 'command_execution') {
           logOutput(onLog, it.aggregated_output);
-        } else if (ev.type === 'turn.completed' && ev.usage) usage = { input: Math.max(0, (ev.usage.input_tokens || 0) - (ev.usage.cached_input_tokens || 0)), output: ev.usage.output_tokens || 0 };
-        else if (ev.type === 'turn.completed' && ev.usage) usage = { input: Math.max(0, (ev.usage.input_tokens || 0) - (ev.usage.cached_input_tokens || 0)), output: ev.usage.output_tokens || 0 };
-        else if (ev.type === 'turn.failed') err = ev.error?.message || 'Codex turn failed';
+        } else if (ev.type === 'turn.completed') { completed = true; if(ev.usage) usage = { input: Math.max(0, (ev.usage.input_tokens || 0) - (ev.usage.cached_input_tokens || 0)), output: ev.usage.output_tokens || 0 }; }
+        else if (ev.type === 'turn.failed') { failed = true; err = ev.error?.message || 'Codex turn failed'; }
         else if (ev.type === 'error') err = ev.message || err;
       },
     });
-    if (err && !last) throw new Error(err);
-    if (!last && code !== 0) throw new Error(stderr.trim() || `codex exited with code ${code}`);
+    if (failed || code !== 0) throw new Error(err || stderr.trim() || `codex exited with code ${code}`);
+    if (!completed) throw new Error(err || 'Codex stream ended without turn completion');
     return { text: last.trim(), sessionId, usage };
   },
 };
@@ -219,15 +231,17 @@ const claudeApi = {
     });
     if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const log = lineLogger(onLog);
-    let text = '', uin = 0, uout = 0;
+    let text = '', uin = 0, uout = 0, stopped = false, stopReason = null;
     for await (const data of sseData(res)) {
       let ev; try { ev = JSON.parse(data); } catch { continue; }
       if (ev.type === 'message_start') uin = (ev.message?.usage?.input_tokens || 0) + (ev.message?.usage?.cache_creation_input_tokens || 0);
-      else if (ev.type === 'message_delta' && ev.usage?.output_tokens) uout = ev.usage.output_tokens;
+      else if (ev.type === 'message_delta') { if (ev.usage?.output_tokens) uout = ev.usage.output_tokens; if(ev.delta?.stop_reason) stopReason=ev.delta.stop_reason; }
+      else if(ev.type==='message_stop') stopped=true;
       if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta') { text += ev.delta.text; onText(ev.delta.text); log.push(ev.delta.text); }
       else if (ev.type === 'error') throw new Error(ev.error?.message || 'Anthropic API error');
     }
     log.flush();
+    if(!stopped || !['end_turn','stop_sequence'].includes(stopReason)) throw new Error('Anthropic stream did not complete normally' + (stopReason ? ': '+stopReason : ''));
     return { text: text.trim(), sessionId: null, usage: uin || uout ? { input: uin, output: uout } : null };
   },
 };
@@ -245,15 +259,18 @@ const codexApi = {
     });
     if (!res.ok) throw new Error(`OpenAI API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const log = lineLogger(onLog);
-    let text = '', usage = null;
+    let text = '', usage = null, done = false, finishReason = null;
     for await (const data of sseData(res)) {
-      if (data === '[DONE]') break;
+      if (data === '[DONE]') { done=true; break; }
       let ev; try { ev = JSON.parse(data); } catch { continue; }
+      if(ev.error) throw new Error(ev.error.message || 'OpenAI stream error');
       if (ev.usage) usage = { input: ev.usage.prompt_tokens || 0, output: ev.usage.completion_tokens || 0 };
+      if(ev.choices?.[0]?.finish_reason) finishReason=ev.choices[0].finish_reason;
       const d = ev.choices?.[0]?.delta?.content;
       if (d) { text += d; onText(d); log.push(d); }
     }
     log.flush();
+    if(!done || finishReason!=='stop') throw new Error('OpenAI stream did not complete normally' + (finishReason ? ': '+finishReason : ''));
     return { text: text.trim(), sessionId: null, usage };
   },
 };
@@ -292,6 +309,21 @@ const mock = {
       else out = JSON.stringify({ done: true, overview: 'They run a home network and a website.', team: /network|server/i.test(prompt)
         ? [{ title: 'Network Engineer', department: 'networking', role: 'Looks after the network', reason: 'They run a home network' }, { title: 'Security Engineer', department: 'security', role: 'Reviews risk', reason: 'Network changes need review' }]
         : [{ title: 'Web Developer', department: 'engineering', role: 'Builds the site', reason: 'They run a website' }, { title: 'Researcher', department: 'research', role: 'Finds facts', reason: 'Decisions need facts' }] });
+    } else if (prompt.includes('dp6-parallel-fixture')) {
+      onActivity('Running controlled concurrency fixture');
+      await sleep(4500);
+      out='Finished the scheduled concurrency test fixture.';
+    } else if (prompt.includes('dp5-artifact-fixture')&&agent.cwd) {
+      writeFileSync(path.join(agent.cwd,'dp5-artifact.txt'),'Apiary verified artifact\n');
+      out='Created the deterministic test artifact.';
+    } else if (prompt.includes('Controlled delegation: you may propose assigning ONE')) {
+      if(prompt.includes('dp5-delegation-fixture')||prompt.includes('dp5-delegation-ask-fixture')){
+        const tasks=JSON.parse(prompt.split('\nTasks: ').at(-1).split('\nTeammates: ')[0]);
+        const teammates=JSON.parse(prompt.split('\nTeammates: ').at(-1));
+        out='Requesting preplanned work.\nAPIARY_DELEGATE '+JSON.stringify({taskId:tasks[0].taskId,agentId:teammates[0].id});
+        // Real agents often also ask the human to approve (Beta 1 defect D-5).
+        if(prompt.includes('dp5-delegation-ask-fixture'))out+='\n\n```apiary-status\n{"state":"needs-you","reason":"Approve the delegation?","choices":["Approve delegation","Reject delegation"]}\n```';
+      }else out='Completed my own assigned work without requesting delegation.';
     } else if (!agent.parentId && agent.kind !== 'general' && /plan-it/i.test(prompt) && !/Notes from Apiary:|^Nothing was run/m.test(prompt) && !(system || '').includes('PROJECT PLAN (')) {
       out = 'Here is the plan.\n\n```apiary-plan\n{"goal":"Launch the site","phases":[{"title":"Plan and design","goal":"Know what to build","steps":["Gather requirements","Draft the design"]},{"title":"Build","goal":"Make it work","steps":["Build the pages","Test everything"]}]}\n```';
     } else if (/progress:\d+:\d+/i.test(prompt) && !/Notes from Apiary:|^Nothing was run/m.test(prompt)) {
@@ -398,15 +430,17 @@ export const providers = {
     return r;
   },
   // A tiny real request used by "Test connection".
-  async quickCheck(agent, conn) {
+  async quickCheck(agent, conn, {timeoutMs=30000}={}) {
     const runner = providers.pick(agent);
     let text = '';
     const res = await runner.run({
       agent: { ...agent, cwd: os.tmpdir(), model: agent.model || (agent.method === 'api' ? '' : '') },
       prompt: 'Reply with the single word OK.', system: 'You are a connection test. Be brief.', history: [], conn,
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(timeoutMs), connectionTest:true,
       onText: (t) => { text += t; }, onActivity: () => {}, onLog: () => {},
     });
-    return (res.text || text || '(empty reply)').trim();
+    const reply=String(res.text || text || '').trim();
+    if(!reply) throw new Error('Provider returned an empty connection-test reply');
+    return reply;
   },
 };

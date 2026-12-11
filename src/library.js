@@ -24,15 +24,17 @@ export const LIBRARY = [
   { id: 'openwrt', name: 'OpenWrt router', type: 'router', blurb: 'Router running OpenWrt', icons: [di('openwrt'), si('openwrt')], methods: [SSH()] },
   { id: 'opnsense', name: 'OPNsense firewall', type: 'router', blurb: 'Firewall and router', icons: [di('opnsense'), si('opnsense')], methods: [TOKEN('API key and secret (official OPNsense API)', 'In System, Access, Users, edit a user and create an API key. A file downloads with the key and the secret. Paste them as key:secret.', 443), SSH('Optional: lets agents run checks on the firewall itself. Enable Secure Shell in System, Settings, Administration.')], web: { scheme: 'https', port: 443 } },
   { id: 'synology', name: 'Synology NAS', type: 'nas', blurb: 'Synology DiskStation storage', icons: [di('synology'), si('synology')], methods: [SSH('Enable SSH in Control Panel, Terminal.')] },
-  { id: 'homeassistant', name: 'Home Assistant', type: 'service', blurb: 'Smart home hub', icons: [di('home-assistant')],
-    methods: [TOKEN('Long-lived access token', 'Create it on your profile page in Home Assistant, at the bottom.', 8123)], web: { scheme: 'http', port: 8123 } },
+  { id: 'homeassistant', guide: 'home-assistant-mcp', name: 'Home Assistant', type: 'service', blurb: 'Smart home hub (Home Assistant\'s official MCP server)', icons: [di('home-assistant')],
+    // Home Assistant's own MCP server (built in since 2025.2), on the device's own address rather than a fixed one.
+    mcp: { name: 'homeassistant', path: '/api/mcp' },
+    methods: [TOKEN('Long-lived access token', 'In Home Assistant, open your profile, the Security tab, Long-lived access tokens, Create token. It is shown only once.', 8123)], web: { scheme: 'http', port: 8123 } },
   { id: 'n8n', name: 'n8n', type: 'service', blurb: 'Workflow automation', icons: [di('n8n'), si('n8n')], methods: [TOKEN('API key', 'Create it in n8n under Settings, n8n API.', 5678)], web: { scheme: 'http', port: 5678 } },
   { id: 'npm', name: 'Nginx Proxy Manager', type: 'service', blurb: 'Reverse proxy with a web page', icons: [di('nginx-proxy-manager')], methods: [{ id: 'login', label: 'Admin login (Nginx Proxy Manager has no API keys)', secret: 'login', port: 81, user: '', note: 'Its official API signs in with the admin login, so this is the only way in. Use a separate admin account for Apiary if you can.' }], web: { scheme: 'http', port: 81 } },
   { id: 'coolify', name: 'Coolify', type: 'service', blurb: 'Self-hosted app platform', icons: [di('coolify'), si('coolify')], methods: [TOKEN('API token', 'Create it in Coolify under Keys and Tokens, API tokens.', 8000)], web: { scheme: 'http', port: 8000 } },
   { id: 'windows', name: 'Windows server', type: 'server', blurb: 'Windows computer with OpenSSH Server', icons: [di('windows-11')], methods: [{ ...SSH('Windows needs the OpenSSH Server feature switched on.'), user: 'Administrator' }] },
   { id: 'kubernetes', name: 'Kubernetes', type: 'service', blurb: 'Cluster, through its API or a control-plane node', icons: [di('kubernetes'), si('kubernetes')],
     methods: [TOKEN('Service account token', 'Create a service account and paste its token. The address is the API server.', 6443), SSH('SSH into a control-plane node and use kubectl there.')], web: { scheme: 'https', port: 6443 } },
-  { id: 'unifi', name: 'UniFi controller', type: 'service', blurb: 'UniFi network: switches and access points', icons: [di('unifi')],
+  { id: 'unifi', guide: 'unifi-security-log', name: 'UniFi controller', type: 'service', blurb: 'UniFi network: switches and access points', icons: [di('unifi')],
     methods: [TOKEN('API key (official UniFi API)', 'In UniFi Network open Settings, Control Plane, Integrations and choose Create API Key. Give it only the access you want agents to have. It is shown once.', 443)], web: { scheme: 'https', port: 443 } },
   { id: 'mikrotik', name: 'MikroTik router', type: 'router', blurb: 'RouterOS router or switch', icons: [di('mikrotik'), si('mikrotik')], methods: [{ ...SSH(), user: 'admin' }] },
   { id: 'pfsense', name: 'pfSense firewall', type: 'router', blurb: 'Firewall and router', icons: [di('pfsense'), si('pfsense')], methods: [SSH('Enable Secure Shell in System, Advanced, Admin Access.')] },
@@ -43,9 +45,9 @@ export const LIBRARY = [
   { id: 'grafana', name: 'Grafana', type: 'service', blurb: 'Dashboards and graphs', icons: [di('grafana'), si('grafana')], methods: [TOKEN('Service account token', 'Create it under Administration, Service accounts.', 3000)], web: { scheme: 'http', port: 3000 } },
   { id: 'uptimekuma', name: 'Uptime Kuma', type: 'service', blurb: 'Uptime monitoring', icons: [di('uptime-kuma')], methods: [TOKEN('API key (official Uptime Kuma API)', 'In Uptime Kuma open Settings, API Keys and add a key.', 3001)], web: { scheme: 'http', port: 3001 } },
   { id: 'gitea', name: 'Gitea', type: 'service', blurb: 'Self-hosted Git', icons: [di('gitea'), si('gitea')], methods: [TOKEN('Access token', 'Create it in Settings, Applications.', 3000)], web: { scheme: 'http', port: 3000 } },
-  { id: 'cloudflare', name: 'Cloudflare', type: 'service', blurb: 'DNS, tunnels and website protection (API)', icons: [di('cloudflare'), si('cloudflare')], fixed: { address: 'api.cloudflare.com', url: 'https://api.cloudflare.com' }, mcp: { name: 'cloudflare', url: 'https://mcp.cloudflare.com/mcp' },
+  { id: 'cloudflare', guide: 'cloudflare-mcp', name: 'Cloudflare', type: 'service', blurb: 'DNS, tunnels and website protection (API)', icons: [di('cloudflare'), si('cloudflare')], fixed: { address: 'api.cloudflare.com', url: 'https://api.cloudflare.com' }, mcp: { name: 'cloudflare', url: 'https://mcp.cloudflare.com/mcp' },
     methods: [TOKEN('API token', 'Create it at dash.cloudflare.com under My Profile, API Tokens. Give it only the permissions you need, for example Zone, DNS, Edit for one zone.', 0)] },
-  { id: 'notion', name: 'Notion', type: 'service', blurb: 'Notes, pages and databases (Notion\'s official MCP server)', icons: [si('notion')], fixed: { address: 'mcp.notion.com', url: 'https://mcp.notion.com' }, mcp: { name: 'notion', url: 'https://mcp.notion.com/mcp' },
+  { id: 'notion', guide: 'notion-mcp', name: 'Notion', type: 'service', blurb: 'Notes, pages and databases (Notion\'s official MCP server)', icons: [si('notion')], fixed: { address: 'mcp.notion.com', url: 'https://mcp.notion.com' }, mcp: { name: 'notion', url: 'https://mcp.notion.com/mcp' },
     methods: [TOKEN('MCP token (official Notion MCP)', 'A Notion workspace owner creates it in the Notion developer portal with New MCP token, then pastes it here. Notion offers MCP tokens on the Business and Enterprise plans only.', 0)] },
   { id: 'hermes', name: 'Hermes Agent', type: 'server', blurb: 'Hermes Agent (Nous Research) on a computer you can SSH into', icons: [], methods: [SSH('Hermes has no official MCP server of its own, so Apiary reaches the computer it runs on over SSH. Hermes itself can use Notion and other MCP servers.')] },
   { id: 'google', name: 'Google (Drive, Gmail, Calendar)', type: 'service', blurb: 'Google Workspace through a service account', icons: [di('google-drive'), si('googledrive')], fixed: { address: 'www.googleapis.com', url: 'https://www.googleapis.com' },
@@ -54,6 +56,7 @@ export const LIBRARY = [
 ];
 
 export const byId = (id) => LIBRARY.find((e) => e.id === id);
+export const guideFor = (id) => byId(id)?.guide || '';
 // What the page needs. The icon web addresses stay on the server.
 export function view() { return LIBRARY.map(({ icons, ...e }) => ({ ...e, hasIcon: icons.length > 0 })); }
 // The icon for a device that was not made from the Library: pick by its type.

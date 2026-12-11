@@ -18,6 +18,14 @@ It uses the **Claude Code** and **Codex** logins you already have. There is noth
 
 ## Install
 
+### Managed execution developer preview (DP9)
+
+For PostgreSQL-backed tasks, independent verification, controlled delegation, durable scheduling and recurring work, use the [approved DP9 guided installer](docs/development/developer-preview-9.md#upgrade-from-dp8). The pinned installer uses a separate preview data directory and defaults to port 7790. It can configure LAN access or an existing HTTPS reverse proxy and a systemd user service. It requires local Docker PostgreSQL or an external PostgreSQL instance; the guide handles prerequisites. DP9 is approved for controlled personal testing, not production deployment.
+
+Do not use the legacy installer below to upgrade a managed preview. Back up the VM and PostgreSQL before upgrading. The preview's forward-only migrations require data restoration to downgrade. Managed execution deliberately stops on provider failure and requires explicit review before retrying; the legacy chat handover described elsewhere on this page is not an automatic retry guarantee for managed tasks. The preview's local-database offline recovery and its limitations are documented in the [DP7 recovery guide](docs/development/developer-preview-7.md).
+
+### Legacy standalone installation
+
 Linux with Node.js 20+ and git (the installer can fetch them on Debian/Ubuntu):
 
 ```bash
@@ -45,14 +53,22 @@ Then open <http://127.0.0.1:7777>. A short setup wizard finds your AI logins and
 | **Infrastructure map** | Connect your servers, test the links and see how everything fits together. |
 | **Secrets vault** | Logins live in an encrypted vault and are redacted from chat, logs and exports. |
 | **Memory** | Agents remember last night, last week and last year. |
-| **Eleven themes** | Dark, Bright, Matrix, Glass, Nord, Tokyo Night, Dracula and more. |
+| **A calm, modern look** | Bigger text, the daily pages always at the top of the menu, everything you set up once in one Settings area, line icons and gentle motion (off when your device asks for less). |
+| **Works on your phone** | A bar at the bottom with Home, Chat, Tasks and Approvals; Settings becomes a row of tabs. |
+| **Eleven themes** | Dark, Light, Matrix, Glass, Nord, Tokyo Night, Dracula and more, in Comfortable or Compact spacing. |
 
 <p align="center">
-<img src="docs/images/chat.png" alt="Chat with a team of agents" width="49%"> <img src="docs/images/map.png" alt="Infrastructure map" width="49%"><br>
-<img src="docs/images/approvals.png" alt="Approving a plan" width="49%"> <img src="docs/images/tasks.png" alt="Tasks with clickable IDs" width="49%">
+<img src="docs/images/dashboard.png" alt="The dashboard" width="49%"> <img src="docs/images/chat.png" alt="A project chat with a team of agents" width="49%"><br>
+<img src="docs/images/approvals.png" alt="Approving a plan" width="49%"> <img src="docs/images/tasks.png" alt="The tasks board" width="49%"><br>
+<img src="docs/images/map.png" alt="Infrastructure map" width="49%"> <img src="docs/images/settings.png" alt="The Settings area" width="49%">
 </p>
+<p align="center"><img src="docs/images/mobile.png" alt="Apiary on a phone" width="80%"></p>
 
-All screenshots use made-up projects and example addresses.
+All screenshots use made-up projects and example addresses. They are made with `scripts/docs-screenshots.mjs`, so they can be redone after any change.
+
+## Roadmap
+
+What just landed, what is being worked on and what comes next: see the [roadmap](docs/roadmap.md).
 
 ## Safe by default
 

@@ -6,7 +6,7 @@ export class UnblockMethods {
   // Work that was "in progress" when Apiary stopped is not really running any more. Pick it up again (twice at most),
   // and if that cannot be done say so in plain words, so a restart never leaves a task looking busy forever.
   _resumeStranded() {
-    const stranded = this.tasks.list.filter((t) => t.status === 'inprogress' && !this.tasks.children(t).some((k) => k.status !== 'done'));
+    const stranded = this.tasks.list.filter((t) => !t.postgresLink && t.status === 'inprogress' && !this.tasks.children(t).some((k) => k.status !== 'done'));
     const go = [];
     for (const t of stranded) {
       const who = t.assignee && this.agents[t.assignee.id];

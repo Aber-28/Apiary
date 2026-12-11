@@ -849,6 +849,8 @@ let orgIds;
 // ---- update check: download first, install on request ----
 {
   const { Updater, cmpVer } = await import('../src/updater.js');
+  assert.equal(cmpVer('0.106.0-beta.1', '0.106.0'), -1);
+  assert.equal(cmpVer('0.106.0-beta.10', '0.106.0-beta.2'), 1);
   assert.equal(cmpVer('0.5.0', '0.4.9'), 1); assert.equal(cmpVer('1.0.0', '0.99.9'), 1); assert.equal(cmpVer('0.4.0', '0.4.0'), 0); assert.equal(cmpVer('v0.3.1', '0.4.0'), -1);
   const gitc = (cwd, ...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd, encoding: 'utf8' });
   const rem = path.join(tmp, 'upd-remote.git'), work = path.join(tmp, 'upd-work'), app = path.join(tmp, 'upd-app');
@@ -865,7 +867,17 @@ let orgIds;
   const st = await up.check();
   assert.equal(st.state, 'ready'); assert.equal(st.latest, '0.2.0'); assert.match(st.notes, /shiny new thing/); assert.doesNotMatch(st.notes, /first/);
   assert.equal(JSON.parse(fsm.readFileSync(path.join(app, 'package.json'), 'utf8')).version, '0.1.0', 'downloading changes nothing that is running');
+  fsm.appendFileSync(path.join(app, 'CHANGELOG.md'), 'local edit');
+  await assert.rejects(() => up.install(), /local changes/);
+  assert.match(fsm.readFileSync(path.join(app, 'CHANGELOG.md'), 'utf8'), /local edit$/);
+  gitc(app, 'restore', 'CHANGELOG.md');
+  // Another process fetching a newer branch tip must not swap in a release
+  // the user never reviewed.
+  gitc(work, 'commit', '--allow-empty', '-qm', 'Unreviewed branch tip');
+  gitc(work, 'push', '-q', 'origin', 'HEAD:main');
+  gitc(app, 'fetch', '-q', 'origin', 'main');
   const r1 = await up.install(); assert.equal(r1.version, '0.2.0');
+  assert.equal(gitc(app,'rev-parse','HEAD').trim(),gitc(work,'rev-parse','HEAD~1').trim());
   assert.deepEqual(up.status.progress.steps.map((x) => x.state), ['done', 'done', 'skip', 'done', 'wait'], 'every step is recorded for the screen'); assert.ok(up.status.progress.pct >= 80 && up.status.progress.log.length >= 5);
   assert.equal(JSON.parse(fsm.readFileSync(path.join(app, 'package.json'), 'utf8')).version, '0.2.0');
   assert.equal((await new Updater({ dir: app, current: '0.2.0' }).check()).state, 'uptodate');
@@ -1754,7 +1766,7 @@ let orgIds;
     await df;
     assert.equal(engine.vault.byName('Example Denied Login'), undefined, 'nothing saved on deny');
   }
-  { // updates wait for the work in progress, hold new messages meanwhile, install by themselves once idle, and can be cancelled or forced
+  { // updates hold new messages while waiting for work to finish and require confirmation while idle
     // start from an idle team with nothing waiting: wait for background work from earlier tests to finish, then put everything back afterwards
     for (let i = 0; i < 150 && engine.busy().total > 0; i++) await new Promise((r) => setTimeout(r, 40));
     const savedStatus = Object.values(engine.agents).map((a) => [a, a.status]);
@@ -1779,7 +1791,8 @@ let orgIds;
     await tickUp();
     assert.equal(installs, 0, 'waits for the person to press Update now!'); assert.equal(engine.updateHold, true, 'new work stays on hold until then');
     assert.equal((await post('/api/update/install'))[0], 202); await tickUp();
-    assert.equal(installs, 1, 'installs when Update now! is pressed'); assert.equal(engine.updateHold, false, 'new messages are accepted again');
+    assert.equal(installs, 1, 'installs when Update now! is pressed'); assert.equal(engine.updateHold, true, 'new messages stay on hold until restart');
+    await until(()=>!engine.updateHold,4000);
     // cancel while waiting
     fake.s.state = 'ready';
     engine.ctls.set('example-run-2', new AbortController());
@@ -1788,10 +1801,11 @@ let orgIds;
     const [cs] = await post('/api/update/cancel');
     assert.equal(cs, 200); assert.equal(fake.s.queued, false); assert.equal(engine.updateHold, false, 'cancel lifts the hold');
     engine.ctls.delete('example-run-2');
-    // install now anyway
+    // Older clients cannot bypass the active-work check.
     engine.ctls.set('example-run-3', new AbortController());
     const [fs2, fb] = await post('/api/update/install', { force: true });
-    assert.equal(fs2, 202); assert.equal(fb.forced, true); assert.equal(installs, 2, 'forced install runs at once');
+    assert.equal(fs2, 202); assert.equal(fb.queued, true); assert.equal(installs, 1, 'force cannot interrupt active work');
+    await post('/api/update/cancel');
     engine.ctls.delete('example-run-3');
     usrv.close();
     for (const [a, st] of savedStatus) a.status = st;
@@ -2501,12 +2515,19 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   const proj = await eng2.createLead({ provider: 'mock', approvals: false, name: 'P', goal: 'hi', cwd: keep });
   eng2.infra.add({ name: 'A box', type: 'server' }); eng2.vault.init('correct horse battery'); eng2.vault.add('X', 'val');
   eng2.store.flush();
-  (await import('node:fs')).writeFileSync(path.join(dir2, 'token'), 'tok'); (await import('node:fs')).writeFileSync(path.join(dir2, 'auth.json'), '{"v":1}');
+  (await import('node:fs')).writeFileSync(path.join(dir2, 'token'), 'tok');
+  const accountFile=path.join(dir2,'auth.json');
+  (await import('node:fs')).writeFileSync(accountFile,'{"v":1}');
   let restarted = 0;
   const { Auth } = await import('../src/auth.js');
-  const srv2 = createServer(eng2, { restart: () => { restarted++; }, auth: new Auth(path.join(dir2, 'auth.json')) });
+  const account=new Auth(accountFile);
+  const srv2 = createServer(eng2, { restart: () => { restarted++; }, auth: account });
   await new Promise((r) => srv2.listen(0, '127.0.0.1', r));
-  const c2 = async (body) => { const r = await fetch(`http://127.0.0.1:${srv2.address().port}/api/reset`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+  let cookie='';
+  const c2 = async (body) => { const r = await fetch(`http://127.0.0.1:${srv2.address().port}/api/reset`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) }); return { status: r.status, body: await r.json() }; };
+  assert.equal((await c2({action:'start'})).status,503,'corrupt account data does not grant anonymous access');
+  await account.set('reset-operator','A disposable password for resets');
+  cookie='apiary_session='+account.cookie();
   // skipping ahead or guessing does nothing
   assert.equal((await c2({ id: 'x', answer: 'YES' })).status, 409);
   let r1 = (await c2({ action: 'start' })).body; r1 = (await c2({ id: r1.id, answer: 'YES' })).body; r1 = (await c2({ id: r1.id, answer: 'YES' })).body;
@@ -2519,12 +2540,12 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.equal(done.status, 200); assert.equal(done.body.done, true);
   await new Promise((r) => setTimeout(r, 900)); assert.equal(restarted, 1, 'it restarts afterwards');
   for (const n of ['state.json', 'vault.json', 'infra.json', 'memory.json', 'workspaces']) assert.equal(fsExists(path.join(dir2, n)), false, n + ' is gone');
-  assert.ok(fsExists(path.join(dir2, 'token')) && fsExists(path.join(dir2, 'auth.json')), 'the access token and sign-in stay');
+  assert.ok(fsExists(path.join(dir2, 'token')) && account.validCookie(cookie.split('=')[1]), 'the access token and sign-in stay');
   assert.equal(fsRead(path.join(keep, 'mine.txt'), 'utf8'), 'my own file', 'folders outside Apiary are never touched');
   // and the next start is a clean first run
   const fresh = new Engine(new Store(path.join(dir2, 'state.json'))); assert.equal(fresh.onboardingDone, false); assert.equal(Object.keys(fresh.agents).length, 0); assert.equal(fresh.infra.items.length, 0); assert.equal(fresh.vault.exists, false);
   srv2.close(); void proj;
-  const appjs = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.match(appjs, /Start factory reset/); assert.match(appjs, /pageActivity/); assert.match(appjs, /Working now/);
+  const appjs = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.match(appjs, /Start factory reset/); assert.match(appjs, /pageActivity/); assert.match(appjs, /See live activity/);
 }
 
 // ---- automatic backups and machine usage ----
@@ -2936,7 +2957,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 { const js = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
   if (!/updPoll/.test(js) || !/redraw: draw/.test(js)) throw new Error('a queued update must keep refreshing its count'); }
 { const js = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
-  if (/\['#\/activity', 'Live activity'\]/.test(js) || !/href: '#\/activity' }, 'See live activity'/.test(js)) throw new Error('Live activity lives in the Working now box, not the menu'); }
+  if (/\['#\/activity', 'Live activity'\]/.test(js) || !/href: '#\/activity' }, 'See live activity'/.test(js)) throw new Error('Live activity is linked from the Work in progress menu, not the sidebar menu'); }
 { const js = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
   if (!/Update now!/.test(js) || !/Waiting for \$\{nWait\}/.test(js) || /do not update now/.test(js)) throw new Error('the install button counts down jobs and then says Update now!'); }
 { const js = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
@@ -2949,7 +2970,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
 { const js = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(/e\.attachHandled/.test(js), 'a dropped picture is attached once'); }
 { const css = fsRead(new URL('../public/style.css', import.meta.url), 'utf8'); assert.ok(/Compact chat header on desktop/.test(css), 'the chat header is compact'); }
 { // what's new after an update
-  engine.store.data.settings.onboardingDone = true; const vers = [...fsRead(new URL('../CHANGELOG.md', import.meta.url), 'utf8').matchAll(/^## (\d+\.\d+\.\d+)/gm)].map((m) => m[1]); engine.store.data.whatsNew = { seen: vers[4] };
+  engine.store.data.settings.onboardingDone = true; const vers = [...fsRead(new URL('../CHANGELOG.md', import.meta.url), 'utf8').matchAll(/^## (\d+\.\d+\.\d+(?:-[\w.]+)?)/gm)].map((m) => m[1]); engine.store.data.whatsNew = { seen: vers[4] };
   const wn = (await call('/api/whatsnew')).body;
   assert.ok(wn.entries.length >= 2 && wn.entries.every((e) => e.items.length), 'lists every version since the last one seen');
   assert.ok(wn.entries[0].version === wn.version && wn.entries.some((e) => e.version === vers[1]), 'newest first, includes skipped versions');
@@ -3261,7 +3282,7 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   const ui3 = fsRead(new URL('../public/app.js', import.meta.url), 'utf8');
   assert.ok(ui3.indexOf("'Project name', name") < ui3.indexOf("'What should the team do?', goal"), 'the title comes before the description');
   assert.ok(ui3.includes("h('textarea', { rows: '5', placeholder: 'More detail (optional)"), 'a new task has a multi-line details box');
-  assert.ok(ui3.includes('Close the morning brief'), 'the brief has a close button');
+  assert.ok(ui3.includes('Hide the morning brief'), 'the brief has a Hide button');
 }
 
 // ---- plain-chat questions get Approve / Deny / Other buttons ----

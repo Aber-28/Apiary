@@ -2,7 +2,7 @@
 
 Passwords, tokens and keys are never stored in plain text.
 
-- Create the vault under Settings → Secrets vault and choose a passphrase. It is never stored; if you forget it the secrets cannot be recovered.
+- Create the vault under **Settings → Security → Secrets vault** and choose a passphrase. It is never stored; if you forget it the secrets cannot be recovered.
 - Add secrets: a name, an optional **username**, the secret itself (password, token or key) and a note. A token or key needs only the secret. A login needs both. You can add or change the username later. Values are encrypted with AES-256-GCM.
 - **Choose who may use it.** Under *Who may use it*, pick an agent from the drop-down, choose *Ask me each time* or *Always allowed*, and press **Add**. Agents with access are listed below, where you can change the choice or press **Remove**. An agent that is not listed has no access.
 - When an agent needs a secret you get an approval: **Allow once**, **Allow always** or **Deny**.
@@ -60,7 +60,7 @@ You do not have to assign every secret in advance. If an agent asks for a secret
 
 ## Auto-unlock
 
-The vault locks every time Apiary restarts, and updates restart it. To avoid unlocking by hand each time, open **Security > Secrets vault**, enter your passphrase under **Auto-unlock** and turn it on.
+The vault locks every time Apiary restarts, and updates restart it. To avoid unlocking by hand each time, open **Settings → Security → Secrets vault**, enter your passphrase under **Auto-unlock** and turn it on.
 
 * After a restart, Apiary opens the vault by itself using a key file that only your user can read. It lives in `~/.config/apiary/vault.key`, **outside** the Apiary folder, so an export or a backup of `~/.apiary` never includes it.
 * Your passphrase still works. If you press **Lock now**, the vault stays locked until the next restart or until you enter the passphrase.

@@ -1,5 +1,65 @@
 # Changelog
 
+## Unreleased
+
+- **Network security page.** Switch on the UniFi gateway's security log from Infrastructure, Network security, with no service settings to edit. See the last day at a glance (threats blocked and not blocked, port scans, failed admin sign-ins, blocked connections), the addresses seen most, and search the events by period, kind or address, with your own devices named. New: port-scan detection, alerts that say in plain words what happened, from where and what to do, at most one per attack and address every 15 minutes and 12 an hour. Agents working on the network get the last day from the gateway. A step-by-step guide sits on the page and on the UniFi Library card. Apiary still only reads; it never changes the gateway or firewall.
+- **"Done" needs evidence.** A task closes only when there is something to show for it: files changed, commands run, or a full written answer. Files the agent says it made must be there. Otherwise the agent is asked once, then the task is marked stuck. The task page shows the evidence.
+- **What's stuck.** A new page lists every stuck task, grouped by cause, with what was tried and the steps to fix it, plus tasks being fixed and tasks that stopped moving. `apiary why-blocked` prints the counts and causes with no content.
+- **A specialist fixes stuck work first.** When a task gets stuck for a reason that is not yours to answer, the strongest model has one go at finding the cause and fixing it before you are asked. Both new steps can be turned off under Agents, Delegation rules.
+- Personal Gmail monitoring uses owner-defined read-only searches and reports counts in ticket alerts or the morning brief.
+
+- Official backup, network, monitoring and home service checks are available from the device panel, with optional Slack, Discord and email ticket alerts.
+
+- Periodic website expiry and official service API checks turn actionable findings into health warnings and support tickets.
+
+- UniFi Gateway security logs can be received over LAN syslog, searched during troubleshooting, and surfaced through rate-limited support tickets and Telegram alerts.
+
+- **Guides on the item itself.** Cloudflare, Notion, Home Assistant, Gmail, Claude Code and Codex now show a **Guide** chip on their Library card, in the connect window, on the device and on their connection page. Hover it for a short preview with the steps; click it and the whole step-by-step guide slides in from the right, with a list of sections to jump to and copy buttons on commands. The guides ship with Apiary, so they open offline and always match the version you run.
+- **A website that is down gets a reason.** Apiary checks the whole chain: the domain registration, DNS, Cloudflare (and what its error code means, including a broken tunnel), the certificate, the reverse proxy, and the devices the site connects to and runs on, then names the first broken link. It warns two weeks before a certificate runs out and 30 days before the domain does. Why it was down is kept on the outage in the device history. New websites troubleshoot by themselves when they go down. A failed website check now says why in plain words (for example "The security certificate has expired") instead of "fetch failed".
+- **Problems that keep coming back get a real answer.** The third time the same problem happens on a device within 30 days (was the second), the deep look now ends with the **real cause** and the **steps to fix it for good**, in plain words, for example "give the VM 4 GB of memory" instead of another restart. You are told even when the restart worked, it shows in a highlighted box on the device, and the ticket stays open until you have made the change.
+- **Home Assistant through its own MCP server.** Agents can see and control your home through Home Assistant's built-in MCP server (2025.2 or newer), always after your approval, with the token from the vault. The server address follows the device's web address, so HTTPS works too. Step-by-step guide: Connect Home Assistant (MCP).
+- Library cards for MCP connections now say **Official MCP server**.
+
+## 0.106.0-beta.3
+
+A new look, and the Beta 2 acceptance follow-ups.
+
+**New look**
+- The new Apiary bee logo: on the sign-in page, at the top of the menu, in the setup guide and as the browser-tab icon.
+- Bigger, easier-to-read text by default. The previous compact look is still available under Appearance → Spacing → Compact.
+- The menu keeps Dashboard, Chat, Projects, Tasks and Approvals always at the top, with the number of approvals waiting. "What waits for what" is now called Dependencies.
+- The top bar: a wider search box, one **Server** chip for CPU, memory, disk and network (it turns amber or red only when something is running out), and a **Help** menu with the documentation, setup guide and updates.
+- "No sign-in yet" is now a strip across the top of the page instead of a box in the menu.
+- Line icons replace emoji, and the dashboard's numbers, task columns and empty pages have icons.
+- Gentle motion: pages slide in, numbers count up, menus and dialogs open smoothly. It all switches off when your device is set to reduce motion.
+- In a project, Save as template and Delete project are in a "⋯" menu, so Delete is not one slip away.
+- The morning brief can always be hidden, even before the first one.
+- The fonts now ship with Apiary, including Maltese letters, so nothing is loaded from Google.
+- After an update, browsers and proxies such as Cloudflare now always get the new page files, even when the version number did not change.
+
+**Beta 2 acceptance follow-ups**
+- Command approvals: if nobody answers within 4 minutes, the agent is told plainly that nobody answered and the command was not run, instead of "could not reach its approval queue". A request still open when the run ends is withdrawn, so it no longer stays pending on the Approvals page.
+- Setup guide: a connection shown from an earlier test says how old that result is and offers Check again, so it cannot look connected after the sign-in was removed.
+- Task review: a hint under the review notes says they are needed before Accept or Reject can be pressed.
+- New `scripts/preview-uninstall.sh` removes a developer preview (service, checkout, data and the installer's Docker database) after asking, and keeps AI sign-ins and backups.
+
+## 0.106.0-beta.2
+
+Fixes from the Beta 1 browser acceptance run on 8 December 2026.
+
+- Controlled delegation: a valid proposal is no longer thrown away when the agent also asks you to approve it. Apiary asks you for it.
+- New task form: you can put a task in a project and give it to one of that project's own agents.
+- Managed runs started from the page answer as soon as they begin and the page follows them, so a proxy timeout (Cloudflare's 100 seconds) no longer shows an error for long work.
+- Every page module is stamped with the version, so a proxy or browser that keeps old copies picks up the new ones after an update.
+- Sub-agents are labelled "(sub-agent)" in worker lists instead of "(project lead)".
+
+## 0.106.0-beta.1
+
+- Managed execution stops when its PostgreSQL lease cannot be confirmed. Reports and delegation proposals are committed with the attempt outcome.
+- Interrupted work is reconciled without replay. Operators can close a failed recurring occurrence after reviewing its effects and keep the recurrence running.
+- Updates wait for active work and apply the reviewed commit. Managed installations have an offline upgrade command with verified backup and migration checks.
+- An unreadable sign-in configuration blocks access until repaired. HTTPS preview requests must match the configured origin.
+
 ## 0.105.1
 
 - Setup guide: the question "What should your agents be called?" (comics, films, cartoons, manga, or your own titles) now comes before you create the CEO. Your CEO step then has a "Suggest names" button with clickable names taken from your choice, or you can type your own. The team's names are filled in from the same choice, and you can ask again or change any of them.

@@ -1,6 +1,6 @@
 # The setup wizard
 
-The first time you open Apiary it walks you through setup. It takes about two minutes and you can skip it and come back any time under **Settings → Setup guide**.
+The first time you open Apiary it walks you through setup. It takes about two minutes and you can skip it and come back any time under **Settings → General → Setup guide** or from the **Help** menu (the **?** at the top).
 
 ## Step 1: Connect your AI
 
@@ -47,6 +47,6 @@ A summary of what is connected, the default models, and whether Apiary starts au
 | What | Where |
 | --- | --- |
 | Connections, keys, models | **Connections** (each service has its own page) |
-| Run automatically at login | **Settings → Startup**, or `apiary service install` / `uninstall` |
+| Run automatically at login | **Settings → System → Startup**, or `apiary service install` / `uninstall` |
 | Default AI for new projects | **Setup guide** (step 2) |
-| Run the wizard again | **Settings → Setup guide** |
+| Run the wizard again | **Settings → General → Setup guide**, or **Help → Setup guide** |

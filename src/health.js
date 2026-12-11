@@ -4,6 +4,7 @@
 import { statfsSync, existsSync } from 'node:fs';
 import { damaged } from './safefile.js';
 import path from 'node:path';
+import { checkServiceHealth } from './service-health.js';
 
 const GB = (n) => (n >= 1e9 ? (n / 1e9).toFixed(n >= 1e10 ? 0 : 1) + ' GB' : Math.round(n / 1e6) + ' MB');
 const mins = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} days`; };
@@ -25,12 +26,27 @@ export class Health {
     for (const d of damaged) out.push({ id: 'damaged-' + d.file, level: d.restored ? 'warn' : 'err', title: `${d.file} could not be read`, problem: `It was damaged (often a power cut during a save). Apiary kept it as ${d.kept} in its data folder${d.restored ? ' and is using the last good copy, so recent changes may be missing' : ' and found no good copy, so it started that part empty'}.`, fix: d.restored ? 'Check that your recent work is there. If something is missing, restore a backup (Settings > Backups).' : 'Restore a backup (Settings > Backups), or send the kept file to support. Nothing was deleted.', link: '#/backups' });
     // devices on the map
     for (const it of e.infra.items) {
+      for (const id of Object.values(it.serviceHealth?.active || {})) {
+        const ticket = e.tickets.all[id];
+        if (ticket?.status === 'open' || ticket?.status === 'working') out.push({ id: 'service-health-' + id, level: 'warn', title: ticket.title, problem: ticket.description, fix: 'Review the service monitoring ticket.', link: '#/tickets/' + id });
+      }
       if (!it.status || it.status.ok) continue;
       out.push({ id: 'device-' + it.id, level: 'err', title: `${it.name} is not answering`, problem: `${it.status.detail || 'No answer'}. Last checked ${mins(now - it.status.at)} ago.`, fix: 'Check that it is powered on and on the network, then press Test on the Devices page. If it has moved, edit its address.', link: '#/infrastructure' });
+    }
+    // Last explicit provider tests are durable and do not consume quota during health checks.
+    for (const prov of ['claude','codex']) {
+      const checked=e.connections?.checks?.[prov];
+      if(!checked||checked.ok||now-checked.at>24*3600000)continue;
+      if(checked.category==='auth'&&this.authFail[prov]&&this.authFail[prov].at>=checked.at)continue;
+      const name=prov==='claude'?'Claude':'Codex';
+      const detail={auth:'Authentication failed',limit:'Usage or quota limit reported',network:'Connection failed or timed out',other:'Provider test failed'}[checked.category]||'Provider test failed';
+      out.push({id:'provider-check-'+prov,level:checked.category==='auth'?'err':'warn',title:name+' connection needs attention',problem:detail+' on the last explicit test ('+mins(now-checked.at)+' ago).',fix:'Review the selected connection and model, resolve the reported problem, then run Test connection. No automatic AI request is made by this health check.',link:'#/connections/'+prov});
     }
     // logins
     for (const [prov, f] of Object.entries(this.authFail)) {
       if (now - f.at > 24 * 3600000) continue;
+      const checked=e.connections?.checks?.[prov];
+      if(checked?.at>=f.at)continue;
       const name = prov === 'claude' ? 'Claude' : prov === 'codex' ? 'Codex' : prov;
       out.push({ id: 'login-' + prov, level: 'err', title: `The ${name} login looks expired`, problem: `The last task that used ${name} failed with a sign-in problem (${mins(now - f.at)} ago).`, fix: `Sign in to ${name} again on this computer (open a terminal and run ${prov === 'codex' ? 'codex login' : 'claude'} then /login), then press Test connection on the Connections page.`, link: '#/connections' });
     }
@@ -54,6 +70,7 @@ export class Health {
     this.running = true;
     try {
       if (probe) await Promise.all(this.engine.infra.items.filter((i) => i.address || i.url).map((i) => this.engine.infra.test(i.id).catch(() => {})));
+      if (probe) await checkServiceHealth(this.engine);
       if (probe) await this.engine.connections.view('github').catch(() => {});
       const items = this.evaluate().filter((i) => !(i.level === 'info' && this.isSnoozed(i.id)));
       const level = items.reduce((m, i) => (LEVEL[i.level] > LEVEL[m] ? i.level : m), 'ok');
@@ -62,7 +79,7 @@ export class Health {
       this.state = { at: Date.now(), items, level };
       if (probe) this.engine.emit('event', { type: 'infra' });
       this.engine.emit('event', { type: 'health', level, count: this.count });
-      for (const i of fresh) if (i.level !== 'info') this.engine.emit('health-new', i);
+      for (const i of fresh) if (i.level !== 'info' && !i.id.startsWith('service-health-')) this.engine.emit('health-new', i);
       return this.state;
     } finally { this.running = false; }
   }

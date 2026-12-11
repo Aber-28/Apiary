@@ -1,6 +1,6 @@
 # Run it as a service
 
-The easiest way: answer **Yes** in the [setup wizard](setup-wizard.md), turn it on under **Settings → Startup**, or run:
+The easiest way: answer **Yes** in the [setup wizard](setup-wizard.md), turn it on under **Settings → System → Startup**, or run:
 
 ```bash
 apiary service install          # add --lan to also allow other devices

@@ -29,9 +29,27 @@ export class Auth {
     this.file = file; this.fails = new Map(); this._mtime = 0; this.data = null; this._load();
   }
   _load() {
-    try { const st = statSync(this.file); if (st.mtimeMs === this._mtime && this.data) return; this._mtime = st.mtimeMs; this.data = JSON.parse(readFileSync(this.file, 'utf8')); }
-    catch { this.data = null; this._mtime = 0; }
+    try {
+      const st = statSync(this.file);
+      if (st.mtimeMs === this._mtime && this.data) return;
+      const data = JSON.parse(readFileSync(this.file, 'utf8'));
+      const empty = data && !Array.isArray(data) && typeof data === 'object' && Object.keys(data).length === 0;
+      if (!empty && !(data?.v === 1 && typeof data.username === 'string' && data.username
+        && typeof data.salt === 'string' && Buffer.from(data.salt, 'base64').length === 16
+        && typeof data.hash === 'string' && Buffer.from(data.hash, 'base64').length === 32
+        && typeof data.secret === 'string' && Buffer.from(data.secret, 'base64').length === 32)) {
+        throw new Error('Invalid account file');
+      }
+      this.data = data;
+      this._mtime = st.mtimeMs;
+      this._unavailable = false;
+    } catch (error) {
+      this.data = null;
+      this._mtime = 0;
+      this._unavailable = error.code !== 'ENOENT';
+    }
   }
+  get unavailable() { this._load(); return this._unavailable; }
   // Changes made from the command line while Apiary runs are picked up here.
   get exists() { this._load(); return !!this.data?.hash; }
   get username() { this._load(); return this.data?.username || ''; }
@@ -40,6 +58,7 @@ export class Auth {
     const tmp = this.file + '.tmp'; writeFileSync(tmp, JSON.stringify(this.data), { mode: 0o600 }); renameSync(tmp, this.file);
     try { chmodSync(this.file, 0o600); } catch { /* best effort */ }
     this._mtime = statSync(this.file).mtimeMs;
+    this._unavailable = false;
   }
 
   async set(username, password) {
@@ -89,6 +108,13 @@ export class Auth {
   }
   async verify(password) { this._load(); if (!this.exists) return false; return this._ok(this.data.username, password); }
 
+  // Single-owner containment: logout invalidates all signed browser sessions.
+  revokeSessions(value) {
+    if (!this.validCookie(value)) return false;
+    this.data.secret = randomBytes(32).toString('base64');
+    this._save();
+    return true;
+  }
   cookie() {
     this._load();
     const exp = Date.now() + DAYS * 864e5, mac = createHmac('sha256', Buffer.from(this.data.secret, 'base64')).update(`${this.data.username}.${exp}`).digest('base64url');
@@ -97,7 +123,8 @@ export class Auth {
   validCookie(value) {
     this._load();
     if (!this.data?.secret || typeof value !== 'string') return false;
-    const [exp, mac] = value.split('.');
+    const [exp, mac, ...rest] = value.split('.');
+    if (rest.length || !/^[A-Za-z0-9_-]{43}$/.test(mac || '')) return false;
     if (!/^\d{10,16}$/.test(exp || '') || Number(exp) < Date.now() || !mac) return false;
     const want = createHmac('sha256', Buffer.from(this.data.secret, 'base64')).update(`${this.data.username}.${exp}`).digest('base64url');
     return mac.length === want.length && timingSafeEqual(Buffer.from(mac), Buffer.from(want));

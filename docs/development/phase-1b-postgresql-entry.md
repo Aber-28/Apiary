@@ -1,0 +1,8 @@
+# Phase 1B PostgreSQL foundation entry
+Approved ADR: phase-0-architecture-roadmap.md. No production persistence switch authorized by this document.
+Current gate: corrected credential/session CI and containment regression tests pending. Do not introduce production DB dependency until green baseline.
+Spike: isolated PostgreSQL 16 and 17 CI services; Node 20/22; pg driver with locked dependencies; versioned SQL migration ledger with checksum and advisory lock; separate migration and application roles. Test local and external TLS connections, explicit connection failure, rollback, concurrent migration, non-bypass tenant role and transaction-local tenant context. No real credentials in repository.
+First vertical slice: organisations, principals, projects, tasks, attempts, evidence and claims; composite tenant keys and foreign keys, unique claim generation, transactional task transitions. Add outbox after claim tests. Keep legacy Store unchanged until import rehearsal.
+Migration: quiesce writes, backup and checksum legacy state, dry-run mapping including unknown fields and orphan references, import in transaction, reconcile counts/IDs, test restore, switch explicitly, retain original. Never silently initialize empty state when expected data is unavailable. Rollback after new writes requires reconciliation.
+Installer: preserve single command; default local PostgreSQL, optional external connection with TLS and protected secret file; do not remove external DB during uninstall.
+Open gates: actual PostgreSQL execution, dependency lock, schema review, threat-model negative tests, provider compatibility and migration/restore rehearsal. This is preparation only, not a completed database implementation.

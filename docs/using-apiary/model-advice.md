@@ -23,7 +23,7 @@ Each suggestion is a normal request under **Approvals**, with one click to accep
 
 ### Automatic mode (off by default)
 
-Under **Settings, Appearance, Model suggestions** you can let Apiary make these changes **without asking**. When you turn it on you are shown a clear warning and must confirm:
+Under **Settings → General → Agent behaviour → Model suggestions** you can let Apiary make these changes **without asking**. When you turn it on you are shown a clear warning and must confirm:
 
 * Apiary may use a **more capable model without asking**, which uses **more tokens**.
 * It may also move an agent to a **cheaper** model when the work is easy, so there is **no guarantee an agent keeps using the same model**.
@@ -32,7 +32,7 @@ Every automatic change is written in the agent's chat (including that it can use
 
 ## Best AI for each role (one click for the whole team)
 
-Under **Settings, Appearance, Best AI for each role**, press **Review the team**. Apiary looks at every agent's job and shows what it would change:
+Under **Settings → General → Agent behaviour → Best AI for each role**, press **Review the team**. Apiary looks at every agent's job and shows what it would change:
 
 * **Which AI.** Hands-on code and infrastructure work (engineering, data, networking) goes to **Codex**. Planning, writing, research, legal, finance, security, leading and everything else goes to **Claude**. If only one of them is connected, agents stay on that one and only the model is chosen.
 * **Which model.** The most capable model for high-stakes work, a balanced one for everyday work, a fast and cheap one for routine work (see above).

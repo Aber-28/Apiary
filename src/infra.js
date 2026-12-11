@@ -63,6 +63,7 @@ export class Infra {
     const o = this._fields(b);
     if (this.byName(o.name)) throw err(409, `You already have "${o.name}"`);
     const it = { id: randomUUID().slice(0, 8), address: '', port: 0, url: '', notes: '', secret: '', location: '', os: '', parentId: '', links: [], ...o, state: proposed ? 'proposed' : 'confirmed', createdAt: Date.now() };
+    if (it.type === 'website' && it.autoTrouble === undefined) it.autoTrouble = true;   // a website that goes down is looked into straight away
     if (proposed) { it.by = clean(by, 60); it.why = clean(b.why, 300); it.question = clean(b.question, 300); }
     this.items.push(it); this._save(); return it;
   }
@@ -127,7 +128,7 @@ export class Infra {
         await new Promise((res, rej) => { const s = net.connect({ host: it.address, port, timeout: 5000 }); s.once('connect', () => { s.destroy(); res(); }); s.once('timeout', () => { s.destroy(); rej(new Error('No answer (timed out)')); }); s.once('error', rej); });
         ok = true; detail = `Port ${port} is open`;
       } else throw new Error('Add an address or a web address first');
-    } catch (e) { detail = e.cause?.code === 'ENOTFOUND' || e.code === 'ENOTFOUND' ? 'The name could not be found' : e.cause?.code === 'ECONNREFUSED' || e.code === 'ECONNREFUSED' ? 'Connection refused' : e.message; }
+    } catch (e) { detail = explainFetch(e); }
     const prev = it.status, at = Date.now();
     it.status = { ok, detail, at, ms: at - t0, since: prev && prev.ok === ok && prev.since ? prev.since : at };
     this.record(it, notify ? prev?.ok : undefined); this._save();
@@ -155,9 +156,17 @@ export class Infra {
 
 // What the history says, for the page: each outage (start, end, how long, why), and for each of the last `days` days how
 // much of the time it was working. Days before Apiary started watching the device have no figure (null).
+// A failed request in plain words: the cause code is what matters ("fetch failed" says nothing).
+export function explainFetch(e) {
+  const c = e.cause?.code || e.code || '';
+  const W = { ENOTFOUND: 'The name could not be found', ECONNREFUSED: 'Connection refused', ETIMEDOUT: 'No answer (timed out)', ECONNRESET: 'The connection was cut off', EHOSTUNREACH: 'The address cannot be reached', CERT_HAS_EXPIRED: 'The security certificate has expired', ERR_TLS_CERT_ALTNAME_INVALID: 'The security certificate is for another name', DEPTH_ZERO_SELF_SIGNED_CERT: 'The security certificate is self-signed', SELF_SIGNED_CERT_IN_CHAIN: 'The security certificate is not trusted', UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'The security certificate cannot be verified' };
+  if (W[c]) return W[c];
+  if (e.name === 'TimeoutError' || e.name === 'AbortError') return 'No answer within 8 seconds';
+  return c ? `${e.message} (${c})` : e.message;
+}
 export function historyView(it, now = Date.now(), days = 14) {
   const h = it.history || [], outages = [];
-  for (let i = 0; i < h.length; i++) if (!h[i].ok) { const end = h.slice(i + 1).find((x) => x.ok); outages.push({ from: h[i].at, to: end ? end.at : null, ms: (end ? end.at : now) - h[i].at, why: h[i].d || '' }); }
+  for (let i = 0; i < h.length; i++) if (!h[i].ok) { const end = h.slice(i + 1).find((x) => x.ok); outages.push({ from: h[i].at, to: end ? end.at : null, ms: (end ? end.at : now) - h[i].at, why: h[i].cause || h[i].d || '', test: h[i].cause ? h[i].d || '' : '' }); }
   const start0 = new Date(now); start0.setHours(0, 0, 0, 0);
   const first = h[0]?.at;
   const upAt = (t) => { let ok = null; for (const x of h) { if (x.at > t) break; ok = x.ok; } return ok; };

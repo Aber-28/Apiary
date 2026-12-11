@@ -2,17 +2,29 @@
 // These are Engine methods (they use `this` the same way); engine.js adds them to the Engine with useMethods().
 import { UP_MS, gatherFacts, basicAdvice, parseFix, stripFix, isSafeFix, triedFromFacts, parseReport, SYSTEM as TROUBLE_SYSTEM } from '../troubleshoot.js';
 import { sshRun } from '../discovery.js';
+import { dependencyChain } from '../webchain.js';
 import { suggestModel } from '../models.js';
 import { envName } from '../vault.js';
 
 const httpErr = (status, message) => Object.assign(new Error(message), { status });
+
+// The message for a problem that keeps coming back: how often, what only helped for a while, the real cause, and the lasting fix.
+export function rootCauseText(it, r, lead = false) {
+  const rc = r.recurring || {}, fix = r.permanentFix || rc.fix || [], cause = r.rootCause || rc.cause || '';
+  return [
+    lead && rc.count ? `${it.name} has had this problem ${rc.count} times in ${rc.days} days.${rc.quick?.length ? ` Each time it was only patched (${rc.quick.join('; ')}), which helps for a while.` : ' Restarting only helps for a while.'}` : 'Root cause:',
+    cause ? `Real cause: ${cause}` : '',
+    fix.length ? `To fix it for good:\n${fix.map((x, i) => `${i + 1}. ${x}`).join('\n')}` : '',
+    lead ? 'The ticket stays open until you have made the change and closed it.' : '',
+  ].filter(Boolean).join('\n\n');
+}
 
 export class SupportMethods {
   // ---- troubleshooting a device that is down ----
   // One "case" per outage. You approve repairs once for the case; it closes after the device has been back up for 15 minutes.
   _sshTarget(it) {
     if (!this.vault.unlocked) return null;
-    for (const x of [it, it.parentId && this.infra.get(it.parentId)]) {
+    for (const x of [it, it.parentId && this.infra.get(it.parentId), ...dependencyChain(this.infra, it).map((d) => this.infra.get(d.id))]) {
       if (!x?.secret) continue;
       const sec = this.vault.byName(x.secret), meta = sec && this.vault.list().find((m) => m.id === sec.id);
       if (meta?.type === 'ssh') { const EV = envName(sec.name); return { item: x, name: sec.name, env: { [EV]: this.vault.value(sec.id), [`${EV}_USER`]: this.vault.user(sec.id), [`${EV}_HOST`]: meta.host || x.address, [`${EV}_PORT`]: String(meta.port || 22), [`${EV}_AUTH`]: meta.auth || 'password' } }; }
@@ -59,13 +71,16 @@ export class SupportMethods {
     if (r.ai && !L.ai) { post(`Findings: ${r.ai}`); L.ai = true; }
     if (r.needYou?.length && !L.need) { post(`Needs you:\n${r.needYou.map((x, i) => `${i + 1}. ${x}`).join('\n')}`); L.need = true; }
     if (r.outcome && !L.outcome) { post(`Result: ${r.outcome}`); L.outcome = true; }
+    if ((r.rootCause || r.permanentFix?.length) && !L.root) { post(rootCauseText(it, r), 'note'); L.root = true; }
   }
   // Solved: the ticket is resolved and what worked is kept on it, so the same problem next time starts from the answer.
-  _ticketResolve(it, how) {
+  _ticketResolve(it, how, { keepOpen = false } = {}) {
     const t = it.trouble, tk = t?.ticketId && this.tickets.all[t.ticketId]; if (!tk || tk.status === 'resolved' || tk.status === 'closed') return;
+    if (tk.awaitingFix && !keepOpen) return;   // the root cause still waits for the person, so being back up again is not solved
     this._ticketSync(it);
     const r = t.report || {}, ran = (t.log || []).filter((l) => l.code === 0 && l.cmd).map((l) => l.cmd);
     tk.reference = { deviceId: it.id, deviceName: it.name, type: it.type, kind: t.kind || r.basic?.kind || 'other', symptom: String(r.basic?.summary || tk.title).slice(0, 300), found: String(r.ai || '').slice(0, 800), how: String(how).slice(0, 300), commands: ran.slice(0, 8), on: t.fixOn || 'device', deep: !!t.deep, at: Date.now() };
+    if (keepOpen) { tk.awaitingFix = true; this.tickets.setStatus(tk.id, 'open'); return; }
     this.tickets.comment(tk.id, 'Troubleshooter', this.vault.redact(`Solved. ${how}${ran.length ? ` What worked: ${ran.join('; ')}.` : ''} Kept as reference, so if this happens again the fix is tried first.`), 'note');
     this.tickets.setStatus(tk.id, 'resolved');
     this.emit('ticket', { ticket: tk, kind: 'solved', text: how, by: 'Troubleshooter' });
@@ -135,9 +150,19 @@ export class SupportMethods {
   }
   // The case run is over: log the rest, then resolve the ticket when the device is back, or leave it open for you with what is needed.
   _troubleClose(it) {
-    const t = it.trouble; if (!t?.ticketId) return;
+    const t = it.trouble; if (!t) return;
+    const why = t.report?.rootCause || t.report?.basic?.summary;   // the reason goes on the outage, so the history says why it was down
+    if (why && !t.healthy) { const last = [...(it.history || [])].reverse().find((x) => !x.ok); if (last) last.cause = this.vault.redact(String(why)).slice(0, 300); }
+    if (!t.ticketId) return;
     this._ticketSync(it);
     const tk = this.tickets.all[t.ticketId]; if (!tk) return;
+    const rc = t.report?.recurring;
+    if (rc && (rc.cause || rc.fix?.length)) {
+      if (it.status?.ok) this._ticketResolve(it, t.report?.outcome || `${it.name} is reachable again for now.`, { keepOpen: true });
+      else { tk.awaitingFix = true; if (tk.status === 'working') this.tickets.setStatus(tk.id, 'open'); }
+      this.emit('ticket', { ticket: tk, kind: 'needs-you', text: rootCauseText(it, t.report, true), by: t.report.by || 'Troubleshooter' });
+      return;
+    }
     if (it.status?.ok) this._ticketResolve(it, t.report?.outcome || t.report?.basic?.summary || `${it.name} is reachable again.`);
     else {
       if (tk.status === 'working') this.tickets.setStatus(tk.id, 'open');
@@ -191,6 +216,9 @@ export class SupportMethods {
   async _troubleRun(it) {
     const t = it.trouble, red = (x) => this.vault.redact(String(x));
     const facts = await gatherFacts(this.infra, it, this.troubleProbe || {});
+    if (this.unifiLog && it.lib === 'unifi') {
+      facts.unifiSecurityEvents = this.unifiLog.search({ from: Date.now() - 3600000, limit: 20 });
+    }
     const report = t.report = { at: Date.now(), basic: basicAdvice(facts), ai: '', manual: [], tried: triedFromFacts(facts), couldnt: [], needYou: [] };
     t.kind = report.basic.kind;   // kept: later steps rewrite the summary
     this.infra._save(); this.emit('event', { type: 'infra' });
@@ -253,7 +281,7 @@ export class SupportMethods {
         let deepBrief = '', prevModel = who.agent.model, strong = '';
         if (deep) {
           strong = suggestModel({ provider: who.agent.provider, complexity: 'heavy', models: this._modelList(who.agent.provider) }).model || '';
-          deepBrief = `RECURRING PROBLEM. This is the ${rec.count + 1}${['st', 'nd', 'rd'][rec.count] || 'th'} time in ${rec.days} days that this happened on this device (earlier tickets: ${rec.nums.join(', ')}). Each time it was only treated with: ${rec.how.join('; ') || 'a quick fix'}${rec.commands.length ? ` (commands: ${rec.commands.join('; ')})` : ''}. That treats the symptom and the problem returns. Do NOT offer the same restart or quick fix as your answer. Find the ROOT CAUSE: read the logs around the time of each outage and what happened just before it, look at trends (memory, disk, CPU, temperature, connections), scheduled jobs, updates, expired certificates or leases, and the devices it depends on. In FOUND, state the cause with the evidence you saw, and what would stop it from happening again. If the permanent fix needs a change you cannot make with a read-only check, put exact steps under YOU NEED TO.\n\n`;
+          deepBrief = `RECURRING PROBLEM. This is the ${rec.count + 1}${['st', 'nd', 'rd'][rec.count] || 'th'} time in ${rec.days} days that this happened on this device (earlier tickets: ${rec.nums.join(', ')}). Each time it was only treated with: ${rec.how.join('; ') || 'a quick fix'}${rec.commands.length ? ` (commands: ${rec.commands.join('; ')})` : ''}. That treats the symptom and the problem returns. Do NOT offer the same restart or quick fix as your answer. Find the ROOT CAUSE: read the logs around the time of each outage and what happened just before it, look at trends (memory, disk, CPU, temperature, connections), scheduled jobs, updates, expired certificates or leases, and the devices it depends on. In FOUND, state the cause with the evidence you saw. Then add two more sections for the person, in plain everyday words:\nROOT CAUSE: one or two sentences on why this keeps happening (for example: the VM runs out of memory every few days because it has 2 GB and its services need about 3 GB).\nPERMANENT FIX: numbered steps that stop it for good (for example: give the VM 4 GB of memory in Proxmox, then restart it once). Never a restart or another quick fix as the permanent fix. If you are not sure of the cause, say what to measure next and for how long.\nIf the permanent fix needs a change you cannot make with a read-only check, it goes under PERMANENT FIX for the person to do or approve.\n\n`;
           report.deepModel = strong || '(its usual model)'; this.infra._save();
           try { this.tickets.comment(t.ticketId, 'Apiary', `Digging deeper: ${who.agent.name} is investigating with ${strong || 'its usual model'} for the root cause.`, 'note'); } catch { /* record only */ }
         }
@@ -264,12 +292,13 @@ export class SupportMethods {
         text = await this._oneShot(TROUBLE_SYSTEM, `${facts2}\n\nExplain what is probably wrong and what to check.`);
       }
       const pr = parseReport(stripFix(text));
-      if (pr) { report.tried.push(...pr.tried.map(red)); report.couldnt.push(...pr.couldnt.map(red)); report.needYou = pr.needYou.map(red); report.ai = red(pr.found); report.structured = true; } else report.ai = red(stripFix(text));
+      if (pr) { report.tried.push(...pr.tried.map(red)); report.couldnt.push(...pr.couldnt.map(red)); report.needYou = pr.needYou.map(red); report.ai = red(pr.found); report.structured = true; if (pr.rootCause) report.rootCause = red(pr.rootCause); if (pr.permanentFix?.length) report.permanentFix = pr.permanentFix.map(red); } else report.ai = red(stripFix(text));
       fix = parseFix(text);
     } catch (e) { report.aiNote = 'No agent could investigate, so this is the built-in analysis only.'; }
     this.infra._save(); this.emit('event', { type: 'infra' });
     this.infra._save(); this.emit('event', { type: 'infra' }); sync();
     if (deep && fix) { fix.commands = (fix.commands || []).filter((c) => !rec.commands.includes(c)); if (!fix.commands.length) fix = null; }   // not the same quick fix again
+    if (deep) report.recurring = { count: rec.count + 1, days: rec.days, tickets: rec.nums, quick: rec.how, cause: report.rootCause || '', fix: report.permanentFix || [] };
     if (!fix) return finish();
     await tryFix(fix); sync();
     return finish();

@@ -14,6 +14,38 @@ export class Tasks {
   get list() { return Object.values(this.all).sort((a, b) => b.updatedAt - a.updatedAt); }
   get(id) { const t = this.all[id]; if (!t) throw err(404, 'No such task'); return t; }
 
+  assertLegacy(id) {
+    const t=this.get(id);
+    if(t.postgresLink) throw err(409,'This task is managed by PostgreSQL. Open its PostgreSQL execution and review page.');
+    if(this.hasManagedDescendant(t))throw err(409,'This parent has managed subtasks. Activate the parent in PostgreSQL before executing or editing it.');
+    return t;
+  }
+  hasManagedDescendant(t) {
+    const pending=this.children(t),seen=new Set([t.id]);
+    while(pending.length){const child=pending.pop();if(seen.has(child.id))continue;seen.add(child.id);if(child.postgresLink)return true;pending.push(...this.children(child));}
+    return false;
+  }
+  // Internal projection only. Never invoke legacy completion or unblock callbacks.
+  projectPostgres(id,state) {
+    const t=this.get(id);
+    if(!t.postgresLink||state?.task?.id!==t.postgresLink.taskId) throw err(409,'PostgreSQL task identity mismatch');
+    const pg=state.task.status;
+    const status={todo:'todo',running:'inprogress',blocked:'blocked',done:'done',failed:'blocked'}[pg];
+    if(!status)throw err(503,'Unknown PostgreSQL task status');
+    if(pg==='done'&&!state.verifications?.some(v=>v.accepted&&v.attempt_id===state.attempts?.[0]?.id))throw err(503,'Verified completion missing');
+    const waiting=(state.dependencies||[]).filter(d=>d.status!=='done').length;
+    if(t.postgresStatus===pg&&t.status===status&&t.postgresWaiting===waiting)return t;
+    t.postgresWaiting=waiting;
+    const now=Date.now();
+    t.postgresStatus=pg;t.status=status;t.updatedAt=now;
+    t.log.push({at:now,text:'PostgreSQL execution status: '+pg});t.log=t.log.slice(-40);
+    delete t.plain;
+    if(pg==='done'){t.doneAt=now;t.closedBy='Independent reviewer';t.closure='Verified in PostgreSQL.';}
+    else {delete t.doneAt;delete t.closedBy;delete t.closure;}
+    this.store.flush();
+    return t;
+  }
+
   // Every task gets a code that is never reused, even after a task is deleted: T-0001, T-0002, ...
   _nextCode() { const n = (this.store.data.taskSeq = (this.store.data.taskSeq || 0) + 1); return { num: n, code: `T-${String(n).padStart(4, '0')}` }; }
   // Tasks made before codes existed get one, oldest first.
@@ -37,6 +69,7 @@ export class Tasks {
     if (!STATUSES.includes(status)) throw err(400, 'Unknown status');
     const now = Date.now();
     const par = parent ? this.all[parent] : null;
+    if(par?.postgresLink)throw err(409,'Cannot add a legacy subtask to a PostgreSQL task');
     const t = { id: randomUUID().slice(0, 8), ...this._nextCode(), parent: par ? par.id : null, title, notes: clean(notes, 4000), images, status, labels: this._labels(labels), assignee, project, source, ref, createdAt: now, updatedAt: now, log: [{ at: now, text: `Created as ${STATUS_LABELS[status]}` }] };
     while (Object.values(this.all).some((x) => x.id === t.id)) t.id = randomUUID().slice(0, 8);
     this.all[t.id] = t;
@@ -44,10 +77,34 @@ export class Tasks {
     this.store.save();
     return t;
   }
+  // Trusted recurrence bridge: stage the complete protected local record in
+  // one synchronous flush before the database publishes a runnable intent.
+  stageRecurrence(template,occurrence) {
+    const id='rec-'+occurrence.id,existing=this.all[id];
+    if(existing){
+      if(existing.recurrenceOccurrence?.id!==occurrence.id||existing.recurrenceOccurrence?.recurrenceId!==occurrence.recurrence_id||existing.postgresLink?.taskId!==occurrence.id||existing.postgresLink?.organisationId!==template.postgresLink.organisationId||existing.postgresLink?.projectId!==template.postgresLink.projectId)
+        throw err(409,'Recurring task identity conflict');
+      this.store.flush();
+      return existing;
+    }
+    const now=Date.now();
+    const t={id,...this._nextCode(),parent:null,title:template.title,notes:template.notes||'',images:[],status:'todo',labels:[...(template.labels||[])],assignee:null,project:template.project||null,source:'recurrence',ref:template.id,createdAt:now,updatedAt:now,log:[{at:now,text:'Reserved recurring occurrence; awaiting database publication'}],
+      postgresLink:{...template.postgresLink,taskId:occurrence.id},postgresStatus:'pending',postgresNamespace:template.postgresNamespace,postgresProjectKey:template.postgresProjectKey||null,postgresProjectName:template.postgresProjectName,postgresPrerequisites:[],postgresSnapshot:template.postgresSnapshot,
+      recurrenceOccurrence:{id:occurrence.id,recurrenceId:occurrence.recurrence_id,templateId:template.id,dueAt:new Date(occurrence.due_at).toISOString()}};
+    this.all[id]=t;
+    this.store.flush();
+    return t;
+  }
+  discardCancelledRecurrence(t) {
+    // Only the trusted dispatcher calls this after PostgreSQL confirms an
+    // unpublished reservation was cancelled; never delete a linked task.
+    if(t?.postgresStatus==='pending'&&t.recurrenceOccurrence&&this.all[t.id]===t){delete this.all[t.id];this.store.flush();return true;}
+    return false;
+  }
   _labels(l) { return [...new Set((Array.isArray(l) ? l : String(l || '').split(',')).map((x) => clean(x, 24).toLowerCase()).filter(Boolean))].slice(0, 8); }
 
   update(id, patch = {}, who = 'you') {
-    const t = this.get(id), now = Date.now();
+    const t = this.assertLegacy(id), now = Date.now();
     if (patch.title !== undefined) { const v = clean(patch.title, 140); if (!v) throw err(400, 'Give the task a title'); t.title = v; }
     if (patch.notes !== undefined) t.notes = clean(patch.notes, 4000);
     if (patch.images !== undefined) t.images = patch.images;
@@ -64,13 +121,13 @@ export class Tasks {
         const par = t.parent && this.all[t.parent];
         if (par) { par.log.push({ at: now, text: `${t.code} was closed by ${by}. Continuing with ${par.code}.` }); par.updatedAt = now; }
       } else { delete t.doneAt; delete t.closedBy; delete t.closure; }
-      if (t.status === 'blocked') { delete t.plain; patch._nowBlocked = true; } else delete t.plain;
+      if (t.status === 'blocked') { delete t.plain; t.reason = patch.reason ? clean(patch.reason, 200) : ''; patch._nowBlocked = true; } else delete t.plain;   // the reason is kept, so later notes in the history do not hide it
     }
     t.log = t.log.slice(-40); t.updatedAt = now; this.store.save();
     if (patch._nowBlocked) { try { this.onBlocked?.(t); } catch { /* helping is best effort */ } }
     return t;
   }
-  remove(id) { this.get(id); delete this.all[id]; for (const x of Object.values(this.all)) if (x.blockedBy?.includes(id)) x.blockedBy = x.blockedBy.filter((i) => i !== id); this.store.save(); }
+  remove(id) { this.assertLegacy(id); delete this.all[id]; for (const x of Object.values(this.all)) if (x.blockedBy?.includes(id)) x.blockedBy = x.blockedBy.filter((i) => i !== id); this.store.save(); }
   // ----- dependencies: "T-0007 cannot continue until T-0004 is done" -----
   // Who a task waits for: the tasks it is blocked by, plus its own unfinished subtasks (a task cannot finish before its parts).
   waitsFor(t) { return [...new Set([...(t.blockedBy || []).filter((i) => this.all[i]), ...this.children(t).map((k) => k.id)])]; }
@@ -107,6 +164,6 @@ export class Tasks {
   }
   // Used by the engine when work starts, finishes or gets stuck.
   byRef(ref) { return this.list.find((t) => t.ref === ref); }
-  view(t, agents = {}) { const par = t.parent && this.all[t.parent], kids = this.children(t); const brief = (x) => ({ id: x.id, code: x.code, title: x.title, status: x.status, assignee: x.assignee?.name || '' }); return { ...t, dependsOn: (t.blockedBy || []).map((i) => this.all[i]).filter(Boolean).map(brief), blocks: Object.values(this.all).filter((x) => (x.blockedBy || []).includes(t.id)).map(brief), parentCode: par?.code || '', subtasks: kids.map((k) => ({ id: k.id, code: k.code, title: k.title, status: k.status, assignee: k.assignee?.name || '' })), waitingFor: kids.filter((k) => k.status !== 'done').map((k) => k.code) }; }
+  view(t, agents = {}) { const par = t.parent && this.all[t.parent], kids = this.children(t); const brief = (x) => ({ id: x.id, code: x.code, title: x.title, status: x.status, assignee: x.assignee?.name || '' }); return { ...t, postgresDescendants:this.hasManagedDescendant(t), dependsOn: (t.blockedBy || []).map((i) => this.all[i]).filter(Boolean).map(brief), blocks: Object.values(this.all).filter((x) => (x.blockedBy || []).includes(t.id)).map(brief), parentCode: par?.code || '', subtasks: kids.map((k) => ({ id: k.id, code: k.code, title: k.title, status: k.status, assignee: k.assignee?.name || '' })), waitingFor: kids.filter((k) => k.status !== 'done').map((k) => k.code) }; }
   counts() { const c = Object.fromEntries(STATUSES.map((s) => [s, 0])); for (const t of Object.values(this.all)) c[t.status]++; return c; }
 }

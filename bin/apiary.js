@@ -18,6 +18,7 @@ Usage:
                                      Choose how a service is reached. For api/token, pipe the key in:
                                        echo "$ANTHROPIC_API_KEY" | apiary connect claude --method api
   apiary attach <agent-name>         Follow an agent's terminal log (read-only)
+  apiary why-blocked                 How many tasks are stuck and why (counts and causes only, no content)
   apiary uninstall [--dry-run] [--yes] [--tools=auto|all|none] [--keep-data]
                                      Remove Apiary and everything it created on this computer. Shows the list
                                      and asks first. --dry-run only shows it (see the Uninstall docs page)
@@ -34,9 +35,8 @@ import path from 'node:path';
 async function hiddenLine(prompt) {
   const { stdin, stderr } = process;
   if (!stdin.isTTY) { let d = ''; for await (const c of stdin) d += c; return d.replace(/\r?\n$/, ''); }
-  stderr.write(prompt);
   return new Promise((resolve) => {
-    let v = ''; stdin.setRawMode(true); stdin.resume(); stdin.setEncoding('utf8');
+    let v = ''; stdin.setRawMode(true); stdin.setEncoding('utf8');
     const on = (ch) => {
       for (const c of ch) {
         if (c === '\r' || c === '\n' || c === '\u0004') { stdin.setRawMode(false); stdin.pause(); stdin.off('data', on); stderr.write('\n'); return resolve(v); }
@@ -45,6 +45,8 @@ async function hiddenLine(prompt) {
       }
     };
     stdin.on('data', on);
+    stderr.write(prompt);
+    stdin.resume();
   });
 }
 // One token, created on first use and kept (private file) so the link stays the same between restarts.
@@ -113,6 +115,9 @@ try {
     const t = process.env.APIARY_TOKEN || lanToken();
     console.log(`Access token: ${t}`);
     for (const u of lanLinks(t, true)) console.log(u);
+  } else if (cmd === 'why-blocked') {
+    // Counts and causes only: no task titles or content, so it can be shared to improve Apiary.
+    console.log((await api('/api/stuck/summary')).text);
   } else if (cmd === 'status') {
     const [conns, st] = await Promise.all([api('/api/connections'), api('/api/state')]);
     for (const c of conns) {

@@ -55,7 +55,7 @@ export class Policy {
   }
   // ctx: { kind, title, secret, project (root agent id), agent (agent id), command (raw text of a shell command) }.
   // Returns the winning rule or null (null means ask as usual).
-  match(ctx) {
+  match(ctx, { includeAsk = false } = {}) {
     let best = null;
     for (const r of this.rules) {
       if (r.kind !== 'any' && r.kind !== ctx.kind) continue;
@@ -72,6 +72,6 @@ export class Policy {
       if (r.contains && !String(ctx.title || '').toLowerCase().includes(r.contains.toLowerCase())) continue;
       if (!best || RANK[r.action] > RANK[best.action]) best = r;
     }
-    return best && best.action !== 'ask' ? best : null;   // "ask" is the normal path; it only matters as an override of "allow"
+    return best && (includeAsk || best.action !== 'ask') ? best : null;   // "ask" is the normal path; it only matters as an override of "allow"
   }
 }

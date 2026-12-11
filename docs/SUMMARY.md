@@ -1,6 +1,7 @@
 # Table of contents
 
 * [Apiary](README.md)
+* [Roadmap](roadmap.md)
 
 ## Getting started
 
@@ -32,14 +33,14 @@
 * [Automatic backups](using-apiary/backups.md)
 * [Audit log](using-apiary/audit-log.md)
 * [Project templates](using-apiary/project-templates.md)
-* [The menu](using-apiary/menu.md)
+* [The menu, Settings and the top bar](using-apiary/menu.md)
 * [Task IDs and handovers](using-apiary/task-ids.md)
 * [Global search](using-apiary/global-search.md)
 * [Weekly report](using-apiary/weekly-report.md)
 * [Runbooks](using-apiary/runbooks.md)
 * [Approval rules](using-apiary/approval-rules.md)
 * [Telegram](using-apiary/telegram-alerts.md)
-* [Machine usage in the top bar](using-apiary/machine-usage.md)
+* [The Server chip (machine usage)](using-apiary/machine-usage.md)
 * [Factory reset](using-apiary/factory-reset.md)
 * [Tasks](using-apiary/tasks.md)
 * [Live activity](using-apiary/live-activity.md)
@@ -71,6 +72,15 @@
 * [Codex](connections/codex.md)
 * [Terminal vs web](connections/terminal-vs-web.md)
 * [Connect Gmail (read-only)](connections/gmail.md)
+  * [Monitor a personal Gmail inbox](connections/gmail-monitoring.md)
+* [MCP connections](connections/mcp.md)
+  * [Connect Cloudflare (MCP)](connections/cloudflare-mcp.md)
+  * [Connect Notion (MCP)](connections/notion-mcp.md)
+  * [Connect Home Assistant (MCP)](connections/home-assistant-mcp.md)
+  * [UniFi Gateway security logs](connections/unifi-security-log.md)
+  * [Service health checks](connections/service-health.md)
+  * [Backup, monitoring and home service connections](connections/official-service-connectors.md)
+  * [Discord, Slack and email alerts](connections/additional-alert-channels.md)
 
 ## GitHub
 

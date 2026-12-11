@@ -6,8 +6,8 @@ A **project** is one conversation led by your **CEO**. The CEO does the work him
 
 Press **New project** (top of the sidebar). There is no lead or team to choose: the CEO leads every project. (Before you have set up your organisation, you can still start from a saved team.)
 
-1. **What should the team do?** Describe the goal in plain words.
-2. **Project name** (optional). Defaults to your goal.
+1. **Project name** (optional). Defaults to your goal.
+2. **What should the team do?** Describe the goal in plain words. Select **Draft a plan first** to open the **Plan** tab with a request for the lead to propose phases and steps. Review the [draft plan](project-plans.md) before approving it.
 3. **Your CEO uses**: Claude or Codex, shown with how it is connected (Terminal or Web).
 4. **Where does the work happen?**
    * **Empty workspace**: a fresh folder under `~/.apiary/workspaces/`.

@@ -82,12 +82,17 @@ function getTarget(engine, id) {
   return { target, token };
 }
 
-async function remote(engine, { target, token }, path, body) {
+async function remote(engine, { target, token }, path, body, query = {}) {
+  // Start with the reviewed connection's origin. Request fields can only
+  // select a path or query on that origin, even if a future caller adds one.
+  const endpoint = new URL(target.origin);
+  endpoint.pathname = '/api2/json' + path;
+  for (const [key, value] of Object.entries(query)) endpoint.searchParams.set(key, value);
   let response;
   try {
     const headers = { accept: 'application/json', ...API.proxmox.auth(token) };
     if (body) headers['content-type'] = 'application/x-www-form-urlencoded';
-    response = await (engine.proxmoxFetch || fetch)(new URL('/api2/json' + path, target.origin), {
+    response = await (engine.proxmoxFetch || fetch)(endpoint, {
       headers, method: body ? 'POST' : 'GET', body, redirect: 'error', signal: AbortSignal.timeout(8000),
     });
   } catch { throw problem(502, 'Proxmox could not be reached over trusted HTTPS. Check the connection and certificate.'); }
@@ -177,7 +182,7 @@ export async function submitVmRequest(engine, id, body) {
   try {
     const nodes = await onlineNodes(engine, access);
     if (!nodes.includes(config.node)) throw problem(409, 'The selected Proxmox node is no longer online');
-    const next = await remote(engine, access, '/cluster/nextid?vmid=' + config.vmid);
+    const next = await remote(engine, access, '/cluster/nextid', undefined, { vmid: config.vmid });
     if (Number(next) !== config.vmid) throw problem(409, 'Proxmox did not confirm that VM ID is available');
     const fresh = getTarget(engine, body.targetId);
     if (JSON.stringify(fresh) !== JSON.stringify(access)) throw problem(409, 'The connection changed during review. Reload the request.');

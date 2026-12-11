@@ -1,4 +1,6 @@
 name: PostgreSQL spike
+permissions:
+  contents: read
 on:
   push:
     branches: [Gpt-branch, main]

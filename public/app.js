@@ -855,7 +855,7 @@ function pageProject(leadId, general = false) {
     if (msgsEl.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return; // don't wipe a note being typed
     const a = sel(), near = forceBottom || msgsEl.scrollHeight - msgsEl.scrollTop - msgsEl.clientHeight < 80;
     refreshTaskIndex();
-    const list = (S.msgs[a.id] || []).flatMap((m) => {
+    const list = groupCommandApprovals(S.msgs[a.id] || []).flatMap((m) => {
       const t = timeOf(m.ts);
       if (m.role === 'system') {
         // "Asked Neo: …", "Told Neo: …" and "Assigned to Neo: …" are handoffs: shown as @Name with their text, from this chat's agent.
@@ -1954,6 +1954,25 @@ function inlineCode(str) {
   out.push(...boldIn(str.slice(last)));
   return out;
 }
+// Collapse consecutive copies of the rule's command approval notice for display.
+function groupCommandApprovals(messages) {
+  const grouped = [];
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    const match = message.role === 'system' && /^Allowed automatically by your rule: (.+) wants to run a command$/.exec(message.text);
+    if (!match) {
+      grouped.push(message);
+      continue;
+    }
+    let end = i + 1;
+    while (messages[end]?.role === 'system' && messages[end].text === message.text) end++;
+    const count = end - i;
+    grouped.push(count === 1 ? message : { ...message, text: `Allowed automatically by your rule: ${count} commands for ${match[1]}` });
+    i = end - 1;
+  }
+  return grouped;
+}
+
 // side: 'me' (yours, right) or 'them' (an agent, left, in its colour)
 // A report holds several sub-agents' replies under "### Name (T-…)" headings. Each one is shown under its own name.
 function reportBubbles(text, time) {
@@ -2360,7 +2379,7 @@ async function pageTask(id) {
   const clean = (x) => String(x || '').replace(/^About task \S+ "[^"]*": /, '');
   const drawConvo = () => {
     const near = convo.scrollHeight - convo.scrollTop - convo.clientHeight < 80;
-    const nodes = msgs.flatMap((m) => {
+    const nodes = groupCommandApprovals(msgs).flatMap((m) => {
       const tm = m.ts ? new Date(m.ts).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
       if (m.role === 'system') {
         const d = /^(Asked|Told|Assigned to) (.+?): ([\s\S]*)$/.exec(m.text || '');

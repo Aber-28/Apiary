@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show consecutive automatic command approvals for the same agent as one counted notice in chat and task conversations. Each approval stays in the audit log.
+
 ## 0.106.0-beta.6
 
 - Trust a home device's own self-signed certificate (UniFi, Proxmox, Portainer and others) from **Infrastructure → Devices → Update**. Apiary shows the certificate and its SHA-256 fingerprint first, then accepts only that exact certificate from that address. The connection test, service health checks, website checks and Proxmox VM requests use it. A different certificate is refused before anything is sent.

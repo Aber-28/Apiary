@@ -937,10 +937,18 @@ function pageProject(leadId, general = false) {
         : h('div', { class: 'card empty' }, 'This folder is empty.'));
   };
 
+  let planReview;
   const drawPlan = () => {
     const l = S.agents.find((x) => x.id === leadId) || lead, plan = l.plan, st = planStats(plan);
+    const draft = pending().find((ap) => ap.kind === 'plan' && ap.projectId === leadId);
+    if (draft) {
+      if (planReview?.dataset.ap !== draft.id) planReview = approvalCard(draft);
+      return h('div', {}, h('h2', {}, 'Plan'), planReview);
+    }
+    planReview = null;
+    if (!plan && l.status === 'working') return h('div', {}, h('h2', {}, 'Plan'), h('p', { role: 'status' }, 'The lead is working.'));
     const call = guard(async (body) => { await api(`/api/projects/${leadId}/plan`, 'PUT', body); });
-    if (!plan) return h('div', {}, h('h2', {}, 'Plan'), h('div', { class: 'card empty' }, h('p', {}, 'No plan yet.'), h('p', { class: 'hint' }, 'Big projects work best in phases. Ask the lead to plan it: you will see the phases and approve them before any work starts.'),
+    if (!plan) return h('div', {}, h('h2', {}, 'Plan'), h('div', { class: 'card empty' }, h('p', {}, 'No plan yet.'), h('p', { class: 'hint' }, 'Ask the lead for phases and steps, or open Chat to see its latest reply.'),
       h('button', { class: 'btn primary', onclick: guard(async () => { await api(`/api/projects/${leadId}/plan/ask`, 'POST', {}); S.tab = 'chat'; drawTabs(); drawBody(); toast('The lead is making a plan'); }) }, 'Ask the lead to make a plan')));
     return h('div', {}, h('div', { class: 'kv', style: 'justify-content:space-between;align-items:baseline' }, h('h2', { style: 'margin:0' }, 'Plan'), h('b', {}, `${st.pct}% done`)),
       bar(st.pct, 'Project progress', plan.phases.some((p) => p.status === 'blocked') ? 'warn' : 'ok'),
@@ -1524,6 +1532,7 @@ async function openNewProject() {
   const st = { approvals: S.approvalsDefault, src: 'empty', ai: S.providers.find((p) => p.id === S.defaultProvider)?.id || S.providers.find((p) => p.id !== 'mock')?.id || S.providers[0]?.id || '', access: 'safe', repo: '', branches: [], base: '', team: '' };
   const goal = h('textarea', { rows: '4', placeholder: 'e.g. Add dark mode to the settings page and write tests', 'aria-label': 'Goal' });
   const name = h('input', { type: 'text', placeholder: 'Optional — defaults to your goal' });
+  const draftPlan = h('input', { type: 'checkbox' });
   const sourceBox = h('div'), aiBox = h('div'), accBox = h('div'), err = h('p', { class: 'hint', style: 'color:var(--err);min-height:20px', role: 'alert' });
   const folder = h('input', { type: 'text', placeholder: '/home/you/projects/my-app' });
   const choice = (opts, key, redraw) => h('div', { class: 'choice' }, opts.map(([v, t, s]) => h('button', { type: 'button', 'aria-pressed': String(st[key] === v), onclick: () => { st[key] = v; redraw(); } }, h('b', {}, t), h('small', {}, s))));
@@ -1557,18 +1566,25 @@ async function openNewProject() {
   const go = h('button', { class: 'btn primary big', type: 'button' }, 'Start project');
   const dlg = h('dialog', { 'aria-label': 'New project' }, h('form', { method: 'dialog' }, h('h2', { style: 'font-size:20px' }, 'New project'),
     h('label', { class: 'f' }, 'Project name', name), h('label', { class: 'f' }, 'What should the team do?', goal),
+    h('label', { class: 'check' }, draftPlan, h('span', {}, h('b', {}, 'Draft a plan first'), h('small', { class: 'hint', style: 'display:block' }, 'Review the phases and steps before Apiary creates tasks.'))),
     h('div', { class: 'f' }, 'Your CEO uses'), aiBox, h('div', { class: 'f' }, 'Where does the work happen?'), sourceBox, ...(S.orgDone ? [h('p', { class: 'hint' }, 'Your CEO leads this project and brings in specialists from your team as the work needs them.')] : [h('div', { class: 'f' }, 'Start with a team?'), teamBox]), h('div', { class: 'f' }, 'Access'), accBox, h('label', { class: 'check' }, appr, h('span', {}, h('b', {}, 'Ask me before agents create sub-agents or merge changes'), h('small', { class: 'hint', style: 'display:block' }, 'Recommended. You can review exactly what will happen first.'))), err,
     h('div', { class: 'dlg-actions' }, h('button', { class: 'btn', value: 'cancel' }, 'Cancel'), go)));
   go.onclick = async () => {
     err.textContent = '';
     if (!st.ai) { err.textContent = 'Connect an AI first (Connections).'; return; }
     if (!goal.value.trim() && !name.value.trim()) { err.textContent = 'Describe what you want done.'; return; }
-    const body = { provider: st.ai, goal: goal.value.trim(), name: name.value.trim(), access: st.access, approvals: appr.checked };
+    const body = { provider: st.ai, goal: goal.value.trim(), name: name.value.trim(), access: st.access, approvals: appr.checked, draftPlan: draftPlan.checked };
     if (st.team && !S.orgDone) body.team = st.team;
     if (st.src === 'folder') { if (!folder.value.trim()) { err.textContent = 'Enter a folder path.'; return; } body.source = folder.value.trim(); }
     if (st.src === 'github') { if (!st.repo) { err.textContent = 'Choose a repository.'; return; } body.source = st.repo; if (st.base) body.base = st.base; }
     go.disabled = true; go.textContent = st.src === 'github' ? 'Cloning…' : 'Starting…';
-    try { const a = await api('/api/agents', 'POST', body); if (!S.agents.some((x) => x.id === a.id)) S.agents.push(a); dlg.close(); location.hash = `#/project/${a.id}`; }
+    try {
+      const a = await api('/api/agents', 'POST', body);
+      if (!S.agents.some((x) => x.id === a.id)) S.agents.push(a);
+      if (body.draftPlan) S.nextTab = 'plan';
+      dlg.close();
+      location.hash = `#/project/${a.id}`;
+    }
     catch (e) { err.textContent = e.message; go.disabled = false; go.textContent = 'Start project'; }
   };
   document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove());

@@ -53,6 +53,38 @@ try {
   await page.click('.hist summary'); await page.waitForTimeout(500);
   assert.ok(await page.evaluate(() => /Watched since/.test(document.querySelector('.hist').innerText)), 'opening it shows the details');
   await page.screenshot({ path: process.env.SMOKE_SHOT || '/tmp/apiary-smoke-devices.png' });
+  // A new project can review a plan before creating any work items.
+  await call('/api/whatsnew/seen', 'POST', {});
+  await open('#/projects');
+  await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+  const projectForm = page.getByRole('dialog', { name: 'New project' });
+  const draftPlan = projectForm.getByRole('checkbox', { name: /Draft a plan first/ });
+  assert.equal(await draftPlan.isChecked(), false);
+  await projectForm.getByRole('button', { name: /Mock/ }).click();
+  await projectForm.getByPlaceholder('Optional — defaults to your goal').fill('Bike shop');
+  await projectForm.getByRole('textbox', { name: 'Goal' }).fill('plan-it: build an online bike shop');
+  await draftPlan.check();
+  await projectForm.getByRole('checkbox', { name: 'Ask me before agents create sub-agents or merge changes' }).uncheck();
+  await projectForm.getByRole('button', { name: 'Start project' }).click();
+  await page.waitForURL(/#\/project\/[\w-]+$/);
+  await page.getByRole('tab', { name: 'Plan', selected: true }).waitFor();
+  const approvePlan = page.getByRole('button', { name: 'Approve plan', exact: true });
+  await approvePlan.waitFor();
+  const projectId = new URL(page.url()).hash.split('/').pop();
+  const projectTasks = async () => (await call('/api/tasks')).body.tasks.filter((task) => task.project === projectId);
+  assert.deepEqual(await projectTasks(), []);
+  await approvePlan.click();
+  await page.getByRole('region', { name: 'Phase 1: Plan and design' }).waitFor();
+  assert.ok((await projectTasks()).length > 0);
+
+  await page.getByRole('button', { name: 'New project', exact: true }).first().click();
+  assert.equal(await draftPlan.isChecked(), false);
+  await projectForm.getByRole('button', { name: /Mock/ }).click();
+  await projectForm.getByRole('textbox', { name: 'Goal' }).fill('Say hello to the project owner');
+  await projectForm.getByRole('button', { name: 'Start project' }).click();
+  await page.getByRole('tab', { name: 'Chat', selected: true }).waitFor();
+  await page.getByText('You said: Say hello to the project owner', { exact: true }).waitFor();
+
   // A slow connection test can finish after the wizard replaces its panel.
   // Route fixtures isolate the browser state race from a paid AI request.
   await call('/api/whatsnew/seen','POST',{});

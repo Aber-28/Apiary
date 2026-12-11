@@ -251,12 +251,12 @@ export class Engine extends EventEmitter {
     return null;
   }
   _ask(agent, fields, ctx = {}) {
-    const { signal } = ctx;
+    const { signal, manual } = ctx;
     signal?.throwIfAborted();
     const id = id8();
     const tkt = fields.ticketId ? null : this._ticketOfWork(agent);
     const rec = this._approvalNo({ id, agentId: agent.id, agentName: agent.name, projectId: this.rootOf(agent).id, status: 'pending', createdAt: Date.now(), ...(tkt ? { ticketId: tkt } : {}), ...fields });
-    const rule = this.policy.match({ kind: fields.kind, title: fields.title, secret: fields.secret, project: rec.projectId, agent: agent.id, command: ctx.command });
+    const rule = manual ? null : this.policy.match({ kind: fields.kind, title: fields.title, secret: fields.secret, project: rec.projectId, agent: agent.id, command: ctx.command });
     if (rule) {   // one of your rules decides, so nobody is asked
       const allow = rule.action === 'allow';
       Object.assign(rec, { status: allow ? 'approved' : 'denied', decidedAt: Date.now(), auto: true, rule: rule.id, note: allow ? `Allowed automatically by your rule. ${this.policy.describe(rule)}` : `Blocked by your rule. ${this.policy.describe(rule)}`, ...(allow && fields.kind === 'secret' ? { mode: 'once' } : {}) });
@@ -913,7 +913,7 @@ export class Engine extends EventEmitter {
   _roster(lead) { return Object.values(this.agents).filter((a) => a.parentId === lead.id && a.member && !a.retired); }
 
   // ---------- public API ----------
-  async createLead({ name, provider, model, cwd, access, goal, source, base, approvals, team }) {
+  async createLead({ name, provider, model, cwd, access, goal, source, base, approvals, team, draftPlan }) {
     const tdef = team === 'org' ? this._orgTeamDef() : team ? this.teams[team] : null;
     if (team && !tdef) throw httpErr(400, 'That team no longer exists');
     if (!this.available.some((p) => p.id === provider)) throw httpErr(400, `Provider "${provider}" is not available. Connect it first.`);
@@ -964,7 +964,10 @@ export class Engine extends EventEmitter {
         await this._makeMember(agent, { title: m.title || m.name, name: m.title ? m.name : undefined, role: m.role, department: m.department, instructions: m.instructions, reason: `${tdef.name} needs a ${(m.title || m.name).toLowerCase()} specialist`, provider: prov, model: m.model || undefined, consult: m.consult !== false, reportsTo: agent.id });
       }
     }
-    if (goal) this.send(agent.id, goal).catch(() => {});
+    if (draftPlan === true) {
+      const brief = (goal || '').trim() || title;
+      this.send(agent.id, `Draft a phased plan for this project. Propose it with apiary-plan. Ask in chat if essential information is missing. Do not start implementation or delegate work.\n\nProject goal:\n${brief}`, null, { draftPlan: true, noQuick: true, noTask: true }).catch(() => {});
+    } else if (goal) this.send(agent.id, goal).catch(() => {});
     return agent;
   }
 
@@ -1338,7 +1341,7 @@ export class Engine extends EventEmitter {
       this._log(agent, `! could not save that rule: ${e.message}`);   // e.g. a duplicate: the answer still applies to this request
     }
   }
-  async _exec(agent, prompt, images = [], managedExecution = false, executionSignal) {
+  async _exec(agent, prompt, images = [], managedExecution = false, executionSignal, draftPlan = false) {
     executionSignal?.throwIfAborted();
     const ctl = new AbortController();
     const abort = () => ctl.abort(executionSignal.reason);
@@ -1346,11 +1349,11 @@ export class Engine extends EventEmitter {
     this.ctls.set(agent.id, ctl);
     this._setStatus(agent, 'working');
     this._log(agent, `── ${new Date().toLocaleTimeString()} ${agent.name} (${agent.provider}, ${agent.method === 'api' ? 'web' : 'terminal'}) ──`);
-    const approval = agent.provider === 'claude' && agent.method !== 'api' && agent.access !== 'full' ? this.beginApprovalBridge(agent, ctl.signal) : undefined;
+    const approval = !draftPlan && agent.provider === 'claude' && agent.method !== 'api' && agent.access !== 'full' ? this.beginApprovalBridge(agent, ctl.signal) : undefined;
     try {
       const runner = providers.pick(agent);
       const system = this._system(agent) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '') + netContext(this, prompt);   // the gateway's security log, when the work is about the network
-      const res = await this._runRecovering(agent, ctl, { prompt, system, approval, runner, images: this.images.files(images), managedExecution });
+      const res = await this._runRecovering(agent, ctl, { prompt, system, approval, runner, images: this.images.files(images), managedExecution, draftPlan });
       executionSignal?.throwIfAborted();
       this._usage(agent, res, system, prompt);
       if (res.sessionId && !res.switchedProvider) agent.sessionId = res.sessionId;
@@ -1385,7 +1388,7 @@ export class Engine extends EventEmitter {
   _failWords(kind, who) {
     return { limit: `${who} has reached its usage limit`, auth: `${who} is not signed in any more`, stuck: `${who} stopped responding`, transient: `${who} could not be reached`, other: `${who} stopped with an error` }[kind] || `${who} failed`;
   }
-  async _runRecovering(agent, ctl, { prompt, system, approval, runner, images = [], managedExecution = false }) {
+  async _runRecovering(agent, ctl, { prompt, system, approval, runner, images = [], managedExecution = false, draftPlan = false }) {
     const retryMs = Number(process.env.APIARY_RETRY_MS || 3000), stuckMs = Number(process.env.APIARY_STUCK_MS || 20 * 60 * 1000);
     const maxRetries = this.limits.maxRetries ?? 2, maxUnblock = this.limits.unblockTries ?? 1;
     let unblocks = 0;
@@ -1398,15 +1401,15 @@ export class Engine extends EventEmitter {
       let idle = null, stuck = false;
       const ping = () => { clearTimeout(idle); idle = setTimeout(() => { stuck = true; rctl.abort(); }, stuckMs); };
       ping();
-      const bridge = cur.provider === agent.provider ? approval : (cur.provider === 'claude' && cur.method !== 'api' && cur.access !== 'full' ? this.beginApprovalBridge(cur, rctl.signal) : undefined);
+      const bridge = cur.provider === agent.provider ? approval : (!draftPlan && cur.provider === 'claude' && cur.method !== 'api' && cur.access !== 'full' ? this.beginApprovalBridge(cur, rctl.signal) : undefined);
       try {
         const run = cur.provider === agent.provider ? runner : providers.pick(cur);
         const res = await run.run({
-          agent: cur, prompt: cur.hint ? `${prompt}\n\n${cur.hint}` : prompt, system: cur.switchedFrom && this.handoverOn ? system + this.handover.switchNote(agent.id, label(cur.switchedFrom)) : system, images, dirs: [...this.repos.dirsFor(agent), ...this._projectDirs(agent), ...(this.handoverOn ? [this.handover.dir] : []), ...(images.length ? [this.images.dir] : [])], signal: rctl.signal, managedExecution, approval: bridge, connectors: this._connectorsFor(agent),
+          agent: cur, prompt: cur.hint ? `${prompt}\n\n${cur.hint}` : prompt, system: cur.switchedFrom && this.handoverOn ? system + this.handover.switchNote(agent.id, label(cur.switchedFrom)) : system, images, dirs: [...this.repos.dirsFor(agent), ...this._projectDirs(agent), ...(this.handoverOn ? [this.handover.dir] : []), ...(images.length ? [this.images.dir] : [])], signal: rctl.signal, managedExecution, draftPlan, approval: bridge, connectors: draftPlan ? undefined : this._connectorsFor(agent),
           history: agent.history || [], conn: cur.method === 'api' ? this.connections.get(cur.provider) : null,
           onText: (text) => { if (rctl.signal.aborted) return; ping(); const room = this.msgRoom.get(agent.id); this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text), ...(room ? { room } : {}) }); },
           onActivity: (text) => { if (rctl.signal.aborted) return; ping(); this.emit('event', { type: 'activity', agentId: agent.id, text }); },
-          onLog: (line) => { if (rctl.signal.aborted) return; ping(); this._log(agent, line); if (typeof line === 'string' && line.startsWith('$ ')) this._noteCommand(agent, line.slice(2)); }, env: this._leaseEnv(agent),
+          onLog: (line) => { if (rctl.signal.aborted) return; ping(); this._log(agent, line); if (typeof line === 'string' && line.startsWith('$ ')) this._noteCommand(agent, line.slice(2)); }, env: draftPlan ? undefined : this._leaseEnv(agent),
         });
         if (ctl.signal.aborted) throw abortError();
         if (cur.provider !== agent.provider) res.switchedProvider = cur.provider;
@@ -1620,16 +1623,16 @@ export class Engine extends EventEmitter {
     const cur = plan.phases.find((p) => p.status === 'active' || p.status === 'blocked');
     return { total, done, pct: total ? Math.round((done / total) * 100) : 0, current: cur?.title || null, phasesDone: plan.phases.filter((p) => p.status === 'done').length, phases: plan.phases.length };
   }
-  async _plan(agent, np0, notes) {
+  async _plan(agent, np0, notes, manual = false) {
     let np = np0;
     const root = this._planOwner(agent);
     if (!root) { notes.push('Plans belong to projects. For something big, suggest the human creates a project for it.'); return; }
     if (agent.id !== root.id) { notes.push('Only the project lead makes the plan. Tell the lead what you think the plan should include.'); return; }
     let phases = np.phases;
-    if (this._needsApproval(agent)) {
+    if (manual || this._needsApproval(agent)) {
       this._setStatus(agent, 'waiting');
       this.emit('event', { type: 'activity', agentId: agent.id, text: 'Waiting for your approval of the plan' });
-      const r = await this._ask(agent, { kind: 'plan', title: `${agent.name} proposes a plan with ${np.phases.length} phase${np.phases.length > 1 ? 's' : ''}`, detail: np.goal, phases: np.phases });
+      const r = await this._ask(agent, { kind: 'plan', title: `${agent.name} proposes a plan with ${np.phases.length} phase${np.phases.length > 1 ? 's' : ''}`, detail: np.goal, phases: np.phases }, { manual });
       if (r.decision === 'deny') { notes.push(`The human did not approve the plan${r.note ? ': ' + r.note : ''}. Change it and propose it again.`); return; }
       if (r.phases) phases = r.phases;
       if (r.edited) notes.push('The human edited the plan before approving it. Follow the approved version, not your draft.');
@@ -2068,21 +2071,29 @@ export class Engine extends EventEmitter {
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
     const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
     this.turnStatus.delete(agent.id); this.workCmds.delete(agent.id); if (w?.lazy) this.lazyWork.set(agent.id, w);
-    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true, opts.signal); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
+    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true, opts.signal, opts.draftPlan === true); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
     finally { this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
   }
-  async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal) {
+  async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal, draftPlan = false) {
     this.stopped.delete(agent.id);
     this._msg(agent, { role: 'user', text: userText, from: from ? { id: from.id, name: from.name } : null, ...(images?.length ? { images } : {}), ...(via ? { via } : {}) });
     // A message from a teammate (not the parent handing over a task) is labelled so the agent knows who is asking.
     let prompt = from && from.id !== agent.parentId && from.id !== 'meeting' ? `Message from teammate ${from.name}:\n\n${userText}` : userText, final = '';
     try {
       for (let round = 0; round <= this.limits.maxRounds; round++) {
-        const raw = await this._exec(agent, prompt, round === 0 ? images : [], managedExecution, signal);
+        const raw = await this._exec(agent, prompt, round === 0 ? images : [], managedExecution, signal, draftPlan);
         signal?.throwIfAborted();
         const mem = parseRemember(raw);
         const { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status } = parseSpawns(mem.clean);
+        if (draftPlan) {
+          final = clean;
+          if (clean) this._msg(agent, { role: 'agent', text: clean });
+          const notes = [];
+          if (plans.length) await this._plan(agent, plans.at(-1), notes, true);
+          else if (errors.length || !clean) this._msg(agent, { role: 'system', text: 'The lead did not return a usable plan. Ask for a plan again when ready.' });
+          break;
+        }
         // Managed execution cannot create untracked legacy jobs or alter the
         // approved task graph. Subtasks are declared and activated separately.
         if(managedExecution&&(spawns.length||sends.length||assigns.length||hires.length||retires.length||tasks.length||plans.length||progress.length))
@@ -2164,7 +2175,7 @@ export class Engine extends EventEmitter {
       }
       this._clearLease(agent.id);   // a secret lasts for one task only
       signal?.throwIfAborted();
-      await this._commit(agent, userText);
+      if (!draftPlan) await this._commit(agent, userText);
       signal?.throwIfAborted();
       this._record(agent, userText, from, final);
       this._setStatus(agent, 'idle');
@@ -2178,7 +2189,7 @@ export class Engine extends EventEmitter {
         throw signal.reason;
       }
       if (e.name === 'AbortError') {
-        await this._commit(agent, 'stopped');
+        if (!draftPlan) await this._commit(agent, 'stopped');
         this._msg(agent, { role: 'system', text: 'Stopped.' });
         this._setStatus(agent, 'idle');
         return final || '(stopped)';

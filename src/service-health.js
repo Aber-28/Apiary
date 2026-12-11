@@ -257,6 +257,9 @@ export async function checkServiceHealth(engine) {
         const existing = Object.hasOwn(previous,finding.key) && engine.tickets.all[previous[finding.key]];
         if (existing) { active[finding.key] = existing.id; continue; }
         const kind = 'service-health:' + finding.key;
+        const open = Object.values(engine.tickets.all).find(ticket =>
+          ticket.reference?.deviceId === item.id && ticket.reference.kind === kind && ['open', 'working'].includes(ticket.status));
+        if (open) { active[finding.key] = open.id; continue; }
         const recurring = engine._recurrence?.({ ...item, trouble: { kind, report: { basic: { summary: finding.summary } } } }, kind);
         const needsReview = recurring?.on;
         const guidance = needsReview ? ' This finding keeps coming back. Compare previous ticket evidence and investigate the cause before attempting a permanent fix.' : '';

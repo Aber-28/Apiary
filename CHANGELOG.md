@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.106.0-beta.4
+
+- Start a project with an optional phased draft. Review and approve it in the Plan tab, then ask the lead to begin.
+- Keep Apiary running when additional alert channels are misconfigured. Health shows the configuration problem.
+- Keep follow-on Proxmox instructions in regular chat and reuse an open ticket when a service health finding returns.
 - Approve recurring website and service checks from a project's Maintenance tab. Findings create project follow-up tasks and repeats reuse an open task.
 - Create a Proxmox VM from a saved connection with a confirmation and a verified result. Chat requests keep the settings you supplied and can resume after connecting a host.
 

@@ -25,6 +25,11 @@ export class Health {
     } catch { /* not readable here */ }
     // a data file that could not be read at start-up: kept aside, never overwritten
     for (const d of damaged) out.push({ id: 'damaged-' + d.file, level: d.restored ? 'warn' : 'err', title: `${d.file} could not be read`, problem: `It was damaged (often a power cut during a save). Apiary kept it as ${d.kept} in its data folder${d.restored ? ' and is using the last good copy, so recent changes may be missing' : ' and found no good copy, so it started that part empty'}.`, fix: d.restored ? 'Check that your recent work is there. If something is missing, restore a backup (Settings > Backups).' : 'Restore a backup (Settings > Backups), or send the kept file to support. Nothing was deleted.', link: '#/backups' });
+    if (e.alertChannelError) out.push({
+      id: 'alert-channel-config', level: 'warn', title: 'Additional alert channels are disabled',
+      problem: e.alertChannelError, fix: 'Correct APIARY_ALERT_CHANNELS in the service configuration and restart Apiary.',
+      link: '#/health',
+    });
     // devices on the map
     for (const it of e.infra.items) {
       for (const id of Object.values(it.serviceHealth?.active || {})) {

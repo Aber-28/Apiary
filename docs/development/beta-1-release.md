@@ -1,13 +1,13 @@
 # PostgreSQL-managed beta
 
-Apiary `0.106.0-beta.3` is available for a single-owner pilot. The pilot installer uses the build reviewed in [release PR #5](https://github.com/Aber-28/Apiary/pull/5). The release checks covered app and browser tests, PostgreSQL 16 and 17, clean installation, upgrades, systemd startup, and disposable VM reset.
+Apiary `0.106.0-beta.4` is available for a single-owner pilot. It includes draft-first projects, scheduled maintenance, reviewed Proxmox VM requests, and reliability fixes. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
 
 ## Clean installation
 
 Run this in an interactive terminal on a clean Ubuntu VM as the user who will run Apiary.
 
 ```bash
-pin=e7b72bde69eae37b5ba73b38c61072551a1cad84; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
+pin=c05e8fcdbd60b150c07b2d810b930fca5bf04e05; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
 ```
 
 1. Choose installer-managed Docker or provide an external PostgreSQL database for Apiary.
@@ -26,7 +26,7 @@ Expect the full commit from the installer command and `active` for service mode.
 
 ## Upgrade an existing managed installation
 
-For installer-managed Docker PostgreSQL, use the offline upgrade script.
+Existing PostgreSQL-managed installations use an offline upgrade. For installer-managed Docker PostgreSQL, follow the steps below.
 
 1. Review active work and scheduled due times. Let active work finish and stop Apiary with its normal service or foreground controls.
 2. In a separate checkout at the reviewed release commit, run `bash scripts/preview-upgrade.sh "$pin" /path/to/private-backups`. Set `pin` to the full commit above and create the backup directory outside the installation and data directories first. Run as the installation user.

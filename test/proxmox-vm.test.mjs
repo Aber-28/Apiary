@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setup } from './harness.mjs';
 
-const { call, engine, done } = await setup('apiary-proxmox');
+const { call, engine, until, done } = await setup('apiary-proxmox');
 const base = '/api/proxmox/vm-requests';
 const chat = (await call('/api/chat')).body.id;
 const messages = '/api/agents/' + chat + '/messages';
@@ -30,6 +30,17 @@ assert.equal(draft.suggested, null, 'ask which one when several could match');
 await call(messages, 'POST', { text: 'Create a VM named spare on Proxmox Backup lab' });
 const namedId = (await call(messages)).body.at(-1).vmRequestId;
 assert.equal((await call(base + '/' + namedId)).body.suggested, second.id, 'reuse an explicitly named linked target');
+for (const instruction of [
+  'Create a VM on Proxmox, install Docker on it and deploy the website there',
+  'Create a VM on Proxmox for testing, then write a report',
+  'Create a VM with a bridged network on Proxmox Backup lab',
+]) {
+  const count = Object.keys(engine.store.data.proxmoxVmRequests).length;
+  await call(messages, 'POST', { text: instruction });
+  await until(async () => (await call(messages)).body.some(message =>
+    message.role === 'agent' && message.text.includes(instruction)));
+  assert.equal(Object.keys(engine.store.data.proxmoxVmRequests).length, count, 'keep unsupported instructions in the normal chat');
+}
 const posts = [];
 const configs = new Map();
 let drop = true, hide = false;

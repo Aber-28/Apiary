@@ -109,11 +109,12 @@ export function writeApprovalConfig(approval, connectors = {}) {
   return { configFile: file, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-export function claudeCliArgs({ access, model, system, dirs = [], sessionId, approval, mcpConfig }) {
+export function claudeCliArgs({ access, model, system, dirs = [], sessionId, approval, mcpConfig, draftPlan = false }) {
   const full = access === 'full';
   const args = ['-p', '--output-format', 'stream-json', '--verbose',
-    '--permission-mode', full ? 'bypassPermissions' : 'acceptEdits'];
-  if (!full && approval) {
+    '--permission-mode', draftPlan ? 'plan' : full ? 'bypassPermissions' : 'acceptEdits'];
+  if (draftPlan) args.push('--tools', 'Read,Glob,Grep', '--strict-mcp-config');
+  else if (!full && approval) {
     args.push('--mcp-config', approval.configFile, '--permission-prompt-tool', 'mcp__apiary__approve');
   } else if (mcpConfig) args.push('--mcp-config', mcpConfig);
   args.push('--append-system-prompt', system);
@@ -124,11 +125,11 @@ export function claudeCliArgs({ access, model, system, dirs = [], sessionId, app
 }
 
 const claudeCli = {
-  async run({ agent, prompt, system, env, dirs = [], signal, approval, connectors, images = [], onText, onActivity, onLog, connectionTest = false, managedExecution = false }) {
+  async run({ agent, prompt, system, env, dirs = [], signal, approval, connectors, images = [], onText, onActivity, onLog, connectionTest = false, managedExecution = false, draftPlan = false }) {
     prompt += imageNote(images);
     const useBridge = approval && agent.access !== 'full', has = connectors && Object.keys(connectors).length;
     const cfg = useBridge || has ? writeApprovalConfig(useBridge ? approval : null, connectors || {}) : null;
-    const args = claudeCliArgs({ access: agent.access, model: agent.model, system, dirs, sessionId: agent.sessionId, approval: useBridge ? { configFile: cfg.configFile } : undefined, mcpConfig: !useBridge && cfg ? cfg.configFile : undefined });
+    const args = claudeCliArgs({ access: agent.access, model: agent.model, system, dirs, sessionId: agent.sessionId, approval: useBridge ? { configFile: cfg.configFile } : undefined, mcpConfig: !useBridge && cfg ? cfg.configFile : undefined, draftPlan });
     let sessionId = agent.sessionId, streamed = '', final = null, isError = false, usage = null;
     let runResult;
     try {
@@ -171,12 +172,12 @@ function describeTool(b) {
 }
 
 const codexCli = {
-  async run({ agent, prompt, system, env, signal, images = [], onText, onActivity, onLog, connectionTest = false, managedExecution = false }) {
+  async run({ agent, prompt, system, env, signal, images = [], onText, onActivity, onLog, connectionTest = false, managedExecution = false, draftPlan = false }) {
     const full = agent.access === 'full';
     // Codex has no system-prompt flag, so the instructions ride along on the first turn.
     const input = agent.sessionId ? prompt : `${system}\n\n---\n\n${prompt}`;
     // `codex exec resume` does not accept --sandbox, so a resumed run sets it as a config override before "exec" instead.
-    const mode = full ? 'danger-full-access' : 'workspace-write';
+    const mode = draftPlan ? 'read-only' : full ? 'danger-full-access' : 'workspace-write';
     const flags = ['--json', '--skip-git-repo-check', ...(agent.sessionId ? [] : ['--sandbox', mode])];
     if (agent.model) flags.push('-m', agent.model);
     for (const f of images) flags.push('-i', f.path);

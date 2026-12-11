@@ -1,6 +1,6 @@
 # PostgreSQL-managed beta
 
-Apiary `0.106.0-beta.5` is available for a single-owner pilot. It includes draft-first projects, scheduled maintenance, reviewed Proxmox VM requests, and recovery for stalled chat handoffs. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
+Apiary `0.106.0-beta.6` is available for a single-owner pilot. It includes draft-first projects, scheduled maintenance, reviewed Proxmox VM requests, recovery for stalled chat handoffs, and trusting a home device's own self-signed certificate. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
 
 ## Clean installation
 

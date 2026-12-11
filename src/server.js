@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { startNetLog, netSummary, netEvents, checkNetSettings } from './netsec.js';
 // HTTP + SSE server. Binds to localhost by default because agents can run commands on this machine.
+import { certTarget, pinOf, readCertificate, setTrust } from './tls-trust.js';
 import { typeOf } from './vault.js';
 import { alertChannelConfig, startAlertChannels } from './alert-channels.js';
 import { serviceMonitorConfig } from './service-health.js';
@@ -36,7 +37,7 @@ import { KINDS, ACTIONS } from './policy.js';
 import { authArgs } from './github.js';
 import * as orgfiles from './orgfiles.js';
 import * as transfer from './transfer.js';
-import { TYPES, historyView } from './infra.js';
+import { TYPES, historyView, explainFetch } from './infra.js';
 import { ResetGate, factoryReset } from './reset.js';
 import { snapshot as systemSnapshot } from './system.js';
 import { createReadStream } from 'node:fs';
@@ -1124,8 +1125,23 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       { const tm = /^\/api\/infra\/([\w-]+)\/troubleshoot$/.exec(url.pathname); if (tm && req.method === 'POST') return json(res, 202, await engine.troubleshoot(tm[1])); }
       if (url.pathname === '/api/infra' && req.method === 'GET') { const meta = engine.vault.list(); return json(res, 200, { items: engine.infra.view().map((i) => { const m = i.secret ? meta.find((x) => x.name === i.secret) : null; const ticket = engine.openTicket(i), { history, ...rest } = i, hv = history?.length ? historyView(i) : null; const guide = i.lib && guideFor(i.lib); return { ...rest, ...(guide ? { guide } : {}), ...(m ? { secretKind: typeOf(m) } : {}), ...(ticket ? { ticket } : {}), ...(hv ? { hist: { days: hv.days.map((d) => d.up), last30: hv.last30, since: hv.watchingSince } } : {}) }; }), types: TYPES }); }
       if (url.pathname === '/api/infra' && req.method === 'POST') { const it = engine.infra.add(await readBody(req)); engine.audit.add('infra', { actor: 'You', action: 'added a device', detail: it.name || it.id }); engine.emit('event', { type: 'infra' }); return json(res, 201, it); }
-      if ((r = m(/^\/api\/infra\/([\w-]+)(?:\/(test|confirm|answer|discover))?$/))) {
+      if ((r = m(/^\/api\/infra\/([\w-]+)(?:\/(test|confirm|answer|discover|cert))?$/))) {
         const [, id, act] = r;
+        // Trust this device's own (self-signed) certificate: GET shows what the device presents, POST {trust, fp} saves or removes it.
+        if (act === 'cert' && req.method === 'GET') {
+          const it = engine.infra.get(id); if (!it) throw Object.assign(new Error('No such item'), { status: 404 });
+          const t = certTarget(it); if (!t) throw Object.assign(new Error('Add an https web address or an address first'), { status: 400 });
+          const c = await readCertificate(t.host, t.port).catch((e) => { throw Object.assign(new Error(`Could not read the certificate: ${explainFetch(e)}`), { status: 502 }); });
+          return json(res, 200, { ...c, host: t.host, port: t.port, trusted: pinOf(it)?.fp === c.fp });
+        }
+        if (act === 'cert' && req.method === 'POST') {
+          const it = engine.infra.get(id); if (!it) throw Object.assign(new Error('No such item'), { status: 404 });
+          const b = await readBody(req), pin = await setTrust(it, { trust: !!b.trust, fp: b.fp });
+          engine.infra._save();
+          engine.audit.add('infra', { actor: 'You', action: pin ? 'trusted a device certificate' : 'stopped trusting a device certificate', detail: `${it.name}${pin ? `: SHA-256 ${pin.fp.slice(0, 23)}…` : ''}` });
+          engine.emit('event', { type: 'infra' });
+          return json(res, 200, it);
+        }
         if (req.method === 'PUT' && !act) { const it = engine.infra.update(id, await readBody(req)); engine.emit('event', { type: 'infra' }); return json(res, 200, it); }
         if (req.method === 'DELETE' && !act) { engine.audit.add('infra', { actor: 'You', action: 'removed a device', detail: id }); engine.infra.remove(id); engine.emit('event', { type: 'infra' }); return json(res, 200, { ok: true }); }
         if (req.method === 'POST' && act === 'test') { const it = await engine.testDevice(id); engine.audit.add('infra', { actor: 'You', action: 'tested a connection', detail: `${it.name || id}: ${it.status || ''}` }); engine.emit('event', { type: 'infra' }); return json(res, 200, it); }

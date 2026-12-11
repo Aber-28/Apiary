@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Trust a home device's own self-signed certificate (UniFi, Proxmox, Portainer and others) from **Infrastructure → Devices → Update**. Apiary shows the certificate and its SHA-256 fingerprint first, then accepts only that exact certificate from that address. The connection test, service health checks, website checks and Proxmox VM requests use it. A different certificate is refused before anything is sent.
+
 ## 0.106.0-beta.5
 
 - Keep queued teammate handoffs linked to the original task. Reject duplicate starts while a task or its subtask is queued or running.

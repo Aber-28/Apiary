@@ -43,6 +43,20 @@ Every device card shows a strip of the last 14 days: green when it worked all da
 
 Apiary records a change each time the regular check (every 5 minutes) or a test finds the device has gone from working to not working, or back.
 
+## Self-signed certificates
+
+Many home devices come with their own self-signed certificate: UniFi consoles, Proxmox, Portainer, TrueNAS and others. Apiary's checks refuse these by default, so the device shows **The security certificate is self-signed** and stays red even though it works.
+
+To trust such a device:
+
+1. On the device card, select **Update**.
+2. Tick **Trust this device's own certificate**. Apiary reads the certificate the device shows and displays who it is issued to, when it runs out and its SHA-256 fingerprint. Check it is your device. If you want to be sure, compare the fingerprint with the one in the device's own settings or in your browser.
+3. Select **Save**. Apiary tests the device again, and the card turns green.
+
+Apiary remembers only that exact certificate for that address and port. The connection test, service health checks, website checks and Proxmox VM requests then accept the device. Anything else, such as a different certificate at the same address, is refused before anything is sent, with **The certificate changed since you trusted it**. If you renewed the certificate yourself, tick the box again to trust the new one.
+
+Changing the device's address, port or web address removes the trust, because it belongs to the old address. Untick the box and save to stop trusting a certificate. Each change is recorded in the Audit log.
+
 ## Troubleshoot by itself
 
 Tick **Troubleshoot by itself when it goes down** on a device card to have Apiary do what pressing Troubleshoot does, without you. When the regular check finds the device down, Apiary checks again a minute later. If it is still down, it opens the support ticket (saying it started by itself) and starts troubleshooting. Repairs still need your yes, once per outage, as before. It is on for new websites and off for every other device until you turn it on.

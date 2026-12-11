@@ -1,3 +1,4 @@
+import { fetchFor } from './tls-trust.js';
 import { API } from './cloud.js';
 import { EXTRA_MONITORS, PUBLIC_MONITORS, LOGIN_MONITORS, inspectConnector, extraMonitorConfig } from './connector-health.js';
 import { run } from './exec.js';
@@ -59,7 +60,7 @@ async function hostAlarms(collect, hostIds) {
   return findings;
 }
 
-export async function inspectService(item, token, { fetchImpl = fetch, inspectWeb = webChain, runGovc = run } = {}) {
+export async function inspectService(item, token, { fetchImpl = fetchFor(item), inspectWeb = webChain, runGovc = run } = {}) {
   const type = item.monitor?.type || (item.type === 'website' ? 'website' : item.lib);
   if (type === 'website') {
     const web = await inspectWeb(item);

@@ -1,3 +1,4 @@
+import { fetchFor } from './tls-trust.js';
 import { randomUUID } from 'node:crypto';
 import { API } from './cloud.js';
 
@@ -116,10 +117,10 @@ async function remote(engine, { target, token }, path, body, query = {}) {
   try {
     const headers = { accept: 'application/json', ...API.proxmox.auth(token) };
     if (body) headers['content-type'] = 'application/x-www-form-urlencoded';
-    response = await (engine.proxmoxFetch || fetch)(endpoint, {
+    response = await (engine.proxmoxFetch || fetchFor(engine.infra.get(target.id)))(endpoint, {
       headers, method: body ? 'POST' : 'GET', body, redirect: 'error', signal: AbortSignal.timeout(8000),
     });
-  } catch { throw problem(502, 'Proxmox could not be reached over trusted HTTPS. Check the connection and certificate.'); }
+  } catch (e) { throw problem(502, e?.cause?.code === 'CERT_PIN_MISMATCH' || e?.code === 'CERT_PIN_MISMATCH' ? 'Proxmox showed a different certificate from the one you trusted. Check it, then trust it again under Infrastructure, Update.' : 'Proxmox could not be reached over trusted HTTPS. Check the connection, or if Proxmox uses its own self-signed certificate, tick Trust this device\'s own certificate under Infrastructure, Update.'); }
   if (!response.ok) {
     await response.body?.cancel();
     if ([401, 403].includes(response.status)) throw problem(response.status, 'Proxmox refused this token or its permissions.');

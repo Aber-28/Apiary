@@ -1,3 +1,4 @@
+import { fetchFor, pinOf } from './tls-trust.js';
 import { apiInfo } from './cloud.js';
 // The map of the person's infrastructure: devices, servers, VMs, websites and the links between them.
 // Things are added by hand, or proposed by an agent as "is this right?" cards that the person confirms.
@@ -71,7 +72,9 @@ export class Infra {
     const it = this.get(id); if (!it) throw err(404, 'No such item');
     const o = this._fields(b, it);
     if (o.name && o.name.toLowerCase() !== it.name.toLowerCase() && this.byName(o.name)) throw err(409, `You already have "${o.name}"`);
-    Object.assign(it, o); this._save(); return it;
+    Object.assign(it, o);
+    if (it.tlsPin && !pinOf(it)) delete it.tlsPin;   // a trusted certificate belongs to one address; a new address must be trusted again
+    this._save(); return it;
   }
   remove(id) {
     if (!this.get(id)) throw err(404, 'No such item');
@@ -120,8 +123,8 @@ export class Infra {
     const t0 = Date.now(); let ok = false, detail = '';
     try {
       if (it.url && (it.type === 'website' || it.type === 'service' || !it.address)) {
-        const r = await fetch(it.url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(8000) });
-        ok = r.status < 500; detail = `Answered with HTTP ${r.status}`;
+        const r = await fetchFor(it)(it.url, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(8000) });
+        ok = r.status < 500; detail = `Answered with HTTP ${r.status}${pinOf(it) ? ' (trusted certificate)' : ''}`;
         r.body?.cancel?.().catch(() => {});
       } else if (it.address) {
         const port = it.port || PORTS[it.type] || 22;
@@ -159,7 +162,7 @@ export class Infra {
 // A failed request in plain words: the cause code is what matters ("fetch failed" says nothing).
 export function explainFetch(e) {
   const c = e.cause?.code || e.code || '';
-  const W = { ENOTFOUND: 'The name could not be found', ECONNREFUSED: 'Connection refused', ETIMEDOUT: 'No answer (timed out)', ECONNRESET: 'The connection was cut off', EHOSTUNREACH: 'The address cannot be reached', CERT_HAS_EXPIRED: 'The security certificate has expired', ERR_TLS_CERT_ALTNAME_INVALID: 'The security certificate is for another name', DEPTH_ZERO_SELF_SIGNED_CERT: 'The security certificate is self-signed', SELF_SIGNED_CERT_IN_CHAIN: 'The security certificate is not trusted', UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'The security certificate cannot be verified' };
+  const W = { ENOTFOUND: 'The name could not be found', ECONNREFUSED: 'Connection refused', ETIMEDOUT: 'No answer (timed out)', ECONNRESET: 'The connection was cut off', EHOSTUNREACH: 'The address cannot be reached', CERT_HAS_EXPIRED: 'The security certificate has expired', ERR_TLS_CERT_ALTNAME_INVALID: 'The security certificate is for another name', DEPTH_ZERO_SELF_SIGNED_CERT: 'The security certificate is self-signed. If this is your own device, open Update and tick Trust this device\'s own certificate.', SELF_SIGNED_CERT_IN_CHAIN: 'The security certificate is not trusted. If this is your own device, open Update and tick Trust this device\'s own certificate.', UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'The security certificate cannot be verified. If this is your own device, open Update and tick Trust this device\'s own certificate.', UNABLE_TO_GET_ISSUER_CERT_LOCALLY: 'The security certificate is from an unknown issuer. If this is your own device, open Update and tick Trust this device\'s own certificate.', CERT_PIN_MISMATCH: 'The certificate changed since you trusted it. If you renewed it yourself, open Update and trust the new one; otherwise something may be in the way.' };
   if (W[c]) return W[c];
   if (e.name === 'TimeoutError' || e.name === 'AbortError') return 'No answer within 8 seconds';
   return c ? `${e.message} (${c})` : e.message;

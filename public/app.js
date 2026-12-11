@@ -3299,6 +3299,12 @@ function openLibraryForm(e, vault, done, { test = true } = {}) {
     body, err, h('div', { class: 'dlg-actions' }, h('button', { class: 'btn', value: 'cancel' }, 'Cancel'), add)));
   document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.showModal(); (e.fixed ? name : address).focus();
 }
+async function deleteInfraDevice(item) {
+  if (!confirm(`Delete "${item.name}" and its links from Apiary’s map?`)) return false;
+  await api(`/api/infra/${item.id}`, 'DELETE');
+  return true;
+}
+
 async function openInfraForm(types, items, secrets, item, done) {
   const cur = item || {};
   const f = (label, el) => h('label', { class: 'f' }, label, el);
@@ -3330,21 +3336,41 @@ async function openInfraForm(types, items, secrets, item, done) {
   });
   const trustRow = cur.id ? h('div', { class: 'f' }, h('label', { class: 'kv', style: 'gap:8px;font-weight:600' }, trustBox, "Trust this device's own certificate"), trustInfo) : null;
   const err = h('p', { class: 'hint', style: 'color:var(--err)', role: 'alert' });
-  const dlg = h('dialog', {}, h('form', { method: 'dialog' }, h('h2', {}, item ? `Update ${cur.name}` : 'Add something new'),
+  const setBusy = (busy) => {
+    save.disabled = busy;
+    if (remove) remove.disabled = busy;
+  };
+  const remove = item ? h('button', { class: 'btn danger', type: 'button', style: 'margin-right:auto', onclick: async () => {
+    setBusy(true);
+    err.textContent = '';
+    try {
+      if (!await deleteInfraDevice(cur)) return;
+      dlg.close();
+      toast('Device deleted from the map');
+      await done();
+    } catch (x) { err.textContent = x.message; }
+    finally { setBusy(false); }
+  } }, 'Delete') : null;
+  const save = h('button', { class: 'btn primary', value: 'save', onclick: async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    err.textContent = '';
+    try {
+      const body = { name: name.value, type: type.value, address: address.value, port: port.value, url: url.value, parentId: parent.value, links: links.filter((l) => l.cb.checked).map((l) => ({ to: l.id, label: l.lab.value })), secret: secret.value, os: os.value, location: where.value, notes: notes.value };
+      const saved = await (item ? api(`/api/infra/${cur.id}`, 'PUT', body) : api('/api/infra', 'POST', body));
+      if (item && trustBox.checked && shownFp && saved?.tlsPin?.fp !== shownFp) await api(`/api/infra/${cur.id}/cert`, 'POST', { trust: true, fp: shownFp });
+      else if (item && !trustBox.checked && saved?.tlsPin) await api(`/api/infra/${cur.id}/cert`, 'POST', { trust: false });
+      if (item && (trustBox.checked !== !!cur.tlsPin || shownFp !== (cur.tlsPin?.fp || null))) await api(`/api/infra/${cur.id}/test`, 'POST', {}).catch(() => {});
+      dlg.close(); toast(item ? 'Updated' : 'Added'); await done();
+    } catch (x) { err.textContent = x.message; }
+    finally { setBusy(false); }
+  } }, item ? 'Save' : 'Add');
+  const dlg = h('dialog', { 'aria-labelledby': 'infra-form-title' }, h('form', { method: 'dialog' }, h('h2', { id: 'infra-form-title' }, item ? `Update ${cur.name}` : 'Add something new'),
     f('Name', name), f('What is it?', type), f('Address (name or IP)', address), f('Port (optional)', port), f('Web address (for websites and web tools)', url), trustRow,
     f('Runs on', parent), others.length ? h('div', { class: 'f' }, h('b', { style: 'font-weight:600' }, 'Connects to'), links.map((l) => l.row)) : null,
     f('Login to use (from the Secrets vault)', secret), h('p', { class: 'hint' }, 'Only the name is kept here. The password stays encrypted in the vault.'),
     f('Operating system (optional)', os), f('Where it is (optional)', where), f('Notes (optional)', notes), err,
-    h('div', { class: 'dlg-actions' }, h('button', { class: 'btn', value: 'cancel' }, 'Cancel'), h('button', { class: 'btn primary', value: 'save', onclick: (e) => { e.preventDefault(); (async () => {
-      try {
-        const body = { name: name.value, type: type.value, address: address.value, port: port.value, url: url.value, parentId: parent.value, links: links.filter((l) => l.cb.checked).map((l) => ({ to: l.id, label: l.lab.value })), secret: secret.value, os: os.value, location: where.value, notes: notes.value };
-        const saved = await (item ? api(`/api/infra/${cur.id}`, 'PUT', body) : api('/api/infra', 'POST', body));
-        if (item && trustBox.checked && shownFp && saved?.tlsPin?.fp !== shownFp) await api(`/api/infra/${cur.id}/cert`, 'POST', { trust: true, fp: shownFp });
-        else if (item && !trustBox.checked && saved?.tlsPin) await api(`/api/infra/${cur.id}/cert`, 'POST', { trust: false });
-        if (item && (trustBox.checked !== !!cur.tlsPin || shownFp !== (cur.tlsPin?.fp || null))) await api(`/api/infra/${cur.id}/test`, 'POST', {}).catch(() => {});
-        dlg.close(); toast(item ? 'Updated' : 'Added'); done();
-      } catch (x) { err.textContent = x.message; }
-    })(); } }, item ? 'Save' : 'Add'))));
+    h('div', { class: 'dlg-actions' }, remove, h('button', { class: 'btn', value: 'cancel' }, 'Cancel'), save)));
   document.body.append(dlg); dlg.addEventListener('close', () => dlg.remove()); dlg.showModal(); name.focus();
 }
 
@@ -3402,7 +3428,7 @@ async function pageInfra(tab) {
     if (tab === 'map') {
       const m = items.length ? infraMap(items, types, edit) : null;
       if (m && S.mapFocus) { const f = S.mapFocus; S.mapFocus = null; requestAnimationFrame(() => setTimeout(() => m.focus?.(f), 250)); }
-      view.replaceChildren(head, tabs, ...cards, items.length ? h('div', { class: 'card' }, m.el, h('p', { class: 'hint', style: 'margin-top:8px' }, 'Boxes inside another box run on it. Arrows are connections; where two cross, one hops over the other with a small bump. Hover a box to follow its arrows. A green or red dot shows the last connection test; dashed boxes are waiting for you to confirm. Click a box to update it.')) : h('div', { class: 'card empty' }, 'Nothing here yet. Press Add new, or Help me map it and answer a few questions.'));
+      view.replaceChildren(head, tabs, ...cards, items.length ? h('div', { class: 'card' }, m.el, h('p', { class: 'hint', style: 'margin-top:8px' }, 'Boxes inside another box run on it. Arrows are connections; where two cross, one hops over the other with a small bump. Hover a box to follow its arrows. A green or red dot shows the last connection test; dashed boxes are waiting for you to confirm. Click a box to edit or delete it.')) : h('div', { class: 'card empty' }, 'Nothing here yet. Press Add new, or Help me map it and answer a few questions.'));
       return;
     }
     const rows = real.map((i) => {
@@ -3440,7 +3466,7 @@ async function pageInfra(tab) {
         i.status ? h('p', { class: 'hint' }, `${i.status.detail} (${ago(i.status.at)})`) : null, i.notes ? rich(i.notes) : null,
         deviceHistory(i), autoTroubleToggle(i, draw),
         i.url ? h('button', { class: 'btn', onclick: () => editServiceMonitor(i, draw) }, i.monitor ? 'Edit service health check' : 'Set up service health check') : null,
-        panel, h('div', { class: 'formrow', style: 'margin-top:6px' }, fixBtn, test, discover, h('button', { class: 'btn', onclick: () => edit(i) }, 'Update'), h('button', { class: 'btn danger', onclick: guard(async () => { if (!confirm(`Remove "${i.name}" from the map? Nothing on the real machine changes.`)) return; await api(`/api/infra/${i.id}`, 'DELETE'); draw(); }) }, 'Remove')));
+        panel, h('div', { class: 'formrow', style: 'margin-top:6px' }, fixBtn, test, discover, h('button', { class: 'btn', onclick: () => edit(i) }, 'Update'), h('button', { class: 'btn danger', onclick: guard(async () => { if (await deleteInfraDevice(i)) await draw(); }) }, 'Remove')));
     });
     view.replaceChildren(head, tabs, ...allBar, ...cards, rows.length ? rows : (cards.length ? [] : h('div', { class: 'card empty' }, 'Nothing here yet. Add your Proxmox host, Raspberry Pi, VMs or websites, or press Help me map it and the CEO will ask you a few questions.')));
   };

@@ -1307,8 +1307,14 @@ export async function main(links = []) {
     spawn('sh', ['-c', 'sleep 1; exec "$@"', 'sh', process.execPath, ...process.argv.slice(1)], { detached: true, stdio: 'ignore', env: process.env, cwd: process.cwd() }).unref();
     setTimeout(() => process.exit(0), 200);
   };
-  const alertChannels = alertChannelConfig(process.env.APIARY_ALERT_CHANNELS);
-  const stopAlertChannels = alertChannels.length ? startAlertChannels(engine,alertChannels) : null;
+  let stopAlertChannels = null;
+  try {
+    const channels = alertChannelConfig(process.env.APIARY_ALERT_CHANNELS);
+    if (channels.length) stopAlertChannels = startAlertChannels(engine, channels);
+  } catch (error) {
+    engine.alertChannelError = error.message;
+    console.error('Alert channels:', error.message);
+  }
   // The UniFi gateway's security log: on when set in the service environment or switched on under Infrastructure, Network security.
   try { await startNetLog(engine); } catch (e) { console.error('UniFi security log:', e.message); }
   setInterval(() => engine.unifiLog?.prune(), 3600000).unref();
@@ -1336,7 +1342,7 @@ export async function main(links = []) {
     const bound = server.address();
     const local = bound.address === '0.0.0.0' || bound.address === '::' ? '127.0.0.1' : bound.address;
     engine.baseUrl = `http://${local.includes(':') ? `[${local}]` : local}:${bound.port}`;
-    console.log(`Apiary ${VERSION} running at http://${HOST}:${PORT}${TOKEN ? `/?token=${TOKEN}` : ''}`);
+    console.log(`Apiary ${VERSION} running at http://${HOST}:${bound.port}${TOKEN ? `/?token=${TOKEN}` : ''}`);
     if (links.length) { console.log('\nOpen it from another device on your network with:'); for (const l of links) console.log('  ' + l); console.log('Keep these links private: anyone who has one can run commands as you.\n'); }
     console.log('Connected:', engine.available.map((p) => `${p.id} (${p.method})`).join(', ') || 'nothing yet');
   });

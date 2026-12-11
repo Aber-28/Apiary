@@ -14,3 +14,5 @@ APIARY_ALERT_CHANNELS='[{"type":"slack","secret":"Slack alerts"},{"type":"discor
 ```
 
 Open a disposable support ticket and trigger a ticket alert to check delivery. Apiary limits each channel to five sends per minute and suppresses duplicate notifications for five minutes. Check the audit log for delivery failures. Apiary accepts only the official Slack and Discord webhook hostname and path formats, and requires trusted TLS for mail.
+
+If the setting cannot be read, Apiary starts with the additional channels disabled and shows the reason under **Infrastructure → Health**. Correct the setting and restart Apiary.

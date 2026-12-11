@@ -5,29 +5,53 @@ const problem = (status, message) => Object.assign(new Error(message), { status 
 const pending = new WeakSet();
 const validName = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 const validNode = /^[\w][\w.-]{0,62}$/;
-const requestPattern = /^\s*(?:(?:please|can you|could you)\s+)?(?:create|provision)\s+(?:(?:a|an)\s+)?(?:new\s+)?(?:vm|virtual machine)\b[^\n]*?\s+(?:on|in)\s+proxmox\b([^\n]*)$/i;
+const requestPattern = /^\s*(?:(?:please|can you|could you)\s+)?(?:create|provision)\s+(?:(?:a|an)\s+)?(?:new\s+)?(?:vm|virtual machine)\b([^\r\n]*?)\s+(?:on|in)\s+proxmox\b([^\r\n]*)$/i;
 
 function requests(engine) {
   return (engine.store.data.proxmoxVmRequests ||= {});
 }
 
+// This shortcut handles only a VM specification. Leave the entire message in
+// chat if any part is outside the fields in the request form.
+function parseVmFields(text, brief) {
+  let rest = text.trim();
+  while (rest) {
+    const value = /^(?:(?:,|with\b|and\b)\s*)?(?:(?:named|called)\s+["']?([a-z0-9-]+)["']?|(\d{1,3})\s*(?:v?cpus?|cores?)|(\d{1,7})\s*(gb|gib|mb|mib)\s*(?:of\s+)?(?:memory|ram)|vm\s*id\s*(\d{3,9}))(?=$|[\s,])/i.exec(rest);
+    if (!value) return false;
+    const [, name, cores, memory, units, vmid] = value;
+    const field = name ? 'name' : cores ? 'cores' : memory ? 'memory' : 'vmid';
+    if (Object.hasOwn(brief, field)) return false;
+    brief[field] = name || Number(cores || memory || vmid) * (/^g/i.test(units || '') ? 1024 : 1);
+    rest = rest.slice(value[0].length).trim();
+  }
+  return true;
+}
+
 export function proxmoxChatDraft(engine, text) {
-  const input = String(text);
-  const match = input.length <= 1000 && requestPattern.exec(input);
+  const input = String(text).trim();
+  const match = input.length <= 1000 && requestPattern.exec(input.replace(/[.!?]$/, ''));
   if (!match) return null;
   const message = engine._redact(input).slice(0, 1000);
-  const number = (pattern) => Number(pattern.exec(message)?.[1]) || undefined;
-  const gb = number(/\b(\d{1,5})\s*(?:gib|gb)\s*(?:of\s+)?(?:memory|ram)\b/i);
-  const hint = match[1].trim().replace(/[.!?]$/, '').replace(/^(?:host|cluster)\s+/i, '')
-    .split(/(?:^|\s+)(?:with|named|called|using|please)\b/i)[0].trim().replace(/^["']|["']$/g, '');
-  return newVmRequest(engine, {
-    message,
-    name: /\b(?:named|called)\s+["']?([a-z0-9-]+)(?=["'\s.,!?]|$)/i.exec(message)?.[1],
-    cores: number(/\b(\d{1,3})\s*(?:v?cpus?|cores?)\b/i),
-    memory: gb ? gb * 1024 : number(/\b(\d{1,7})\s*(?:mib|mb)\s*(?:of\s+)?(?:memory|ram)\b/i),
-    vmid: number(/\bvm\s*id\s*(\d{3,9})\b/i),
-    targetHint: engine._redact(hint).slice(0, 250),
-  });
+  const brief = { message, targetHint: '' };
+  if (!parseVmFields(match[1], brief)) return null;
+  let rest = match[2].trim();
+  // Use exact names from the connection registry. A quoted name or a single
+  // explicit host name is also useful while its connection is being added.
+  const explicit = /^(?:(?:host|cluster)\s+)?(?:"([^"]+)"|'([^']+)')(?=$|[\s,])|^(?:host|cluster)\s+([a-z0-9.-]+)(?=$|[\s,])/i.exec(rest);
+  if (explicit) {
+    brief.targetHint = engine._redact(explicit[1] || explicit[2] || explicit[3]);
+    rest = rest.slice(explicit[0].length).trim();
+  } else {
+    const name = targets(engine).flatMap(target => [target.name, new URL(target.origin).hostname])
+      .sort((a, b) => b.length - a.length)
+      .find(name => rest.slice(0, name.length).toLowerCase() === name.toLowerCase() && /^[\s,]?$/.test(rest.charAt(name.length)));
+    if (name) {
+      brief.targetHint = name;
+      rest = rest.slice(name.length).trim();
+    }
+  }
+  if (!parseVmFields(rest, brief)) return null;
+  return newVmRequest(engine, brief);
 }
 
 export function newVmRequest(engine, brief = {}) {

@@ -8,8 +8,12 @@ import http from 'node:http';
 import { isIP } from 'node:net';
 
 const FP = /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/;
+const PEM = /^-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]+-----END CERTIFICATE-----\n$/;
 const bare = (h) => String(h || '').replace(/^\[(.*)\]$/, '$1');
 const fail = (message, code) => Object.assign(new Error(message), { code });
+const toPem = (der) => der ? `-----BEGIN CERTIFICATE-----\n${der.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n` : '';
+// Certificate checks that fail because the device shows a different certificate from the trusted one.
+const VERIFY = /CERT|SELF_SIGNED|UNABLE_TO|ALTNAME|ISSUER|SIGNATURE|CHAIN|PIN/;
 
 // Where the device's certificate is checked: its https web address, otherwise its address and port.
 export function certTarget(item) {
@@ -28,11 +32,12 @@ export function certTarget(item) {
 // The saved pin, only while it still belongs to the device's current address.
 export function pinOf(item) {
   const p = item?.tlsPin, t = certTarget(item);
-  if (!p || !FP.test(p.fp || '') || !t) return null;
+  if (!p || !FP.test(p.fp || '') || !PEM.test(p.pem || '') || !t) return null;
   return p.host.toLowerCase() === t.host.toLowerCase() && p.port === t.port ? p : null;
 }
 
-// Read the certificate a device presents, without trusting it.
+// Read the certificate a device presents, to show it to the person before they decide. This is the one place that
+// accepts an unverified certificate: it only reads the certificate and closes, nothing is sent and nothing is trusted.
 export function readCertificate(host, port, { timeout = 8000 } = {}) {
   const address = bare(host);
   return new Promise((resolve, reject) => {
@@ -40,7 +45,7 @@ export function readCertificate(host, port, { timeout = 8000 } = {}) {
       const c = s.getPeerCertificate() || {}; const authorized = s.authorized, why = s.authorizationError; s.end();
       if (!c.fingerprint256) return reject(fail('The device did not present a certificate', 'NO_CERT'));
       resolve({
-        fp: c.fingerprint256, subject: c.subject?.CN || c.subject?.O || '', issuer: c.issuer?.CN || c.issuer?.O || '',
+        fp: c.fingerprint256, pem: toPem(c.raw), subject: c.subject?.CN || c.subject?.O || '', issuer: c.issuer?.CN || c.issuer?.O || '',
         names: String(c.subjectaltname || '').replace(/DNS:|IP Address:/g, '').slice(0, 200),
         validFrom: Date.parse(c.valid_from) || null, validTo: Date.parse(c.valid_to) || null,
         trustedAnyway: !!authorized, why: authorized ? '' : String(why?.code || why || ''),
@@ -51,18 +56,24 @@ export function readCertificate(host, port, { timeout = 8000 } = {}) {
   });
 }
 
-// A TLS connection that is handed over only when the device shows the trusted certificate.
-function pinnedSocket(host, port, fp, timeout, signal) {
+// A verified TLS connection whose only trust anchor is the certificate the person trusted, and whose fingerprint must
+// match it exactly. The host name is not compared: home devices rarely have one in their certificate, and the
+// fingerprint already pins this one certificate. A different certificate fails the handshake, before anything is sent.
+function pinnedSocket(host, port, pin, timeout, signal) {
   return new Promise((resolve, reject) => {
-    const s = tls.connect({ host, port, servername: isIP(host) ? undefined : host, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'], timeout }, () => {
-      if (s.getPeerCertificate()?.fingerprint256 !== fp) { s.destroy(); return reject(fail('The certificate changed since you trusted it', 'CERT_PIN_MISMATCH')); }
+    const s = tls.connect({
+      host, port, servername: isIP(host) ? undefined : host, ALPNProtocols: ['http/1.1'], timeout,
+      rejectUnauthorized: true, ca: [pin.pem], allowPartialTrustChain: true,
+      checkServerIdentity: (_name, cert) => (cert?.fingerprint256 === pin.fp ? undefined : fail('The certificate changed since you trusted it', 'CERT_PIN_MISMATCH')),
+    }, () => {
+      if (s.getPeerCertificate()?.fingerprint256 !== pin.fp) { s.destroy(); return reject(fail('The certificate changed since you trusted it', 'CERT_PIN_MISMATCH')); }
       s.setTimeout(0); signal?.removeEventListener('abort', onAbort); resolve(s);
     });
     const onAbort = () => s.destroy(signal.reason || fail('Aborted', 'ABORT_ERR'));
     if (signal?.aborted) return onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
     s.once('timeout', () => s.destroy(fail('No answer (timed out)', 'ETIMEDOUT')));
-    s.once('error', reject);
+    s.once('error', (e) => reject(VERIFY.test(String(e?.code || '')) ? fail('The certificate changed since you trusted it', 'CERT_PIN_MISMATCH') : e));
   });
 }
 
@@ -75,7 +86,7 @@ function pinnedFetch(pin, { maxBytes = 5e6 } = {}) {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.protocol !== 'https:' || bare(url.hostname).toLowerCase() !== pin.host.toLowerCase() || (Number(url.port) || 443) !== pin.port) return fetch(input, init);
     const host = bare(url.hostname), port = pin.port, signal = init.signal, method = (init.method || 'GET').toUpperCase();
-    const socket = await pinnedSocket(host, port, pin.fp, 8000, signal);
+    const socket = await pinnedSocket(host, port, pin, 8000, signal);
     const body = bodyOf(init.body), headers = { ...headerObject(init.headers), host: url.host };
     if (body !== undefined && headers['content-length'] === undefined) headers['content-length'] = String(Buffer.byteLength(body));
     return new Promise((resolve, reject) => {
@@ -115,6 +126,6 @@ export async function setTrust(item, { trust, fp }, read = readCertificate) {
   if (!t) throw Object.assign(new Error('Add an https web address or an address first'), { status: 400 });
   const c = await read(t.host, t.port).catch((e) => { throw Object.assign(new Error(`Could not read the certificate (${e.code || e.message})`), { status: 502 }); });
   if (!fp || String(fp).toUpperCase() !== c.fp) throw Object.assign(new Error('The certificate is not the one you were shown. Look at it again before trusting it.'), { status: 409 });
-  item.tlsPin = { fp: c.fp, host: t.host, port: t.port, subject: c.subject, issuer: c.issuer, validTo: c.validTo, at: Date.now() };
+  item.tlsPin = { fp: c.fp, pem: c.pem, host: t.host, port: t.port, subject: c.subject, issuer: c.issuer, validTo: c.validTo, at: Date.now() };
   return item.tlsPin;
 }

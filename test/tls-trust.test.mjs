@@ -90,6 +90,34 @@ try {
   await infra.test(it.id, { notify: false });
   assert.equal(it.status.ok, false);
 
+  // Proxmox-style: a leaf (not a CA) signed by the device's own root CA, and the device sends only the leaf.
+  // Also a self-signed leaf that is explicitly not a CA. Both are trusted on their own fingerprint.
+  const sh = (args) => execFileSync('openssl', args, { stdio: 'ignore', cwd: dir });
+  sh(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=pve-root-ca', '-keyout', 'ca.key', '-out', 'ca.pem']);
+  sh(['req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=pve.local', '-keyout', 'pve.key', '-out', 'pve.csr']);
+  sh(['x509', '-req', '-in', 'pve.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '30', '-out', 'pve.pem']);
+  sh(['req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=pve.local', '-keyout', 'pve2.key', '-out', 'pve2.csr']);
+  sh(['x509', '-req', '-in', 'pve2.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '30', '-out', 'pve2.pem']);
+  sh(['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=leaf.local', '-addext', 'basicConstraints=critical,CA:FALSE', '-keyout', 'leaf.key', '-out', 'leaf.pem']);
+  const rd = (n) => readFileSync(path.join(dir, n));
+  for (const [k, c] of [['pve.key', 'pve.pem'], ['leaf.key', 'leaf.pem']]) {
+    const srv = await serve({ key: rd(k), cert: rd(c) });
+    try {
+      const port = srv.address().port, dev = { url: `https://127.0.0.1:${port}` };
+      await setTrust(dev, { trust: true, fp: new X509Certificate(rd(c)).fingerprint256 });
+      const ok = await fetchFor(dev)(dev.url + '/hello');
+      assert.equal(ok.status, 200, c);
+    } finally { srv.close(); }
+  }
+  // Same issuer, same name, different certificate: still refused.
+  const a = await serve({ key: rd('pve.key'), cert: rd('pve.pem') }), b = await serve({ key: rd('pve2.key'), cert: rd('pve2.pem') });
+  try {
+    const dev = { url: `https://127.0.0.1:${a.address().port}` };
+    await setTrust(dev, { trust: true, fp: new X509Certificate(rd('pve.pem')).fingerprint256 });
+    const moved = { url: `https://127.0.0.1:${b.address().port}`, tlsPin: { ...dev.tlsPin, port: b.address().port } };
+    await assert.rejects(fetchFor(moved)(moved.url + '/hello'), (x) => x.code === 'CERT_PIN_MISMATCH' || x.cause?.code === 'CERT_PIN_MISMATCH');
+  } finally { a.close(); b.close(); }
+
   // Removing the trust.
   await setTrust(item, { trust: false });
   assert.equal(item.tlsPin, undefined);

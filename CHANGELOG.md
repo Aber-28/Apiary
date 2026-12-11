@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## 0.106.0-beta.7
+
+- Click a device on the infrastructure map and select **Delete** at the bottom of its dialog to remove it and its links from the map after confirmation.
 - Show consecutive automatic command approvals for the same agent as one counted notice in chat and task conversations. Each approval stays in the audit log.
 
 ## 0.106.0-beta.6

@@ -34,6 +34,8 @@ For an ordinary task, ask its agent to close it. Apiary's evidence check can req
 
 A blocked task shows **Why it is stuck** and **What to do**, with numbered steps. For example, if the AI ran out of credits it tells you to switch the AI in the chat header, and if the agent is waiting for an answer it points you to Approvals.
 
+If a chat task or handoff shows **No active run**, open its conversation and check what was completed, including any external changes. Open any unfinished subtasks from the **Subtasks** list and review those first. When you know what still needs doing, use **Start work on this task** on the task that needs to resume.
+
 ## The conversation on a task
 
 The Conversation on a task page reads like the chat: your messages on the right, each agent's on the left in its own colour, newest at the bottom, already scrolled down when you open it. Handoffs and other events show as thin grey lines between the messages, code appears on a black background, and your own paragraphs are kept as you typed them.

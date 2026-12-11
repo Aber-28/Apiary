@@ -5,6 +5,7 @@
 // These are Engine methods (they use `this` the same way); engine.js adds them to the Engine with useMethods().
 import { assessEvidence, evidenceLine } from '../evidence.js';
 import { suggestModel } from '../models.js';
+import { NO_ACTIVE_TASK_RUN } from './unblock.js';
 
 const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 // Causes that only the person can deal with: a specialist cannot fix these, so they go straight to you.
@@ -34,7 +35,12 @@ export class FinishMethods {
       const ask = ev.kind === 'missing'
         ? `Before ${t.code} can be closed: you said you made ${ev.missing.join(', ')}, but ${ev.missing.length === 1 ? 'that file is' : 'those files are'} not in your workspace. Make ${ev.missing.length === 1 ? 'it' : 'them'} now, or say where ${ev.missing.length === 1 ? 'it is' : 'they are'}. If the work is really done another way, say exactly what you did and how to check it.`
         : `Before ${t.code} can be closed, show what was done. Your reply was short and nothing changed in your workspace. Either finish the work now, or reply with what you did and how the person can check it (the files you changed, the commands you ran and their result, or the full answer). If you could not do it, say so and why.`;
-      setTimeout(() => { this.send(agent.id, ask, null, { taskId: t.id, evidenceRetry: true }).catch(() => {}); }, 50).unref?.();
+      const finishTaskRun = this._beginTaskRun(t.id);
+      setTimeout(() => {
+        try { this.send(agent.id, ask, null, { taskId: t.id, evidenceRetry: true }).catch(() => {}); }
+        catch { /* a refused turn is handled by the idle-task check */ }
+        finally { finishTaskRun(); }
+      }, 50).unref?.();
       return false;
     }
     delete t.evidenceAsked;
@@ -90,7 +96,7 @@ export class FinishMethods {
   // ---------- 3. fix it first ----------
   // A task just got stuck. Unless only the person can deal with it, the strongest model has one go at fixing it.
   _fixBlocked(t) {
-    if (!this.fixFirst || t.postgresLink || t.fixTried || process.env.APIARY_NO_FIX) return false;
+    if (!this.fixFirst || t.postgresLink || t.reason === NO_ACTIVE_TASK_RUN || t.fixTried || process.env.APIARY_NO_FIX) return false;
     const who = t.assignee && this.agents[t.assignee.id];
     if (!who || who.retired || !this.available.length || (who.provider === 'mock' && !process.env.APIARY_FINISH_MOCK)) return false;   // the pretend AI cannot fix anything
     const help = this.stuckHelp(t);

@@ -52,7 +52,7 @@ import { ToolInstaller } from './tools.js';
 import { SupportMethods } from './engine/support.js';
 import { MeetingMethods } from './engine/meetings.js';
 import { SecretMethods } from './engine/secrets.js';
-import { UnblockMethods } from './engine/unblock.js';
+import { NO_ACTIVE_TASK_RUN, UnblockMethods } from './engine/unblock.js';
 import { FinishMethods } from './engine/finish.js';
 import { netContext } from './netsec.js';
 import { NamingMethods } from './engine/naming.js';
@@ -150,6 +150,7 @@ export class Engine extends EventEmitter {
     this.tasks.onBlocked = (t) => { if (!this._fixBlocked(t)) this._explainBlocked(t); };
     this.finishAsking = new Set();
     this.curTask = new Map();   // agent id -> the task it is working on right now
+    this.taskRuns = new Map();  // task id -> queued or running turns and delegated work
     this.tickets = new Tickets(store);
     this.repos = new Repos(store, () => this.connections.get('github'), path.join(path.dirname(store.file), 'repos'));
     this.userLeases = new Map(); // agentId -> Map(secret name -> username), same lifetime as leases
@@ -991,10 +992,14 @@ export class Engine extends EventEmitter {
     if (!from && !opts.noQuick) { const q = this._quick(agent, text, opts); if (q !== null) return Promise.resolve(q); }
     const rt = this.rootOf(agent);
     if (rt.kind !== 'general' && this.stageOf(rt) === 'closed') throw httpErr(409, 'This project is closed. Reopen it (Projects page) to continue. Nothing has been deleted.');
+    const finishTaskRun = this._beginTaskRun(opts.taskId);
     const prev = this.chains.get(agentId) || Promise.resolve();
     const run = prev.catch(() => {}).then(() => this._converse(agent, text, from, opts));
     this.chains.set(agentId, run);
-    const clear = () => { if(this.chains.get(agentId)===run)this.chains.delete(agentId); };
+    const clear = () => {
+      if (this.chains.get(agentId) === run) this.chains.delete(agentId);
+      finishTaskRun();
+    };
     run.then(clear,clear);
     return run;
   }
@@ -1169,7 +1174,13 @@ export class Engine extends EventEmitter {
       s += '\nINFRASTRUCTURE MAP: the person keeps a map of their devices, servers, VMs, websites and how they connect (Infrastructure page). When they mention a device, server, VM, website or service, or you learn one while working, propose it and Apiary shows it to them as an "Is this right?" card; nothing is added until they confirm. Guess sensible details from your own knowledge (type, what it runs on, what it connects to), say why in "why", and when something important is unknown ask in "question" (for example where it is stored, its address, or which secret in the vault logs in to it). Only ask when it matters. Never put passwords in the map: name the vault secret in "notes" instead.\n```apiary-infra\n{"items":[{"name":"pve1","type":"proxmox|server|vm|container|pi|nas|router|switch|website|service|database|cloud|device|other","address":"10.0.0.5","hostedOn":"Existing item name","connectsTo":["Other item name"],"notes":"Optional","why":"Why you think so","question":"Optional question for the person"}]}\n```\n' + (known ? 'Already on the map:\n' + known + '\n' : '');
     }
     { const ct = this.tasks.all[this.curTask.get(agent.id)];
-      if (ct) s += `\nCURRENT TASK: ${ct.code} "${ct.title}". Every piece of work has a task code. If you hand work to a teammate (apiary-assign, apiary-send or a sub-agent), Apiary opens a linked subtask for it, waits for the teammate, and the teammate closes it ("Closed by <name>. Refer to ${ct.code}"). You then get the result with its code and carry on, or close your own task by finishing. Mention task codes when you report.\n`; }
+      if (ct) {
+        s += `\nCURRENT TASK: ${ct.code} "${ct.title}". Use apiary-assign, apiary-send or apiary-spawn to hand off work. A handoff is confirmed by Apiary and opens a linked subtask. Report actual handoffs with their task codes. Assignment in prose does not dispatch work.\n`;
+        const children = this.tasks.children(ct);
+        if (children.length) s += 'Linked subtasks:\n' + children.map((child) =>
+          `- ${child.code} (${child.assignee?.name || 'unassigned'}): ${child.status === 'inprogress' ? (this._hasTaskRun(child) ? 'queued or running' : 'no active run') : STATUS_LABELS[child.status]}`).join('\n') + '\n';
+      }
+    }
     if (agent.kind === 'general' || agent.org || !agent.parentId || agent.member) {
       const rb = this.runbooks.promptText();
       s += '\nRUNBOOKS: when you solve a problem that could come back (a fix, a setup, a recovery), save the steps so they can be followed next time. Add a block ```apiary-runbook\n{"title":"Short name","problem":"When this applies","steps":["Step one","Step two"],"tags":["server"]}\n```. Never put passwords, keys or tokens in a runbook; say which secret to use by name. It is saved as a draft that the human must read and approve before it is trusted.\n' +
@@ -1893,9 +1904,17 @@ export class Engine extends EventEmitter {
     const t = this.tasks.assertLegacy(id), who = (t.assignee && this.agents[t.assignee.id]) || this._ceo();
     if (!who) throw httpErr(409, 'There is no agent to do this yet. Set up your CEO first.');
     if (t.status === 'done') throw httpErr(409, 'This task is already done. Move it back to To do first.');
+    if (this._hasTaskRun(t)) throw httpErr(409, 'This task or one of its subtasks is already queued or running.');
+    const needsReview = t.status === 'blocked' && t.reason === NO_ACTIVE_TASK_RUN;
+    if (needsReview) {
+      const open = this.tasks.children(t).filter((child) => child.status !== 'done');
+      if (open.length) throw httpErr(409, `Review ${open.map((child) => child.code).join(', ')} before restarting this task.`);
+    }
     if (t.status !== 'inprogress') this.tasks.update(id, { status: 'inprogress', assignee: { id: who.id, name: who.name } }, 'you');
-    const prompt = `Task from the board: ${t.title}\n\nTask code: ${t.code}\n\n${t.notes || '(no more detail given)'}\n\nDo it, or hand it to the right teammate. Keep ${t.code} up to date with an apiary-task block that includes \"code\":\"${t.code}\".${t.images?.length ? `\n\n(${t.images.length === 1 ? 'A picture is' : `${t.images.length} pictures are`} attached to this task.)` : ''}`;
-    this.send(who.id, prompt, null, { taskId: t.id, ...(t.images?.length ? { images: t.images } : {}) }).catch(() => {});
+    const review = needsReview ? '\n\nStart by checking the history and verifying what changed. Carry on only with work that remains. If you cannot verify prior changes, ask the human before repeating any action.' : '';
+    const prompt = `Task from the board: ${t.title}\n\nTask code: ${t.code}\n\n${t.notes || '(no more detail given)'}\n\nDo it, or hand it to the right teammate. Keep ${t.code} up to date with an apiary-task block that includes \"code\":\"${t.code}\".${review}${t.images?.length ? `\n\n(${t.images.length === 1 ? 'A picture is' : `${t.images.length} pictures are`} attached to this task.)` : ''}`;
+    try { this.send(who.id, prompt, null, { taskId: t.id, ...(t.images?.length ? { images: t.images } : {}) }).catch(() => {}); }
+    catch (e) { this._reviewIdleTask(t.id); throw e; }
     return { started: true, agent: who.name };
   }
   // Everything that has a short ID, so the page can show each one as a small status chip. Secrets give their name only, never a value.
@@ -1963,6 +1982,10 @@ export class Engine extends EventEmitter {
     const tried = (t.log || []).map((l) => l.text).filter((x) => /Trying again|different way|takes over|carrying on|restarted|Went ahead despite/i.test(x)).slice(-4);
     const carry = 'Then open this task and press "Ask the agent to carry on".';
     const ask = (why, steps, known = true) => ({ why, steps, tried, known });
+    if (t.reason === NO_ACTIVE_TASK_RUN) return ask(NO_ACTIVE_TASK_RUN, [
+      'Read the conversation and check what changes were already made before doing more work.',
+      kids.length ? `Review ${kids.map((k) => k.code).join(', ')} first.` : 'If work remains, open this task and press "Start work on this task".',
+    ]);
     if (!who) return ask('Nobody is assigned to this task, so nobody can work on it.', ['Open the task and choose who does it (the "Responsible" list).', 'Press "Start work on this task".']);
     if (asks.length) return ask(`${name} is waiting for your answer: "${asks[0].title}".`, ['Open Approvals (or the project chat, where the question also appears).', 'Read the request.', 'Press Approve, or Deny if you do not want it. The work carries on right after.']);
     const KNOWN = [
@@ -2025,7 +2048,7 @@ export class Engine extends EventEmitter {
     // A plain message to the CEO in the general chat (web or Telegram) is a conversation, not a task. A task is opened only once it
     // turns out to be work: the CEO says so ("job":true in its status) or hands it to someone.
     if (!sender && !opts.parent && root.kind === 'general' && !agent.parentId) return { task: null, own: true, lazy: { text, opts } };
-    const parent = opts.parent || (sender ? this.curTask.get(sender.id) : null) || null;
+    const parent = opts.parent !== undefined ? opts.parent : (sender ? this.curTask.get(sender.id) : null) || null;
     return this._newChatTask(agent, text, sender, parent, root, opts);
   }
   _newChatTask(agent, text, sender, parent, root, opts) {
@@ -2055,8 +2078,8 @@ export class Engine extends EventEmitter {
       const open = this.tasks.children(t).filter((k) => k.status !== 'done');
       const st = this.turnStatus.get(agent.id);
       if (st ? st.state === 'blocked' || st.state === 'needs-you' : looksBlocked(text)) { this.tasks.update(t.id, { status: 'blocked', reason: clipText(st?.reason || String(text).replace(/\s+/g, ' ').trim(), 160) }, agent.name); return; }
-      if (st?.state === 'working') { t.log.push({ at: Date.now(), text: `${agent.name} is still working on it${st.reason ? ': ' + clipText(st.reason, 120) : ''}` }); this.store.save(); return; }
-      if (open.length) { t.log.push({ at: Date.now(), text: `${agent.name} replied, but ${open.map((k) => k.code).join(', ')} ${open.length > 1 ? 'are' : 'is'} not finished yet, so this stays open` }); this.store.save(); return; }
+      if (st?.state === 'working') { this._taskNote(t, `${agent.name} reported unfinished work${st.reason ? ': ' + clipText(st.reason, 120) : ''}`); return; }
+      if (open.length || (this.taskRuns.get(t.id) || 0) > Number(!!w.tracked)) return;
       if (!this._evidenceGate(w, agent, t, text)) return;   // nothing to show for it yet: asked once, then blocked
       delete t.evidenceAsked; delete t.workCommands; delete t.workStartedAt;
       this.tasks.update(t.id, { status: 'done' }, agent.name); this.audit.add('task', { actor: agent.name, project: this._pname(agent), action: `closed ${t.code}`, detail: this.tasks.all[t.id].closure });
@@ -2066,6 +2089,7 @@ export class Engine extends EventEmitter {
   async _converse(agent, userText, from, opts = {}) {
     opts.signal?.throwIfAborted();
     const w = this._openWork(agent, userText, from, opts);
+    if (w) w.tracked = !!opts.taskId;
     if (opts.replyTo) this.replyTurns.add(agent.id);
     // Work for a standalone task or a ticket is kept in that room: it does not show in the agent's chat (the general chat for the CEO).
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
@@ -2073,7 +2097,11 @@ export class Engine extends EventEmitter {
     this.turnStatus.delete(agent.id); this.workCmds.delete(agent.id); if (w?.lazy) this.lazyWork.set(agent.id, w);
     try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true, opts.signal, opts.draftPlan === true); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
-    finally { this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id); if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id); }
+    finally {
+      this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id);
+      if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id);
+      if (w?.task && !opts.taskId) this._reviewIdleTask(w.task.id);
+    }
   }
   async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal, draftPlan = false) {
     this.stopped.delete(agent.id);
@@ -2157,7 +2185,7 @@ export class Engine extends EventEmitter {
           const job = this._assignJob(agent, a, notes);
           if (job) jobs.push(job);
         }
-        const results = await Promise.all(jobs);
+        const results = (await Promise.all(jobs)).filter(Boolean);
         this.waitingOn.delete(agent.id);
         if (this.stopped.has(agent.id)) throw Object.assign(new Error('stopped'), { name: 'AbortError' });
 
@@ -2305,19 +2333,27 @@ export class Engine extends EventEmitter {
     const { peer, error } = await this._findPeer(agent, m.to);
     if (error) { notes.push(error); return null; }
     if (peer.id === agent.id) { notes.push('You cannot message yourself.'); return null; }
-    this._peerCounted(root);
-    this._msg(agent, { role: 'system', text: `${m.wait ? 'Asked' : 'Told'} ${peer.name}: ${m.text.slice(0, 160)}${m.text.length > 160 ? '…' : ''}`, agentId: peer.id });
     const proj = this._isProject(this.rootOf(agent)) && this.rootOf(peer).id !== this.rootOf(agent).id ? this.rootOf(agent) : null;
     // A reply cannot start another reply: a turn that began with a teammate's reply sends without waiting for an answer.
     const asked = this.curTask.get(agent.id) || null;
     const wait = m.wait && !this.replyTurns.has(agent.id);
+    const finishTaskRun = this._beginTaskRun(asked);
+    let delivery;
+    try { delivery = this._onProject(peer.id, proj, () => this.send(peer.id, m.text, agent, { parent: asked })); }
+    catch (e) { finishTaskRun(); notes.push(`Message to ${peer.name} could not be sent: ${e.message}`); return null; }
+    this._peerCounted(root);
+    this._msg(agent, { role: 'system', text: `${m.wait ? 'Asked' : 'Told'} ${peer.name}: ${m.text.slice(0, 160)}${m.text.length > 160 ? '…' : ''}`, agentId: peer.id });
     if (m.wait && !wait) notes.push(`Sent to ${peer.name} without waiting: a reply from a teammate cannot start another reply. Ask the person if you need an answer.`);
-    const sent = this._onProject(peer.id, proj, () => this.send(peer.id, m.text, agent)).then((text) => text || '(no reply)', (e) => `(no reply: ${e.message})`);
+    const sent = delivery.then((text) => text || '(no reply)', (e) => `(no reply: ${e.message})`);
     if (wait) {
       notes.push(`Sent to ${peer.name}. Their reply will come to you as a new message, so carry on with other work meanwhile.`);
-      sent.then((text) => this._replyBack(agent, peer, text, asked));
+      sent.then((text) => {
+        try { return this._replyBack(agent, peer, text, asked); }
+        finally { finishTaskRun(); }
+      }).catch(() => {});
     } else {
       notes.push(`Message delivered to ${peer.name} (no reply awaited).`);
+      sent.then(finishTaskRun);
     }
     return null;
   }
@@ -2489,20 +2525,27 @@ export class Engine extends EventEmitter {
     const projRoot = this._isProject(this.rootOf(lead)) ? this.rootOf(lead) : null;
     const want = String(a.to).trim().toLowerCase();
     const worker = roster.find((m) => m.id === a.to || m.name.toLowerCase() === want || (m.title || '').toLowerCase() === want);
-    if (worker?.adopted) this._freshJob(worker);
     if (!worker) { notes.push(roster.length ? `No team member called "${a.to}". Your team: ${roster.map((m) => `${m.name} (${m.title || m.role})`).join(', ')}.` : 'You have no team members to assign work to.'); return null; }
-    this._edge(lead.id, worker.id);
-    this._msg(lead, { role: 'system', text: `Assigned to ${worker.name}: ${a.task.slice(0, 160)}${a.task.length > 160 ? '…' : ''}`, agentId: worker.id });
+    if (this._wouldDeadlock(lead.id, worker.id)) { notes.push(`Cannot assign work to ${worker.name} while they are waiting for you.`); return null; }
     // The same job given again to the same person under the same task (a retry, a repeated delivery) carries on its task.
     // A finished task is not reused: asking again after it closed is a new job.
     const parentId = this.curTask.get(lead.id) || null, sameText = String(a.task).trim();
     const prior = this.tasks.list.find((x) => x.parent === parentId && x.assignee?.id === worker.id && x.project === this.rootOf(lead).id && x.status !== 'done' && x.status !== 'backburner' && x.notes === clean4000(sameText) && (x.labels || []).includes('handover'));
+    if (prior && this._hasTaskRun(prior)) { notes.push(`${prior.code} is already queued or running for ${worker.name}.`); return null; }
+    if (prior?.reason === NO_ACTIVE_TASK_RUN) {
+      notes.push(`${prior.code} needs human review. Ask what finished before trying it again.`);
+      return null;
+    }
+    if (worker.adopted && !this.chains.has(worker.id)) this._freshJob(worker);
     let task = prior;
     if (prior) { if (prior.status !== 'inprogress') this.tasks.update(prior.id, { status: 'inprogress' }, 'Apiary'); this.audit.add('task', { actor: lead.name, project: this._pname(lead), action: `gave ${prior.code} to ${worker.name} again`, detail: 'same job, so the same task' }); }
     else {
       task = this.tasks.add({ title: clipText(a.task, 100), notes: a.task, status: 'inprogress', assignee: { id: worker.id, name: worker.name }, project: this.rootOf(lead).id, source: 'system', labels: [worker.department || 'team', 'handover'], parent: parentId });
       this.audit.add('task', { actor: lead.name, project: this._pname(lead), action: `handed ${task.code} to ${worker.name}`, detail: clipText(a.task, 100) });
     }
+    this._edge(lead.id, worker.id);
+    const finishTaskRun = this._beginTaskRun(task.id);
+    this._msg(lead, { role: 'system', text: `Assigned to ${worker.name}: ${a.task.slice(0, 160)}${a.task.length > 160 ? '…' : ''}`, agentId: worker.id });
     this._say(lead, worker, `Got it, ${lead.name}. I'll take ${task.code}: ${clipText(a.task, 120)}`);
     const finish = (text, st = null) => {
       this.waitingOn.get(lead.id)?.delete(worker.id);
@@ -2551,6 +2594,9 @@ export class Engine extends EventEmitter {
       const wopts = { taskId: task.id };
       const text = await this._onProject(worker.id, projRoot, () => this.send(worker.id, prompt, lead, wopts));
       const st = wopts.status || null;
+      if (st?.state === 'working' || (!['blocked', 'needs-you'].includes(st?.state) && this.tasks.children(task).some((child) => child.status !== 'done'))) {
+        return { kind: 'report', name: worker.name, code: task.code, text: `${task.code} is unfinished. Review its task status before assigning it again.\n\n${text || '(no output)'}` };
+      }
       let note = '';
       if (lead.git && worker.branch) { note = (await this._mergeResolving(lead, worker, projRoot, task)).note; await this._sync(lead, worker); }
       let final = text, reviewTxt = '';
@@ -2562,9 +2608,11 @@ export class Engine extends EventEmitter {
       }
       return finish(`${final || '(no output)'}${note}${reviewTxt}\n\nPre-check results:\n${summary.join('\n') || '(none)'}${done.length ? '\nPrerequisites done first:\n' + done.join('\n') : ''}`, st);
     } catch (e) {
-      this.waitingOn.get(lead.id)?.delete(worker.id);
       if (e.name === 'AbortError') throw e;
       return finish(`FAILED: ${e.message}`);
+    } finally {
+      this.waitingOn.get(lead.id)?.delete(worker.id);
+      finishTaskRun();
     }
   }
 

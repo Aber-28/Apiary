@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.106.0-beta.5
+
+- Keep queued teammate handoffs linked to the original task. Reject duplicate starts while a task or its subtask is queued or running.
+- Show unfinished chat and delegated tasks with no active run under **Needs you**. Review what happened before restarting an idle or interrupted handoff.
+
 ## 0.106.0-beta.4
 
 - Start a project with an optional phased draft. Review and approve it in the Plan tab, then ask the lead to begin.

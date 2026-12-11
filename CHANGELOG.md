@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Approve recurring website and service checks from a project's Maintenance tab. Findings create project follow-up tasks and repeats reuse an open task.
+- Create a Proxmox VM from a saved connection with a confirmation and a verified result. Chat requests keep the settings you supplied and can resume after connecting a host.
+
 - **Network security page.** Switch on the UniFi gateway's security log from Infrastructure, Network security, with no service settings to edit. See the last day at a glance (threats blocked and not blocked, port scans, failed admin sign-ins, blocked connections), the addresses seen most, and search the events by period, kind or address, with your own devices named. New: port-scan detection, alerts that say in plain words what happened, from where and what to do, at most one per attack and address every 15 minutes and 12 an hour. Agents working on the network get the last day from the gateway. A step-by-step guide sits on the page and on the UniFi Library card. Apiary still only reads; it never changes the gateway or firewall.
 - **"Done" needs evidence.** A task closes only when there is something to show for it: files changed, commands run, or a full written answer. Files the agent says it made must be there. Otherwise the agent is asked once, then the task is marked stuck. The task page shows the evidence.
 - **What's stuck.** A new page lists every stuck task, grouped by cause, with what was tried and the steps to fix it, plus tasks being fixed and tasks that stopped moving. `apiary why-blocked` prints the counts and causes with no content.

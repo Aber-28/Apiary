@@ -10,6 +10,8 @@ Every project is in one of three stages. The stage shows on the project card and
 
 The Projects page groups projects by stage. Closed projects are folded away under **Closed**.
 
+In Maintenance, use the [Maintenance tab](project-maintenance.md) to approve recurring checks for linked websites and services.
+
 ## Moves
 - When the last phase of a project plan is done, a project that is being built moves to **Maintenance** by itself. You can move it back.
 - Closing a project stops anything that is running. **Nothing is ever deleted.** Chats, files, plan, memory and tasks stay, and you can reopen the project at any time.

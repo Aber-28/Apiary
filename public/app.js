@@ -1,3 +1,5 @@
+import { maintenancePanel } from './maintenance.js';
+import { vmRequestPage } from './proxmox-vm.js';
 import { taskState, GROUPS, GROUP_LABEL, MOVE } from './state.js';
 import { managedTaskPanel } from './managed-task.js';
 import { infraMap as buildInfraMap } from './map.js';
@@ -357,6 +359,13 @@ const ROUTES = [
   [/^#\/secrets$/, () => pageSecrets()],
   [/^#\/infrastructure$/, () => pageInfra('devices')],
   [/^#\/infrastructure\/map$/, () => pageInfra('map')],
+  [/^#\/proxmox\/vm-requests\/([a-f0-9-]+)$/, (m) => {
+    crumbs('Infrastructure', 'Create a Proxmox VM');
+    vmRequestPage({ h, api, view, id: m[1], connect: async done => {
+      const lib = await api('/api/library');
+      openLibraryForm(lib.entries.find(entry => entry.id === 'proxmox'), lib.vault, done, { test: false });
+    } });
+  }],
   [/^#\/signin$/, () => pageSignin()],
   [/^#\/backups$/, () => pageBackups()],
   [/^#\/audit$/, () => pageAudit()],
@@ -813,7 +822,7 @@ function pageProject(leadId, general = false) {
         { label: 'Save as template', icon: P.save, title: 'Keep this goal, plan and team to start similar projects', onclick: () => openSaveTemplate(l) },
         { label: 'Delete project', icon: P.trash, danger: true, onclick: guard(async () => { if (!confirm(`Delete "${a.name}" and its sub-agents for good? To keep everything, set the stage to Closed instead. Git branches are kept.`)) return; await api(`/api/agents/${a.id}`, 'DELETE'); location.hash = '#/projects'; }) }]) : null].filter(Boolean))].filter(Boolean));
   };
-  const TABS = { chat: 'Chat', tasks: 'Tasks', plan: 'Plan', org: 'Organisation', files: 'Files', terminal: 'Terminal' };
+  const TABS = { chat: 'Chat', tasks: 'Tasks', plan: 'Plan', org: 'Organisation', files: 'Files', terminal: 'Terminal', maintenance: 'Maintenance' };
   const drawTabs = () => el.tabs.replaceChildren(...(general ? (S.orgDone ? ['chat', 'tasks', 'org'] : ['chat']) : Object.keys(TABS)).map((t) => h('button', { role: 'tab', 'aria-selected': String(S.tab === t), onclick: () => { S.tab = t; drawTabs(); drawBody(); } }, TABS[t])));
   if (general && !S.orgDone) el.tabs.style.display = 'none';
   // The right-hand side of every chat: the team, and the tasks this chat is about, so the conversation can take the middle.
@@ -845,7 +854,8 @@ function pageProject(leadId, general = false) {
         // "Asked Neo: …", "Told Neo: …" and "Assigned to Neo: …" are handoffs: shown as @Name with their text, from this chat's agent.
         const d = /^(Asked|Told|Assigned to) (.+?): ([\s\S]*)$/.exec(m.text || '');
         if (d && m.agentId) return bubble('them', a.name, colourOf(a.id), t, [h('span', { class: 'cb-mention', style: `color:${colourOf(m.agentId)}` }, `@${d[2]}: `), ...linkify(d[3]), h('small', { class: 'cb-note' }, ` (${d[1].toLowerCase()})`)]);
-        return h('div', { class: 'cb-line' + (m.error ? ' error' : '') }, ...linkify(m.text || ''));
+        return h('div', { class: 'cb-line' + (m.error ? ' error' : '') }, ...linkify(m.text || ''),
+          m.vmRequestId ? h('a', { class: 'btn', style: 'margin-left:8px', href: '#/proxmox/vm-requests/' + encodeURIComponent(m.vmRequestId) }, 'Open VM request') : null);
       }
       if (m.role === 'user' && !m.from) return bubble('me', null, null, m.via === 'telegram' ? `${t} · from Telegram` : t, [...linkify(m.text || ''), picStrip(m.images)].filter(Boolean));
       if (m.role === 'user' && m.from) return bubble('them', m.from.name, colourOf(m.from.id), t, [...linkify(m.text || ''), picStrip(m.images)].filter(Boolean));
@@ -978,6 +988,7 @@ function pageProject(leadId, general = false) {
     const a = sel();
     if (S.tab === 'tasks') { msgsEl = null; termEl = null; el.body.replaceChildren(h('div', { class: 'pane' }, drawTasksTab())); return; }
     if (S.tab === 'plan') { msgsEl = null; termEl = null; el.body.replaceChildren(h('div', { class: 'pane' }, drawPlan())); return; }
+    if (S.tab === 'maintenance') { msgsEl = null; termEl = null; el.body.replaceChildren(h('div', { class: 'pane' }, maintenancePanel({ h, api, id: leadId }))); return; }
     if (S.tab === 'org') { msgsEl = null; termEl = null; el.body.replaceChildren(h('div', { class: 'pane' }, drawOrg())); return; }
     if (S.tab === 'files') { msgsEl = null; termEl = null; drawFiles().catch((e) => toast(e.message, true)); return; }
     if (S.tab === 'terminal') {
@@ -3215,7 +3226,7 @@ async function pageLibrary() {
   q.addEventListener('input', draw); draw();
   view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Library'), h('p', { class: 'sub-title' }, 'Pick what you want to connect. Apiary uses the official API key or token wherever one exists and puts it in the Secrets vault. SSH is only used where there is nothing else.'))), h('div', { class: 'kv', style: 'margin-bottom:14px;gap:10px;flex-wrap:wrap' }, q, h('span', { class: 'kv hint', style: 'gap:6px' }, 'How the official MCP connections work:', guideChip('mcp'))), grid);
 }
-function openLibraryForm(e, vault, done) {
+function openLibraryForm(e, vault, done, { test = true } = {}) {
   let m = e.methods[0];
   const name = h('input', { type: 'text', value: e.name, maxlength: '60' });
   const address = h('input', { type: 'text', placeholder: e.id === 'website' ? 'https://example.com' : '10.0.0.5 or server.local', autocapitalize: 'none', spellcheck: 'false' });
@@ -3248,11 +3259,14 @@ function openLibraryForm(e, vault, done) {
     try {
       const payload = { method: m.id, name: name.value, address: address.value, port: port.value, username: user.value, auth: auth.value, secret: m.secret === 'ssh' && auth.value === 'key' ? key.value : pass.value };
       const it = await api(`/api/library/${e.id}/add`, 'POST', payload);
-      dlg.close(); toast(`${e.name} added. Testing…`);
-      try { await api(`/api/infra/${it.id}/test`, 'POST', {}); } catch { /* the result shows on the card */ }
+      dlg.close();
+      toast(test ? `${e.name} added. Testing…` : `${e.name} added`);
+      if (test) {
+        try { await api(`/api/infra/${it.id}/test`, 'POST', {}); } catch { /* the result shows on the card */ }
+      }
       done();
     } catch (x) { err.textContent = x.message; }
-  })(); } }, 'Add and test');
+  })(); } }, test ? 'Add and test' : 'Add connection');
   if (blocked && m.secret) add.disabled = true;
   const dlg = h('dialog', {}, h('form', { method: 'dialog' }, h('div', { class: 'kv', style: 'gap:10px;margin-bottom:6px' }, e.hasIcon ? libIcon(e.id, 36, e.name) : null, h('h2', { style: 'margin:0' }, `Connect ${e.name}`), e.guide ? guideChip(e.guide) : null),
     h('p', { class: 'hint', style: blocked ? 'color:var(--err)' : '' }, blocked || 'The login goes into the encrypted Secrets vault. Only its name is kept on the device.'),
@@ -3324,7 +3338,11 @@ async function pageInfra(tab) {
       location.hash = '#/chat';
     });
     const head = h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, tab === 'map' ? 'Infrastructure map' : 'Devices and connections'), h('p', { class: 'sub-title' }, 'Everything Apiary can reach or manage: servers, VMs, websites and how they connect. Passwords stay in the Secrets vault; only the name of the login is kept here.')),
-      h('div', { class: 'formrow' }, h('button', { class: 'btn', onclick: askCeo }, 'Help me map it'), h('button', { class: 'btn primary', onclick: () => edit(null) }, 'Add new')));
+      h('div', { class: 'formrow' }, h('button', { class: 'btn', onclick: askCeo }, 'Help me map it'),
+        h('button', { class: 'btn', onclick: guard(async () => {
+          const request = await api('/api/proxmox/vm-requests', 'POST', {});
+          location.hash = '#/proxmox/vm-requests/' + request.id;
+        }) }, 'Create Proxmox VM'), h('button', { class: 'btn primary', onclick: () => edit(null) }, 'Add new')));
     const tabs = h('div', { class: 'tabs', role: 'tablist' }, [['devices', 'Devices', '#/infrastructure'], ['map', 'Map', '#/infrastructure/map']].map(([k, t, href]) => h('a', { role: 'tab', 'aria-selected': String(tab === k), class: 'btn', style: 'text-decoration:none', href }, t)));
     const proposed = items.filter((i) => i.state === 'proposed'), real = items.filter((i) => i.state !== 'proposed');
     const fromDisc = proposed.filter((i) => i.by === 'Discovery');

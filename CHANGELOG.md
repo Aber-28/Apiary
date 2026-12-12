@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.106.0-beta.11
+
+- Team failover and failback now switch all idle agents on the source provider, including agents that were already there. Repeat either direction after busy agents finish.
+
 ## 0.106.0-beta.10
 
 - Switch idle agents from Claude to Codex or from Codex to Claude in one action. Fail back to restore the original provider and model for the agents that moved.

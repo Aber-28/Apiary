@@ -34,7 +34,7 @@ await check('a matched agent still has an alternate recommendation and shares it
   assert.equal(switched.body.model, advice.alternate.model);
 });
 
-await check('team failover and failback preserve original assignments and skip busy agents', async () => {
+await check('either direction switches all idle agents on its current source provider', async () => {
   const addAgent = async (name, model, status = 'idle') => {
     const a = await engine.createLead({ name, provider: 'mock' });
     Object.assign(a, { provider: 'claude', model, status, sessionId: 'claude-session' });
@@ -45,6 +45,8 @@ await check('team failover and failback preserve original assignments and skip b
   const helper = await addAgent('Team helper', '');
   const busy = await addAgent('Busy agent', 'busy-claude', 'working');
   const reserved = await addAgent('Managed worker', 'scheduled-claude');
+  const retired = await addAgent('Retired agent', 'retired-claude');
+  retired.retired = true;
   const endpoint = '/api/provider-failover';
   const apply = (body) => call(endpoint, 'POST', body);
   const resolveMethod = engine.resolveMethod;
@@ -68,35 +70,53 @@ await check('team failover and failback preserve original assignments and skip b
   assert.equal(restoredStore.data.agents[lead.id].provider, 'codex');
   assert.equal(restoredStore.data.providerFailover.previous[lead.id], 'custom-claude');
   assert.equal(restoredStore.data.providerFailover.id, switched.active.id);
+  assert.deepEqual((await call(endpoint)).body.active.agents.map((a) => a.name), [agent.name, 'Security lead', 'Team helper']);
   assert.equal((await apply({ to: 'codex' })).status, 409);
 
   const restore = switched.active.id;
+  assert.equal((await apply({ to: 'claude', continuation: restore })).status, 409, 'an active switch can only be continued in its original direction');
+  const continued = (await apply({ to: 'codex', continuation: restore })).body;
+  assert.deepEqual(continued.changed, ['Managed worker']);
+  assert.deepEqual(continued.skipped, ['Busy agent']);
+  assert.equal(continued.active.id, restore);
+
+  const newAgent = await engine.createLead({ name: 'New Codex agent', provider: 'mock' });
+  Object.assign(newAgent, { provider: 'codex', department: 'security' });
   helper.status = 'waiting';
+  agent.status = 'working';
   const partial = (await apply({ restore })).body;
-  assert.deepEqual(partial.changed, ['Security lead']);
-  assert.deepEqual(partial.skipped, ['Team helper']);
+  assert.deepEqual(partial.changed, ['Security lead', 'Managed worker', 'New Codex agent']);
+  assert.deepEqual(partial.skipped, [agent.name, 'Team helper']);
   assert.equal(partial.active.id, restore);
   assert.equal(lead.provider, 'claude');
   assert.equal(lead.model, 'custom-claude');
+  assert.equal(reserved.model, 'scheduled-claude');
   assert.equal(helper.provider, 'codex');
-  assert.equal(agent.provider, 'codex', 'an agent originally on the backup stays there');
+  assert.equal(newAgent.provider, 'claude');
+  assert.equal(newAgent.model, 'claude-opus-fixture');
 
   helper.status = 'idle';
+  agent.status = 'idle';
   const returned = (await apply({ restore })).body;
-  assert.deepEqual(returned.changed, ['Team helper']);
+  assert.deepEqual(returned.changed, [agent.name, 'Team helper']);
   assert.equal(returned.active, null);
   assert.equal(helper.provider, 'claude');
   assert.equal(helper.model, '', 'the original default model selection is restored');
+  assert.equal(agent.provider, 'claude', 'failback includes agents that were already on the backup');
   assert.equal((await apply({ restore })).status, 409, 'an old request cannot start a new switch');
 
-  const reverse = (await apply({ to: 'claude' })).body;
-  assert.deepEqual(reverse.changed, [agent.name]);
-  assert.equal(agent.provider, 'claude');
-  assert.equal(lead.model, 'custom-claude');
-  const reverseRestore = (await apply({ restore: reverse.active.id })).body;
-  assert.deepEqual(reverseRestore.changed, [agent.name]);
+  // An in-progress switch saved by Beta 10 has the same structure. Its recorded
+  // models are useful, even though its recorded IDs no longer limit failback.
+  Object.assign(agent, { provider: 'codex', model: 'gpt-6.2' });
+  engine.store.data.providerFailover = {
+    id: 'existing-switch', from: 'codex', to: 'claude', previous: { [lead.id]: 'custom-codex' },
+  };
+  busy.status = 'idle';
+  const toggled = (await apply({ restore: 'existing-switch' })).body;
+  assert.deepEqual(toggled.changed, ['Security lead', 'Team helper', 'Busy agent', 'Managed worker', 'New Codex agent']);
+  assert.equal(lead.model, 'custom-codex');
   assert.equal(agent.provider, 'codex');
-  assert.equal(agent.model, 'gpt-6.2');
+  assert.equal(retired.provider, 'claude');
 });
 
 console.log('alternate model checks passed');

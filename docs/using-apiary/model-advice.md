@@ -44,7 +44,7 @@ Every change is listed with the reason and a tick box. Untick any agent you want
 
 Open **Settings → General → Agent behaviour → Team provider failover**. Choose **Claude → Codex** or **Codex → Claude**, then click **Fail over**. The backup provider must be connected. Each idle agent on the source provider moves to the backup and gets the model suited to its role. Apiary lists busy agents it skipped.
 
-Click **Fail back** in the same card to restore the previous provider and model of the agents that moved. Apiary remembers those assignments across restarts. Agents already on the backup provider keep their assignments. If some agents are busy during failback, click **Fail back** again after they finish.
+Click **Fail back** in the same card to move every idle agent on the backup provider to the other provider, including agents that were already using the backup. Apiary restores a saved model where it has one and otherwise picks a model suited to the agent's role. If some agents are busy, select the same direction again once they finish.
 
 For a single agent, open **Agents → All agents**, choose the agent, and use **AI** in its chat header. On mobile, tap **Details** to reveal the dropdown.
 

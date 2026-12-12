@@ -2962,27 +2962,28 @@ function providerFailoverCard() {
   const opposite = (id) => id === 'claude' ? 'codex' : 'claude';
   let destination;
   const draw = ({ connected, candidates, active }) => {
-    destination ||= connected.find((id) => candidates[opposite(id)].length) || connected[0] || 'codex';
+    destination ||= active?.from || connected.find((id) => candidates[opposite(id)].length) || connected[0] || 'codex';
     const selection = h('select', { 'aria-label': 'Failover direction', onchange: (e) => { destination = e.target.value; drawAction(); } },
       ['codex', 'claude'].map((id) => h('option', { value: id, selected: id === destination }, `${name(opposite(id))} → ${name(id)}`)));
     const action = h('div');
     const drawAction = () => {
-      const target = active?.from || destination;
-      const agents = active?.agents || candidates[opposite(target)];
+      const target = destination, returning = active?.from === target;
+      const agents = candidates[opposite(target)];
       const ready = agents.filter((a) => !a.busy);
       const busyNames = agents.filter((a) => a.busy).map((a) => a.name);
-      const unavailable = !connected.includes(target) && (!active || agents.length > 0);
+      const unavailable = !connected.includes(target) && (!returning || agents.length > 0);
       const button = h('button', { type: 'button', class: 'btn primary',
-        disabled: unavailable || (!active && !agents.length),
+        disabled: unavailable || (!returning && !agents.length),
         onclick: async () => {
           button.disabled = true;
           selection.disabled = true;
           try {
-            const result = await api(endpoint, 'POST', active ? { restore: active.id } : { to: target });
+            const result = await api(endpoint, 'POST', returning ? { restore: active.id } : { to: target, continuation: active?.id });
             notice.textContent = result.changed.length
               ? `${result.changed.length} ${result.changed.length === 1 ? 'agent' : 'agents'} moved to ${name(target)}.`
-              : result.skipped.length ? 'No agents moved.' : active ? 'Failback complete.' : 'No agents to switch.';
+              : result.skipped.length ? 'No agents moved.' : returning ? 'Failback complete.' : 'No agents to switch.';
             if (result.skipped.length) notice.append(' Busy agents skipped: ', result.skipped.join(', '), '.');
+            if (!result.skipped.length) destination = opposite(target);
             draw(result);
           } catch (e) {
             toast(e.message, true);
@@ -2991,16 +2992,17 @@ function providerFailoverCard() {
             button.disabled = false;
             selection.disabled = false;
           }
-        } }, `${active ? 'Fail back to' : 'Fail over to'} ${name(target)}`);
+        } }, `${returning ? 'Fail back to' : 'Fail over to'} ${name(target)}`);
       action.replaceChildren(
         unavailable ? h('p', { class: 'hint' }, `Connect ${name(target)} first.`) : null,
         ready.length ? h('p', { class: 'hint' }, `Ready to move: ${ready.map((a) => a.name).join(', ')}.`) : null,
         busyNames.length ? h('p', { class: 'hint' }, `Busy now: ${busyNames.join(', ')}.`) : null,
-        !active && !agents.length ? h('p', { class: 'hint' }, `No active agents use ${name(opposite(target))}.`) : null,
+        !agents.length ? h('p', { class: 'hint' }, `No active agents use ${name(opposite(target))}.`) : null,
         button);
     };
     content.replaceChildren(
-      active ? h('p', {}, `Failover active · ${name(active.from)} → ${name(active.to)}`) : h('label', { class: 'f' }, 'Direction', selection),
+      active ? h('p', {}, `Failover active · ${name(active.from)} → ${name(active.to)}`) : null,
+      h('label', { class: 'f' }, 'Direction', selection),
       action);
     drawAction();
   };
@@ -3012,7 +3014,7 @@ function providerFailoverCard() {
   };
   load();
   return h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' }, h('h2', {}, 'Team provider failover'),
-    h('p', { class: 'hint' }, 'Move idle agents to the other AI. Fail back to restore their original provider and model. Busy agents keep their current assignments.'),
+    h('p', { class: 'hint' }, 'Move all idle agents on the source provider to the other AI. Busy agents can be switched when their work finishes.'),
     content, notice);
 }
 // ---------- settings ----------

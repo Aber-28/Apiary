@@ -118,6 +118,7 @@ export class Engine extends EventEmitter {
     this.images = new Images(path.join(HOME, 'images')); this.pruneImages(); setInterval(() => this.pruneImages(), 6 * 3600e3).unref?.();
     this.ctls = new Map();     // agentId -> AbortController of the running provider call
     this.chains = new Map();   // agentId -> promise chain (one turn at a time per agent)
+    this.managedWorkerReservations = new Set(); // database claims can outlive a provider turn
     this.stopped = new Set();  // agents asked to stop mid-delegation
     this.locks = new Map();    // repo dir -> promise chain (git worktree operations are serialised)
     this.pending = new Map();  // approvalId -> { resolve, reject }
@@ -1026,6 +1027,7 @@ export class Engine extends EventEmitter {
       this.tasks.update(task.id, { status: 'inprogress', reason: 'Reopened by a follow-up message' });
       this.emit('event', { type: 'task', taskId: task.id });
     }
+    this.applyPendingProviderFailover();
     const finishTaskRun = this._beginTaskRun(opts.taskId);
     const prev = this.chains.get(agentId) || Promise.resolve();
     const run = prev.catch(() => {}).then(() => this._converse(agent, text, from, opts));
@@ -1839,20 +1841,22 @@ export class Engine extends EventEmitter {
     this.emit('event', { type: 'agent', agent: a }); this.store.save();
     return a;
   }
-  _providerChangeBusy(a, reserved) { return a.status === 'working' || a.status === 'waiting' || this.chains.has(a.id) || this.ctls.has(a.id) || reserved.has(a.id); }
+  _providerChangeBusy(a) { return a.status === 'working' || a.status === 'waiting' || this.chains.has(a.id) || this.ctls.has(a.id) || this.managedWorkerReservations.has(a.id); }
   _failoverCandidates(from) {
     return Object.values(this.agents).filter((a) => a.provider === from && !a.retired);
   }
-  providerFailoverStatus(reserved) {
+  providerFailoverStatus() {
     const active = this.store.data.providerFailover;
-    const describe = (agents) => agents.map((a) => ({ name: a.name, busy: this._providerChangeBusy(a, reserved) }));
+    const pending = active?.pending;
+    const describe = (agents) => agents.map((a) => ({ name: a.name, busy: this._providerChangeBusy(a) }));
     return {
       connected: this.available.filter((p) => p.id === 'claude' || p.id === 'codex').map((p) => p.id),
       candidates: Object.fromEntries(['claude', 'codex'].map((from) => [from, describe(this._failoverCandidates(from))])),
       active: active ? { id: active.id, from: active.from, to: active.to, agents: describe(this._failoverCandidates(active.to)) } : null,
+      pending: pending ? { to: pending.to, names: pending.ids.map((id) => this.agents[id]?.name).filter(Boolean) } : null,
     };
   }
-  changeProviderFailover({ to, restore, continuation }, reserved) {
+  changeProviderFailover({ to, restore, continuation }) {
     const active = this.store.data.providerFailover, returning = typeof restore === 'string';
     const expected = returning ? restore : continuation;
     if (active?.id !== expected) throw httpErr(409, 'The failover has changed. Check its current status and try again.');
@@ -1861,32 +1865,46 @@ export class Engine extends EventEmitter {
     const destination = returning ? active.from : to;
     const from = returning ? active.to : (to === 'claude' ? 'codex' : 'claude');
     const candidates = this._failoverCandidates(from);
-    const ready = candidates.filter((a) => !this._providerChangeBusy(a, reserved));
-    const skipped = candidates.filter((a) => this._providerChangeBusy(a, reserved));
-    const connection = this.available.find((p) => p.id === destination);
-    if (!connection && (!returning || candidates.length)) throw httpErr(400, `${plabel(destination)} is not connected`);
-    const changes = ready.map((a) => ({
-      agent: a,
-      model: returning && Object.hasOwn(active.previous, a.id) ? active.previous[a.id] : this._modelForRole(a, destination).model,
-    }));
-    if (returning) {
-      if (skipped.length) {
-        active.previous = Object.fromEntries(skipped.filter((a) => Object.hasOwn(active.previous, a.id)).map((a) => [a.id, active.previous[a.id]]));
-      }
-      else delete this.store.data.providerFailover;
-    } else if (changes.length) {
-      this.store.data.providerFailover = {
-        id: active?.id || randomUUID(), from, to,
-        previous: { ...active?.previous, ...Object.fromEntries(ready.map((a) => [a.id, a.model || ''])) },
-      };
+    if ((!returning || candidates.length) && !this.available.some((p) => p.id === destination)) throw httpErr(400, `${plabel(destination)} is not connected`);
+    if (!active && !candidates.length) return { ...this.providerFailoverStatus(), changed: [], skipped: [] };
+    const state = active || { id: randomUUID(), from, to, previous: {} };
+    // Choosing a direction replaces any outstanding switch in the other direction.
+    state.pending = { to: destination, ids: candidates.map((a) => a.id) };
+    this.store.data.providerFailover = state;
+    const changed = this.applyPendingProviderFailover();
+    this.store.flush();
+    if (!changed.length && state.pending) this.emit('event', { type: 'provider-failover' });
+    const status = this.providerFailoverStatus();
+    return { ...status, changed, skipped: status.pending?.names || [] };
+  }
+  applyPendingProviderFailover() {
+    const active = this.store.data.providerFailover, pending = active?.pending;
+    if (!pending) return [];
+    const returning = pending.to === active.from;
+    const from = returning ? active.to : active.from;
+    const candidates = pending.ids.map((id) => this.agents[id]).filter((a) => a?.provider === from && !a.retired);
+    const idle = candidates.filter((a) => !this._providerChangeBusy(a));
+    const connection = idle.length && this.available.find((p) => p.id === pending.to);
+    const ready = connection ? idle : [];
+    const readyIds = new Set(ready.map((a) => a.id));
+    const remaining = candidates.filter((a) => !readyIds.has(a.id)).map((a) => a.id);
+    if (remaining.length && remaining.length === pending.ids.length) return [];
+    if (remaining.length) pending.ids = remaining;
+    else {
+      delete active.pending;
+      if (returning) delete this.store.data.providerFailover;
     }
     const action = returning ? 'Failback' : 'Failover';
-    for (const { agent, model } of changes) {
+    for (const agent of ready) {
+      const model = returning && Object.hasOwn(active.previous, agent.id) ? active.previous[agent.id] : this._modelForRole(agent, pending.to).model;
+      if (returning) delete active.previous[agent.id];
+      else active.previous[agent.id] = agent.model || '';
       this._assignProvider(agent, connection, model, `You triggered team ${action.toLowerCase()}.`, action.toLowerCase());
-      this.audit.add('agent', { actor: 'You', project: this._pname(agent), action: `${action} moved ${agent.name} to ${plabel(destination)}`, detail: model || 'Default model' });
+      this.audit.add('agent', { actor: 'You', project: this._pname(agent), action: `${action} moved ${agent.name} to ${plabel(pending.to)}`, detail: model || 'Default model' });
     }
-    if (returning || changes.length) this.store.flush();
-    return { ...this.providerFailoverStatus(reserved), changed: ready.map((a) => a.name), skipped: skipped.map((a) => a.name) };
+    this.store.save();
+    this.emit('event', { type: 'provider-failover' });
+    return ready.map((a) => a.name);
   }
   adviseModel(agentId) {
     const a = this.agents[agentId];

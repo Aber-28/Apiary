@@ -4,7 +4,7 @@
 
 ## 0.106.0-beta.11
 
-- Team failover and failback now switch all idle agents on the source provider, including agents that were already there. Repeat either direction after busy agents finish.
+- Team failover and failback now switch all agents on the source provider, including agents that were already there. Busy agents finish their current work, including approvals, then switch automatically.
 
 ## 0.106.0-beta.10
 

@@ -2960,9 +2960,11 @@ function providerFailoverCard() {
   const notice = h('div', { role: 'status' });
   const name = (id) => PNAME[id] || id;
   const opposite = (id) => id === 'claude' ? 'codex' : 'claude';
-  let destination;
-  const draw = ({ connected, candidates, active }) => {
-    destination ||= active?.from || connected.find((id) => candidates[opposite(id)].length) || connected[0] || 'codex';
+  let destination, queuedTarget, submitting = false, reloadAfterSubmit = false, revision = 0;
+  const draw = ({ connected, candidates, active, pending }) => {
+    if (queuedTarget === destination && queuedTarget && !pending) destination = opposite(queuedTarget);
+    queuedTarget = pending?.to;
+    destination ||= queuedTarget || active?.from || connected.find((id) => candidates[opposite(id)].length) || connected[0] || 'codex';
     const selection = h('select', { 'aria-label': 'Failover direction', onchange: (e) => { destination = e.target.value; drawAction(); } },
       ['codex', 'claude'].map((id) => h('option', { value: id, selected: id === destination }, `${name(opposite(id))} → ${name(id)}`)));
     const action = h('div');
@@ -2975,22 +2977,25 @@ function providerFailoverCard() {
       const button = h('button', { type: 'button', class: 'btn primary',
         disabled: unavailable || (!returning && !agents.length),
         onclick: async () => {
+          submitting = true;
+          revision++;
           button.disabled = true;
           selection.disabled = true;
           try {
             const result = await api(endpoint, 'POST', returning ? { restore: active.id } : { to: target, continuation: active?.id });
             notice.textContent = result.changed.length
               ? `${result.changed.length} ${result.changed.length === 1 ? 'agent' : 'agents'} moved to ${name(target)}.`
-              : result.skipped.length ? 'No agents moved.' : returning ? 'Failback complete.' : 'No agents to switch.';
-            if (result.skipped.length) notice.append(' Busy agents skipped: ', result.skipped.join(', '), '.');
-            if (!result.skipped.length) destination = opposite(target);
+              : result.pending ? '' : returning ? 'Failback complete.' : 'No agents to switch.';
+            if (!result.pending) destination = opposite(target);
             draw(result);
           } catch (e) {
             toast(e.message, true);
-            await load();
+            reloadAfterSubmit = true;
           } finally {
+            submitting = false;
             button.disabled = false;
             selection.disabled = false;
+            if (reloadAfterSubmit) { reloadAfterSubmit = false; load(); }
           }
         } }, `${returning ? 'Fail back to' : 'Fail over to'} ${name(target)}`);
       action.replaceChildren(
@@ -3002,20 +3007,25 @@ function providerFailoverCard() {
     };
     content.replaceChildren(
       active ? h('p', {}, `Failover active · ${name(active.from)} → ${name(active.to)}`) : null,
+      pending ? h('p', { class: 'hint', role: 'status' }, connected.includes(pending.to)
+        ? `Will switch to ${name(pending.to)} after their work finishes: ${pending.names.join(', ')}.`
+        : `Waiting for ${name(pending.to)} to reconnect before switching ${pending.names.join(', ')}.`) : null,
       h('label', { class: 'f' }, 'Direction', selection),
       action);
     drawAction();
   };
   const load = async () => {
-    try { draw(await api(endpoint)); }
+    if (submitting) { reloadAfterSubmit = true; return; }
+    const request = ++revision;
+    try { const state = await api(endpoint); if (request === revision) draw(state); }
     catch (e) {
-      content.replaceChildren(h('p', { class: 'hint' }, e.message), h('button', { type: 'button', class: 'btn', onclick: load }, 'Retry'));
+      if (request === revision) content.replaceChildren(h('p', { class: 'hint' }, e.message), h('button', { type: 'button', class: 'btn', onclick: load }, 'Retry'));
     }
   };
   load();
-  return h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' }, h('h2', {}, 'Team provider failover'),
-    h('p', { class: 'hint' }, 'Move all idle agents on the source provider to the other AI. Busy agents can be switched when their work finishes.'),
-    content, notice);
+  return { load, element: h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' }, h('h2', {}, 'Team provider failover'),
+    h('p', { class: 'hint' }, 'Idle agents switch immediately. Agents who are working or waiting for approval switch when their current work finishes.'),
+    content, notice) };
 }
 // ---------- settings ----------
 function pageAppearance() {
@@ -3030,6 +3040,7 @@ function pageAppearance() {
 // How agents work: writing style, model suggestions, matching models to jobs and handover notes (moved here from Appearance).
 function pageBehaviour() {
   crumbs('Settings', 'Agent behaviour');
+  const failover = providerFailoverCard();
   const draw = () => view.replaceChildren(h('h1', {}, 'Agent behaviour'), h('p', { class: 'sub-title' }, 'How your agents write, which models they use, and what they leave for each other.'),
     h('div', { class: 'card', style: 'max-width:560px' }, h('h2', {}, 'Writing style'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.plainEnglish, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { plainEnglish: e.target.checked }); S.plainEnglish = e.target.checked; }) }), ' Agents write in plain, simple English'), h('p', { class: 'hint' }, 'On by default: short sentences and everyday words. Turn it off if you prefer technical language.')),
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Model suggestions'),
@@ -3041,9 +3052,10 @@ function pageBehaviour() {
       }) }), ' Let Apiary change models automatically, without asking'),
       S.modelAuto ? h('p', { class: 'warnbox' }, 'On. Apiary may use a more capable model without asking, which uses more tokens, and may move an agent to a cheaper model when the work is easy. There is no guarantee an agent keeps the same model. Every change is shown in the chat and the audit log.') : h('p', { class: 'hint' }, 'Off (recommended). You approve each suggestion yourself.')),
     matchCard(),
-    providerFailoverCard(),
+    failover.element,
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Handover notes'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.handover, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { handover: e.target.checked }); S.handover = e.target.checked; toast('Saved'); }) }), ' Agents keep a short handover note for multi-step work'), h('p', { class: 'hint' }, 'One small file per task, overwritten each time. If Claude and Codex swap because one hit its limit, the other reads it and carries on. Notes are deleted 7 days after their last update. Turn it off to save a little usage.')));
   draw();
+  page = { update: (ev) => { if (ev.type === 'provider-failover') failover.load(); } };
 }
 
 // ---------- who is working right now ----------

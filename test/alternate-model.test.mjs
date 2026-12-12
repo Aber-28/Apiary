@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { setup, check } from './harness.mjs';
 
-const { engine, call, done } = await setup('apiary-alternate-model');
+const { engine, call, done, Store, store } = await setup('apiary-alternate-model');
 const { providers } = await import('../src/providers.js');
 const agent = await engine.createLead({ name: 'Security reviewer', provider: 'mock' });
 Object.assign(agent, { provider: 'claude', department: 'security', model: 'claude-opus-fixture' });
 const catalog = { claude: [{ id: 'claude-opus-fixture' }], codex: [{ id: 'gpt-6.2' }] };
 engine.connections.known = (id) => catalog[id] || [];
-engine.resolveMethod = (id) => catalog[id] ? 'cli' : null;
+const originalResolve = engine.resolveMethod.bind(engine);
+engine.resolveMethod = (id) => catalog[id] ? 'cli' : originalResolve(id);
 
 await check('a matched agent still has an alternate recommendation and shares it with provider switches', async () => {
   const res = await call('/api/model-match');
@@ -31,6 +32,71 @@ await check('a matched agent still has an alternate recommendation and shares it
   } finally { providers.pick = originalPick; }
   const switched = await call(`/api/agents/${agent.id}/provider`, 'PUT', { provider: 'codex' });
   assert.equal(switched.body.model, advice.alternate.model);
+});
+
+await check('team failover and failback preserve original assignments and skip busy agents', async () => {
+  const addAgent = async (name, model, status = 'idle') => {
+    const a = await engine.createLead({ name, provider: 'mock' });
+    Object.assign(a, { provider: 'claude', model, status, sessionId: 'claude-session' });
+    return a;
+  };
+  const lead = await addAgent('Security lead', 'custom-claude');
+  lead.department = 'security';
+  const helper = await addAgent('Team helper', '');
+  const busy = await addAgent('Busy agent', 'busy-claude', 'working');
+  const reserved = await addAgent('Managed worker', 'scheduled-claude');
+  const endpoint = '/api/provider-failover';
+  const apply = (body) => call(endpoint, 'POST', body);
+  const resolveMethod = engine.resolveMethod;
+  engine.resolveMethod = (id) => id === 'codex' ? null : resolveMethod(id);
+  assert.equal((await apply({ to: 'codex' })).status, 400, 'destination must be connected');
+  assert.equal(lead.provider, 'claude');
+  engine.resolveMethod = resolveMethod;
+  assert.equal((await apply({ to: 'mock' })).status, 400);
+  assert.equal((await call(endpoint)).body.active, null);
+
+  // Managed tasks reserve a worker before its visible status becomes Working.
+  const switched = engine.changeProviderFailover({ to: 'codex' }, new Set([reserved.id]));
+  assert.deepEqual(switched.changed, ['Security lead', 'Team helper']);
+  assert.deepEqual(switched.skipped, ['Busy agent', 'Managed worker']);
+  assert.equal(lead.provider, 'codex');
+  assert.equal(lead.model, 'gpt-6.2');
+  assert.equal(lead.sessionId, null);
+  assert.equal(busy.sessionId, 'claude-session');
+  assert.equal(reserved.provider, 'claude');
+  const restoredStore = new Store(store.file);
+  assert.equal(restoredStore.data.agents[lead.id].provider, 'codex');
+  assert.equal(restoredStore.data.providerFailover.previous[lead.id], 'custom-claude');
+  assert.equal(restoredStore.data.providerFailover.id, switched.active.id);
+  assert.equal((await apply({ to: 'codex' })).status, 409);
+
+  const restore = switched.active.id;
+  helper.status = 'waiting';
+  const partial = (await apply({ restore })).body;
+  assert.deepEqual(partial.changed, ['Security lead']);
+  assert.deepEqual(partial.skipped, ['Team helper']);
+  assert.equal(partial.active.id, restore);
+  assert.equal(lead.provider, 'claude');
+  assert.equal(lead.model, 'custom-claude');
+  assert.equal(helper.provider, 'codex');
+  assert.equal(agent.provider, 'codex', 'an agent originally on the backup stays there');
+
+  helper.status = 'idle';
+  const returned = (await apply({ restore })).body;
+  assert.deepEqual(returned.changed, ['Team helper']);
+  assert.equal(returned.active, null);
+  assert.equal(helper.provider, 'claude');
+  assert.equal(helper.model, '', 'the original default model selection is restored');
+  assert.equal((await apply({ restore })).status, 409, 'an old request cannot start a new switch');
+
+  const reverse = (await apply({ to: 'claude' })).body;
+  assert.deepEqual(reverse.changed, [agent.name]);
+  assert.equal(agent.provider, 'claude');
+  assert.equal(lead.model, 'custom-claude');
+  const reverseRestore = (await apply({ restore: reverse.active.id })).body;
+  assert.deepEqual(reverseRestore.changed, [agent.name]);
+  assert.equal(agent.provider, 'codex');
+  assert.equal(agent.model, 'gpt-6.2');
 });
 
 console.log('alternate model checks passed');

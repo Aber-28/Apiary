@@ -10,6 +10,56 @@ const assignee = { id: lead.id, name: lead.name };
 const block = (name, data) => '\n\n```apiary-' + name + '\n' + JSON.stringify(data) + '\n```';
 const working = block('status', { state: 'working', job: true });
 
+await check('a follow-up reopens the same closed task before work begins', async () => {
+  const task = engine.tasks.add({ title: 'Device follow-up', assignee });
+  engine.cancelTask(task.id);
+  const before = engine.tasks.list.length;
+  const reply = (text) => call(`/api/agents/${lead.id}/messages`, 'POST', { taskId: task.id, text: `About task ${task.code} "${task.title}": ${text}` });
+  let release, whenStarted;
+  const gate = new Promise((resolve) => { release = resolve; });
+  engine._exec = async () => {
+    whenStarted = task.status;
+    await gate;
+    return 'Follow-up verified.' + block('task', { code: task.code, title: task.title, status: 'done' });
+  };
+  assert.equal((await reply('This task is done.')).status, 202);
+  assert.equal(task.status, 'done');
+  assert.equal(whenStarted, undefined);
+  try {
+    assert.equal((await reply('This task was closed, but please verify it again.')).status, 202);
+    await until(() => whenStarted !== undefined);
+    assert.equal(whenStarted, 'inprogress');
+    const { body } = await call(`/api/tasks/${task.id}`);
+    assert.equal(taskState(body).key, 'working');
+    for (const field of ['doneAt', 'closedBy', 'closure', 'cancelled']) assert.equal(body[field], undefined, field);
+    assert.ok(body.log.some((entry) => entry.text.includes('Reopened by a follow-up message')));
+    assert.equal(engine.tasks.list.length, before, 'reuses the existing task');
+  } finally { release(); }
+  await until(() => task.status === 'done' && !engine.busy().total);
+  const { body: messages } = await call(`/api/tasks/${task.id}/messages`);
+  assert.ok(messages.some((m) => m.role === 'user' && m.text.includes('please verify it again')));
+  assert.ok(messages.some((m) => m.role === 'agent' && m.text.includes('Follow-up verified.')));
+});
+
+await check('a queued follow-up cannot restart a task cancelled before the turn', async () => {
+  const task = engine.tasks.add({ title: 'Queued follow-up', assignee });
+  engine.cancelTask(task.id);
+  let release, turns = 0;
+  const gate = new Promise((resolve) => { release = resolve; });
+  engine._exec = async () => { turns++; await gate; return 'Existing work complete.'; };
+  const occupied = engine.send(lead.id, 'Existing work', null, { noTask: true });
+  try {
+    assert.equal((await call(`/api/agents/${lead.id}/messages`, 'POST', { taskId: task.id, text: 'Check the fixture again.' })).status, 202);
+    assert.equal(task.status, 'inprogress');
+    engine.cancelTask(task.id);
+  } finally { release(); }
+  await occupied;
+  await until(() => !engine.busy().total);
+  assert.equal(turns, 1);
+  assert.equal(task.status, 'done');
+  assert.equal(task.cancelled, true);
+});
+
 await check('a claimed handoff with no dispatch needs review and stays on the same task', async () => {
   const task = engine.tasks.add({ title: 'Device follow-up', source: 'chat', status: 'inprogress', assignee });
   let turns = 0;

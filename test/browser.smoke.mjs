@@ -257,6 +257,45 @@ try {
   assert.ok(await reviewTeam.isEnabled(), 'a failed review can be retried');
   await page.unroute('**/api/model-match');
 
+  const originalResolve = engine.resolveMethod.bind(engine);
+  engine.resolveMethod = (id) => ['claude', 'codex'].includes(id) ? 'cli' : originalResolve(id);
+  const failoverAgent = await engine.createLead({ name: 'Failover specialist', provider: 'mock' });
+  Object.assign(failoverAgent, { provider: 'claude', model: 'custom-claude' });
+  await page.reload();
+  await page.getByRole('combobox', { name: 'Failover direction' }).selectOption('codex');
+  await page.getByRole('button', { name: 'Fail over to Codex', exact: true }).click();
+  await page.getByText('1 agent moved to Codex.', { exact: true }).waitFor();
+  assert.equal(failoverAgent.provider, 'codex');
+  await page.reload();
+  await page.getByRole('button', { name: 'Fail back to Claude', exact: true }).click();
+  await page.getByText('1 agent moved to Claude.', { exact: true }).waitFor();
+  assert.equal(failoverAgent.provider, 'claude');
+  assert.equal(failoverAgent.model, 'custom-claude');
+  await engine.remove(failoverAgent.id);
+  engine.resolveMethod = originalResolve;
+
+  const taskTitle = 'Completed browser task';
+  const followupTask = (await call('/api/tasks', 'POST', { title: taskTitle, assignee: projectId, project: projectId })).body;
+  await call(`/api/tasks/${followupTask.id}`, 'PUT', { status: 'done' });
+  const originalExec = engine._exec;
+  let releaseFollowup;
+  const runningFollowup = new Promise((resolve) => { releaseFollowup = resolve; });
+  engine._exec = () => runningFollowup;
+  try {
+    await open(`#/task/${followupTask.id}`);
+    await page.getByRole('textbox', { name: 'What to tell the agent next' }).fill('Please check the result again.');
+    await page.getByRole('button', { name: 'Reopen and send', exact: true }).click();
+    await page.locator('.st-working').getByText('Working', { exact: true }).waitFor({ timeout: 5000 });
+    const reopened = (await call(`/api/tasks/${followupTask.id}`)).body;
+    assert.equal(reopened.code, followupTask.code);
+    assert.equal(reopened.status, 'inprogress');
+  } finally {
+    releaseFollowup('Verified the browser fixture.');
+    await engine.chains.get(projectId);
+    engine._exec = originalExec;
+  }
+  await call(`/api/tasks/${followupTask.id}`, 'PUT', { status: 'done' });
+
   // Maintenance setup and a saved Proxmox request are available from the UI.
   await call('/api/infra', 'POST', { name: 'Demo website', type: 'website', url: 'https://shop.example.test' });
   await call('/api/projects/' + projectId + '/stage', 'PUT', { stage: 'maintenance' });

@@ -121,7 +121,7 @@ export class Tasks {
         t.doneAt = now; t.closedBy = by; t.closure = this._closure(t, by); t.log.push({ at: now, text: t.closure });
         const par = t.parent && this.all[t.parent];
         if (par) { par.log.push({ at: now, text: `${t.code} was closed by ${by}. Continuing with ${par.code}.` }); par.updatedAt = now; }
-      } else { delete t.doneAt; delete t.closedBy; delete t.closure; }
+      } else { delete t.doneAt; delete t.closedBy; delete t.closure; delete t.cancelled; }
       if (t.status === 'blocked') { delete t.plain; t.reason = patch.reason ? clean(patch.reason, 200) : ''; patch._nowBlocked = true; } else delete t.plain;   // the reason is kept, so later notes in the history do not hide it
     }
     if (t.status !== 'todo' || patch.autoStart === false) delete t.autoStart;

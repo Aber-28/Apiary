@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.106.0-beta.10
+
+- Switch idle agents from Claude to Codex or from Codex to Claude in one action. Fail back to restore the original provider and model for the agents that moved.
+- Sending a follow-up on a closed task reopens the same task before the agent starts work.
+
 ## 0.106.0-beta.9
 
 - Fix a spurious error after **Review the team** loads model recommendations. Keep both review and apply available for retry if a request fails.

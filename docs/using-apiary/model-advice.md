@@ -40,6 +40,14 @@ Under **Settings → General → Agent behaviour → Best AI for each role**, pr
 
 Every change is listed with the reason and a tick box. Untick any agent you want to leave alone, then press **Apply selected**. Nothing changes before that. Agents that are busy at that moment are skipped, so their work is not cut off. A changed agent starts a fresh conversation with its AI (what it remembers is kept), the change is written in its chat and in the Audit log, and a stronger model can use more tokens. This is a starting point based on the job, not a promise that one AI is always better: you can change any agent by hand afterwards.
 
+## Switch the team to a backup provider
+
+Open **Settings → General → Agent behaviour → Team provider failover**. Choose **Claude → Codex** or **Codex → Claude**, then click **Fail over**. The backup provider must be connected. Each idle agent on the source provider moves to the backup and gets the model suited to its role. Apiary lists busy agents it skipped.
+
+Click **Fail back** in the same card to restore the previous provider and model of the agents that moved. Apiary remembers those assignments across restarts. Agents already on the backup provider keep their assignments. If some agents are busy during failback, click **Fail back** again after they finish.
+
+For a single agent, open **Agents → All agents**, choose the agent, and use **AI** in its chat header. On mobile, tap **Details** to reveal the dropdown.
+
 ## The list of models
 
 The list comes from the AI itself where it can: your API key's list for Claude and OpenAI, or the list Codex keeps on that computer. Without those, Apiary offers built-in names (including Claude Fable 5.2). If an AI tells Apiary that a model does not exist or is not allowed any more, that model is removed from the lists automatically and the agent uses the default model instead. If a model you can use is missing, choose **Other…** in the model dropdown and type its exact name.

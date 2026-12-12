@@ -1013,7 +1013,7 @@ export class Engine extends EventEmitter {
   // While an update is queued, no new work starts: messages are refused with a clear reason until it is cancelled or installed.
   holdNewWork(on) { this.updateHold = !!on; }
   send(agentId, text, from = null, opts = {}) {
-    if(opts.taskId&&this.tasks.all[opts.taskId]?.postgresLink)this.tasks.assertLegacy(opts.taskId);
+    const task = opts.taskId && this.tasks.assertLegacy(opts.taskId);
     const agent = this.agents[agentId];
     if (!agent) throw httpErr(404, 'No such agent');
     if (agent.retired) throw httpErr(409, `${agent.name} is retired. Bring them back first (Restore on their page) to give them work. Their record is kept.`);
@@ -1022,6 +1022,10 @@ export class Engine extends EventEmitter {
     if (!from && !opts.noQuick) { const q = this._quick(agent, text, opts); if (q !== null) return Promise.resolve(q); }
     const rt = this.rootOf(agent);
     if (rt.kind !== 'general' && this.stageOf(rt) === 'closed') throw httpErr(409, 'This project is closed. Reopen it (Projects page) to continue. Nothing has been deleted.');
+    if (task?.status === 'done' && opts.reopenTask) {
+      this.tasks.update(task.id, { status: 'inprogress', reason: 'Reopened by a follow-up message' });
+      this.emit('event', { type: 'task', taskId: task.id });
+    }
     const finishTaskRun = this._beginTaskRun(opts.taskId);
     const prev = this.chains.get(agentId) || Promise.resolve();
     const run = prev.catch(() => {}).then(() => this._converse(agent, text, from, opts));
@@ -1618,13 +1622,28 @@ export class Engine extends EventEmitter {
   // You said a task or the project is done: close the task you are on, or ask to close the project, instead of only noting it.
   _doneIntent(agentId, text, taskId) {
     const t = String(text || '');
-    const says = /\b(?:this|the|that)\s+(?:task|project|work|job|ticket)\s+(?:is|was|has been)\s+(?:now\s+)?(?:all\s+)?(?:done|complete|completed|finished|closed)\b|\b(?:mark|consider|treat|call)\s+(?:it|this|that|the\s+(?:task|project))\s+(?:as\s+)?(?:done|complete|completed|finished|closed)\b|\bclose\s+(?:this|the|it)(?:\s+(?:task|project))?\b|^\W*(?:it'?s\s+|all\s+|we'?re\s+)?(?:done|finished)\W*$/i.test(t);
-    if (!says) return;
     const task = taskId && this.tasks.all[taskId];
     if (task) {
-      if (task.status !== 'done') { this.tasks.update(task.id, { status: 'done' }, 'you'); this._msg(this.agents[agentId], { role: 'system', text: `${task.code} is closed, because you said it is done.` }); }
-      return;
+      const prefix = `About task ${task.code} "${task.title}": `;
+      const reply = (t.startsWith(prefix) ? t.slice(prefix.length) : t).trim();
+      const closurePhrases = [
+        /^(?:please\s+)?close\s+(?:(?:this|the|that)\s+task|it|this)[.!]*$/i,
+        /^(?:please\s+)?(?:mark|consider|treat|call)\s+(?:it|(?:this|the|that)(?:\s+task)?)\s+(?:as\s+)?(?:done|complete|completed|finished|closed)[.!]*$/i,
+        /^(?:this|the|that)\s+(?:task|work|job)\s+(?:is|was|has been)\s+(?:now\s+)?(?:done|complete|completed|finished|closed)[.!]*$/i,
+        /^(?:it'?s\s+|all\s+|we'?re\s+)?(?:done|finished)[.!]*$/i,
+      ];
+      const closes = reply.split(/\s*,\s*/).every((part) => closurePhrases.some((pattern) => pattern.test(part)));
+      if (!closes) return false;
+      this._msg(this.agents[agentId], { role: 'user', text: t, room: this._roomOfTask(task) });
+      if (task.status !== 'done') {
+        this.tasks.update(task.id, { status: 'done' }, 'you');
+        this._msg(this.agents[agentId], { role: 'system', text: `${task.code} is closed, because you said it is done.`, room: this._roomOfTask(task) });
+        this.emit('event', { type: 'task', taskId: task.id });
+      }
+      return true;
     }
+    const says = /\b(?:this|the|that)\s+(?:task|project|work|job|ticket)\s+(?:is|was|has been)\s+(?:now\s+)?(?:all\s+)?(?:done|complete|completed|finished|closed)\b|\b(?:mark|consider|treat|call)\s+(?:it|this|that|the\s+(?:task|project))\s+(?:as\s+)?(?:done|complete|completed|finished|closed)\b|\bclose\s+(?:this|the|it)(?:\s+(?:task|project))?\b|^\W*(?:it'?s\s+|all\s+|we'?re\s+)?(?:done|finished)\W*$/i.test(t);
+    if (!says) return;
     const root = this.agents[agentId] && this.rootOf(this.agents[agentId]);
     if (root && root.kind !== 'general' && /\bproject\b|^\W*(?:it'?s\s+|all\s+|we'?re\s+)?(?:done|finished)\W*$/i.test(t)) this._finishAsk(root, { said: true });
   }
@@ -1805,13 +1824,67 @@ export class Engine extends EventEmitter {
   setProvider(agentId, provider) {
     const a = this.agents[agentId];
     if (!a) throw httpErr(404, 'No such agent');
-    if (!this.available.some((p) => p.id === provider)) throw httpErr(400, 'That AI is not connected');
-    const from = a.provider;
-    a.model = from === provider ? this.defaultModel(provider) || '' : this._modelForRole(a, provider).model;
-    a.provider = provider; a.sessionId = null; a.method = this.resolveMethod(provider);
-    if (from !== provider) { this._msg(a, { role: 'system', text: `${a.name} now runs on ${PROVIDER_LABEL[provider] || provider} instead of ${PROVIDER_LABEL[from] || from}. You changed this by hand.` }); this._log(a, `↪ provider changed by hand: ${from} → ${provider}`); }
+    const connection = this.available.find((p) => p.id === provider);
+    if (!connection) throw httpErr(400, 'That AI is not connected');
+    const model = a.provider === provider ? this.defaultModel(provider) || '' : this._modelForRole(a, provider).model;
+    return this._assignProvider(a, connection, model, 'You changed this by hand.', 'provider changed by hand');
+  }
+  _assignProvider(a, connection, model, reason, logAction) {
+    const from = a.provider, provider = connection.id;
+    Object.assign(a, { provider, model, sessionId: null, method: connection.method });
+    if (from !== provider) {
+      this._msg(a, { role: 'system', text: `${a.name} now runs on ${plabel(provider)} instead of ${plabel(from)}. ${reason}` });
+      this._log(a, `↪ ${logAction}: ${from} → ${provider}`);
+    }
     this.emit('event', { type: 'agent', agent: a }); this.store.save();
     return a;
+  }
+  _providerChangeBusy(a, reserved) { return a.status === 'working' || a.status === 'waiting' || this.chains.has(a.id) || this.ctls.has(a.id) || reserved.has(a.id); }
+  _failoverCandidates(from, active = null) {
+    return Object.values(this.agents).filter((a) => active
+      ? a.provider === active.to && Object.hasOwn(active.previous, a.id)
+      : a.provider === from && !a.retired);
+  }
+  providerFailoverStatus(reserved) {
+    const active = this.store.data.providerFailover;
+    const describe = (agents) => agents.map((a) => ({ name: a.name, busy: this._providerChangeBusy(a, reserved) }));
+    return {
+      connected: this.available.filter((p) => p.id === 'claude' || p.id === 'codex').map((p) => p.id),
+      candidates: Object.fromEntries(['claude', 'codex'].map((from) => [from, describe(this._failoverCandidates(from))])),
+      active: active ? { id: active.id, from: active.from, to: active.to, agents: describe(this._failoverCandidates(active.from, active)) } : null,
+    };
+  }
+  changeProviderFailover({ to, restore }, reserved) {
+    const active = this.store.data.providerFailover, returning = typeof restore === 'string';
+    if (returning ? active?.id !== restore : active) throw httpErr(409, 'The failover has changed. Check its current status and try again.');
+    if (!returning && to !== 'claude' && to !== 'codex') throw httpErr(400, 'Choose Claude or Codex for failover');
+    const destination = returning ? active.from : to;
+    const from = returning ? active.to : (to === 'claude' ? 'codex' : 'claude');
+    const candidates = this._failoverCandidates(from, active);
+    const ready = candidates.filter((a) => !this._providerChangeBusy(a, reserved));
+    const skipped = candidates.filter((a) => this._providerChangeBusy(a, reserved));
+    const connection = this.available.find((p) => p.id === destination);
+    if (!connection && (!returning || candidates.length)) throw httpErr(400, `${plabel(destination)} is not connected`);
+    const changes = ready.map((a) => ({
+      agent: a,
+      model: returning ? active.previous[a.id] : this._modelForRole(a, destination).model,
+    }));
+    if (returning) {
+      if (skipped.length) active.previous = Object.fromEntries(skipped.map((a) => [a.id, active.previous[a.id]]));
+      else delete this.store.data.providerFailover;
+    } else if (changes.length) {
+      this.store.data.providerFailover = {
+        id: randomUUID(), from, to,
+        previous: Object.fromEntries(ready.map((a) => [a.id, a.model || ''])),
+      };
+    }
+    const action = returning ? 'Failback' : 'Failover';
+    for (const { agent, model } of changes) {
+      this._assignProvider(agent, connection, model, `You triggered team ${action.toLowerCase()}.`, action.toLowerCase());
+      this.audit.add('agent', { actor: 'You', project: this._pname(agent), action: `${action} moved ${agent.name} to ${plabel(destination)}`, detail: model || 'Default model' });
+    }
+    if (returning || changes.length) this.store.flush();
+    return { ...this.providerFailoverStatus(reserved), changed: ready.map((a) => a.name), skipped: skipped.map((a) => a.name) };
   }
   adviseModel(agentId) {
     const a = this.agents[agentId];
@@ -2104,8 +2177,10 @@ export class Engine extends EventEmitter {
   // the sender's task; when the receiver is done it closes the subtask ("Closed by X. Refer to T-0004") and the
   // sender carries on with the result.
   _openWork(agent, text, from, opts) {
-    if (opts.taskId && this.tasks.all[opts.taskId]) {
-      const t = this.tasks.assertLegacy(opts.taskId); this.curTask.set(agent.id, t.id); opts.onTask?.(t);
+    if (opts.taskId) {
+      const t = this.tasks.assertLegacy(opts.taskId);
+      if (t.status === 'done') throw httpErr(409, 'This task was closed before the agent could start.');
+      this.curTask.set(agent.id, t.id); opts.onTask?.(t);
       if (t.status === 'todo' || t.status === 'blocked') this.tasks.update(t.id, { status: 'inprogress' }, opts.evidenceRetry ? 'Apiary' : 'you');   // a follow-up carries the same task on; it never opens another
       return { task: t, own: !!(opts.evidenceRetry || opts.automaticTask), startedAt: Date.now() };
     }
@@ -2327,25 +2402,29 @@ export class Engine extends EventEmitter {
   // The person's message in a chat. With no @tag it goes to this chat's agent as usual.
   // With tags, the tagged agents get it (in their own chats) and each answer is also shown here.
   tag(agentId, text, images = [], opts = {}) {
-    if(opts.taskId&&this.tasks.all[opts.taskId]?.postgresLink)this.tasks.assertLegacy(opts.taskId);
+    const task = opts.taskId && this.tasks.assertLegacy(opts.taskId);
     const me = this.agents[agentId];
     if (!me) throw httpErr(404, 'No such agent');
     const { found, problems, clean, rest } = this.findMentions(String(text), this.mentionables(agentId));
     if (problems.length) throw httpErr(400, problems[0]);
-    if (!found.length) this._doneIntent(agentId, text, opts.taskId);
-    if (!found.length) { const tk = opts.taskId && this.tasks.all[opts.taskId] ? opts.taskId : undefined; this.send(agentId, text, null, { ...(images.length ? { images } : {}), ...(tk ? { taskId: tk } : {}) }).catch(() => {}); return { tagged: [] }; }
+    const work = { ...(images.length ? { images } : {}), ...(task ? { taskId: task.id, reopenTask: true } : {}) };
+    if (!found.length) {
+      if (images.length || !this._doneIntent(agentId, text, task?.id)) this.send(agentId, text, null, work).catch(() => {});
+      return { tagged: [] };
+    }
     if (!rest.replace(/[\s,;:.!?-]/g, '')) throw httpErr(400, `Say what ${found.map((f) => f.name).join(' and ')} should do, for example "@${found[0].name} please look at this".`);
     for (const t of found) {
       const peer = this.agents[t.id], rt = this.rootOf(peer);
       if (rt.kind !== 'general' && this.stageOf(rt) === 'closed') throw httpErr(409, `${peer.name}'s project is closed. Reopen it (Projects page) first.`);
     }
-    this._msg(me, { role: 'user', text: String(text), ...(images.length ? { images } : {}) });
+    const room = this._roomOfTask(task);
+    if (!room) this._msg(me, { role: 'user', text: String(text), ...(images.length ? { images } : {}) });
     const also = found.length > 1 ? `\n\n(The same message was sent to: ${found.map((f) => f.name).join(', ')}.)` : '';
     for (const t of found) {
-      this._msg(me, { role: 'system', text: `Sent to ${t.name}`, agentId: t.id });
-      this.send(t.id, clean + also, null, images.length ? { images } : {}).then(
-        (reply) => this._msg(me, { role: 'agent', text: reply || '(no reply)', by: { id: t.id, name: t.name } }),
-        (e) => this._msg(me, { role: 'system', text: `${t.name} could not finish: ${e.message}`, error: true }),
+      this._msg(me, { role: 'system', text: `Sent to ${t.name}`, agentId: t.id, room: room || undefined });
+      this.send(t.id, clean + also, null, work).then(
+        (reply) => { if (!room) this._msg(me, { role: 'agent', text: reply || '(no reply)', by: { id: t.id, name: t.name } }); },
+        (e) => this._msg(me, { role: 'system', text: `${t.name} could not finish: ${e.message}`, error: true, room: room || undefined }),
       );
     }
     return { tagged: found.map((f) => f.name) };

@@ -497,11 +497,11 @@ function newSecretForm(ap, decide) {
     h('button', { class: 'btn primary', onclick: save }, 'Save to the vault'),
     h('button', { class: 'btn danger', onclick: decide('deny') }, 'Deny'));
 }
-// An agent sometimes asks "shall I go ahead?" in plain chat. That message gets Approve, Deny and Other buttons so nobody has to type it.
+// Recognize requests for a reply in chat, without treating mentions of past approvals as requests.
 function asksForDecision(text) {
   const t = String(text || '').trim().slice(-500);
   if (!t) return false;
-  return /\?\s*[\u201d"')\]*_]*\s*$/.test(t) || /\b(approve|approval|go ahead|proceed|confirm|permission|ok to|okay to|shall i|should i|do you want me to|would you like me to|want me to|let me know (if|whether|how)|reply (with )?(yes|approve|ok))\b/i.test(t);
+  return /\?\s*[\u201d"')\]*_]*\s*$/.test(t) || /\b(?:please (?:approve|confirm|choose)|(?:need|awaiting|waiting for) your approval|let me know (?:if|whether|how)|reply (?:with )?(?:yes|no|approve|ok))\b/i.test(t);
 }
 function approvalCard(ap) {
   const isPending = ap.status === 'pending';
@@ -586,12 +586,14 @@ function needBar(items, { reply, focusInput, scrollTo } = {}) {
           ...q.buttons.map((b) => h('button', { class: 'btn big' + (b.primary ? ' primary' : b.danger ? ' danger' : ''), onclick: go(b.body) }, b.label)),
           q.review ? h('button', { class: 'btn big primary', onclick: show }, q.label) : h('button', { class: 'btn', onclick: show }, q.more || 'Details…')));
     }
-    const ch = it.q.choices;
-    return h('div', { class: 'need-row' }, h('div', { class: 'need-q' }, h('b', {}, `${it.name} is asking you`), h('small', {}, 'Pick an answer, or choose Other and type your own.')),
+    const { choices, question, context } = it.q;
+    return h('div', { class: 'need-row' }, h('div', { class: 'need-q' },
+      h('b', {}, `${it.name} is asking you`),
+      question ? rich(question, 'need-question') : h('small', {}, 'No question was provided. Ask the agent to clarify.'),
+      context ? h('details', {}, h('summary', {}, 'Read the agent’s message'), rich(context, 'need-question')) : null),
       h('div', { class: 'need-btns', role: 'group', 'aria-label': `Answer ${it.name}` },
-        ...(ch.length ? ch.map((c, k) => h('button', { class: 'btn big' + (k ? '' : ' primary'), onclick: () => reply(c) }, c))
-          : [h('button', { class: 'btn big primary', onclick: () => reply('Approved. Please go ahead.') }, 'Approve'), h('button', { class: 'btn big danger', onclick: () => reply('Denied. Please do not do this, and stop here.') }, 'Deny')]),
-        h('button', { class: 'btn big', onclick: focusInput }, 'Other…')));
+        ...choices.map((choice) => h('button', { class: 'btn big', onclick: () => reply(choice) }, choice)),
+        h('button', { class: `btn big${choices.length ? '' : ' primary'}`, onclick: focusInput }, choices.length ? 'Other…' : 'Reply')));
   });
   return h('section', { class: 'needbar', role: 'region', 'aria-label': 'Waiting for you' },
     h('div', { class: 'need-head' }, h('span', { class: 'need-badge' }, String(items.length)), h('b', {}, items.length === 1 ? 'Waiting for you' : 'Waiting for you, one at a time or all of them')), ...rows);
@@ -898,9 +900,11 @@ function pageProject(leadId, general = false) {
     if (near) msgsEl.scrollTop = msgsEl.scrollHeight;
     if (needEl) {
       const items = pending().filter((x) => x.projectId === leadId).map((ap) => ({ ap }));
-      { const msgs = S.msgs[a.id] || [], q = items.length || S.stream[a.id] ? null : questionFor(msgs[msgs.length - 1], a.status === 'idle', asksForDecision); if (q) items.push({ q, name: a.name }); }
+      const last = (S.msgs[a.id] || []).findLast((msg) => msg.role === 'agent' || msg.role === 'user');
+      const q = items.length || S.stream[a.id] ? null : questionFor(last, a.status === 'idle', asksForDecision);
+      if (q) items.push({ q, name: a.name });
       const reply = guard(async (text) => { forceBottom = true; setTimeout(() => { forceBottom = false; }, 4000); await api(`/api/agents/${a.id}/messages`, 'POST', { text }); drawMsgs(); });
-      const focusInput = () => { if (input) { input.placeholder = 'Tell the agent what you want instead…'; input.focus(); } };
+      const focusInput = () => { if (input) { input.placeholder = 'Write your reply…'; input.focus(); } };
       const scrollTo = (ap) => { const c = msgsEl.querySelector(`[data-ap="${ap.id}"]`); if (c) c.scrollIntoView({ block: 'center', behavior: 'smooth' }); return c; };
       needEl.replaceChildren(...[needBar(items, { reply, focusInput, scrollTo })].filter(Boolean));
     }
@@ -2960,60 +2964,72 @@ function providerFailoverCard() {
   const notice = h('div', { role: 'status' });
   const name = (id) => PNAME[id] || id;
   const opposite = (id) => id === 'claude' ? 'codex' : 'claude';
-  let destination;
-  const draw = ({ connected, candidates, active }) => {
-    destination ||= connected.find((id) => candidates[opposite(id)].length) || connected[0] || 'codex';
+  let destination, queuedTarget, submitting = false, reloadAfterSubmit = false, revision = 0;
+  const draw = ({ connected, candidates, active, pending }) => {
+    if (queuedTarget === destination && queuedTarget && !pending) destination = opposite(queuedTarget);
+    queuedTarget = pending?.to;
+    destination ||= queuedTarget || active?.from || connected.find((id) => candidates[opposite(id)].length) || connected[0] || 'codex';
     const selection = h('select', { 'aria-label': 'Failover direction', onchange: (e) => { destination = e.target.value; drawAction(); } },
       ['codex', 'claude'].map((id) => h('option', { value: id, selected: id === destination }, `${name(opposite(id))} → ${name(id)}`)));
     const action = h('div');
     const drawAction = () => {
-      const target = active?.from || destination;
-      const agents = active?.agents || candidates[opposite(target)];
+      const target = destination, returning = active?.from === target;
+      const agents = candidates[opposite(target)];
       const ready = agents.filter((a) => !a.busy);
       const busyNames = agents.filter((a) => a.busy).map((a) => a.name);
-      const unavailable = !connected.includes(target) && (!active || agents.length > 0);
+      const unavailable = !connected.includes(target) && (!returning || agents.length > 0);
       const button = h('button', { type: 'button', class: 'btn primary',
-        disabled: unavailable || (!active && !agents.length),
+        disabled: unavailable || (!returning && !agents.length),
         onclick: async () => {
+          submitting = true;
+          revision++;
           button.disabled = true;
           selection.disabled = true;
           try {
-            const result = await api(endpoint, 'POST', active ? { restore: active.id } : { to: target });
+            const result = await api(endpoint, 'POST', returning ? { restore: active.id } : { to: target, continuation: active?.id });
             notice.textContent = result.changed.length
               ? `${result.changed.length} ${result.changed.length === 1 ? 'agent' : 'agents'} moved to ${name(target)}.`
-              : result.skipped.length ? 'No agents moved.' : active ? 'Failback complete.' : 'No agents to switch.';
-            if (result.skipped.length) notice.append(' Busy agents skipped: ', result.skipped.join(', '), '.');
+              : result.pending ? '' : returning ? 'Failback complete.' : 'No agents to switch.';
+            if (!result.pending) destination = opposite(target);
             draw(result);
           } catch (e) {
             toast(e.message, true);
-            await load();
+            reloadAfterSubmit = true;
           } finally {
+            submitting = false;
             button.disabled = false;
             selection.disabled = false;
+            if (reloadAfterSubmit) { reloadAfterSubmit = false; load(); }
           }
-        } }, `${active ? 'Fail back to' : 'Fail over to'} ${name(target)}`);
+        } }, `${returning ? 'Fail back to' : 'Fail over to'} ${name(target)}`);
       action.replaceChildren(
         unavailable ? h('p', { class: 'hint' }, `Connect ${name(target)} first.`) : null,
         ready.length ? h('p', { class: 'hint' }, `Ready to move: ${ready.map((a) => a.name).join(', ')}.`) : null,
         busyNames.length ? h('p', { class: 'hint' }, `Busy now: ${busyNames.join(', ')}.`) : null,
-        !active && !agents.length ? h('p', { class: 'hint' }, `No active agents use ${name(opposite(target))}.`) : null,
+        !agents.length ? h('p', { class: 'hint' }, `No active agents use ${name(opposite(target))}.`) : null,
         button);
     };
     content.replaceChildren(
-      active ? h('p', {}, `Failover active · ${name(active.from)} → ${name(active.to)}`) : h('label', { class: 'f' }, 'Direction', selection),
+      active ? h('p', {}, `Failover active · ${name(active.from)} → ${name(active.to)}`) : null,
+      pending ? h('p', { class: 'hint', role: 'status' }, connected.includes(pending.to)
+        ? `Will switch to ${name(pending.to)} after their work finishes: ${pending.names.join(', ')}.`
+        : `Waiting for ${name(pending.to)} to reconnect before switching ${pending.names.join(', ')}.`) : null,
+      h('label', { class: 'f' }, 'Direction', selection),
       action);
     drawAction();
   };
   const load = async () => {
-    try { draw(await api(endpoint)); }
+    if (submitting) { reloadAfterSubmit = true; return; }
+    const request = ++revision;
+    try { const state = await api(endpoint); if (request === revision) draw(state); }
     catch (e) {
-      content.replaceChildren(h('p', { class: 'hint' }, e.message), h('button', { type: 'button', class: 'btn', onclick: load }, 'Retry'));
+      if (request === revision) content.replaceChildren(h('p', { class: 'hint' }, e.message), h('button', { type: 'button', class: 'btn', onclick: load }, 'Retry'));
     }
   };
   load();
-  return h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' }, h('h2', {}, 'Team provider failover'),
-    h('p', { class: 'hint' }, 'Move idle agents to the other AI. Fail back to restore their original provider and model. Busy agents keep their current assignments.'),
-    content, notice);
+  return { load, element: h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' }, h('h2', {}, 'Team provider failover'),
+    h('p', { class: 'hint' }, 'Idle agents switch immediately. Agents who are working or waiting for approval switch when their current work finishes.'),
+    content, notice) };
 }
 // ---------- settings ----------
 function pageAppearance() {
@@ -3028,6 +3044,7 @@ function pageAppearance() {
 // How agents work: writing style, model suggestions, matching models to jobs and handover notes (moved here from Appearance).
 function pageBehaviour() {
   crumbs('Settings', 'Agent behaviour');
+  const failover = providerFailoverCard();
   const draw = () => view.replaceChildren(h('h1', {}, 'Agent behaviour'), h('p', { class: 'sub-title' }, 'How your agents write, which models they use, and what they leave for each other.'),
     h('div', { class: 'card', style: 'max-width:560px' }, h('h2', {}, 'Writing style'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.plainEnglish, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { plainEnglish: e.target.checked }); S.plainEnglish = e.target.checked; }) }), ' Agents write in plain, simple English'), h('p', { class: 'hint' }, 'On by default: short sentences and everyday words. Turn it off if you prefer technical language.')),
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Model suggestions'),
@@ -3039,9 +3056,10 @@ function pageBehaviour() {
       }) }), ' Let Apiary change models automatically, without asking'),
       S.modelAuto ? h('p', { class: 'warnbox' }, 'On. Apiary may use a more capable model without asking, which uses more tokens, and may move an agent to a cheaper model when the work is easy. There is no guarantee an agent keeps the same model. Every change is shown in the chat and the audit log.') : h('p', { class: 'hint' }, 'Off (recommended). You approve each suggestion yourself.')),
     matchCard(),
-    providerFailoverCard(),
+    failover.element,
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Handover notes'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.handover, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { handover: e.target.checked }); S.handover = e.target.checked; toast('Saved'); }) }), ' Agents keep a short handover note for multi-step work'), h('p', { class: 'hint' }, 'One small file per task, overwritten each time. If Claude and Codex swap because one hit its limit, the other reads it and carries on. Notes are deleted 7 days after their last update. Turn it off to save a little usage.')));
   draw();
+  page = { update: (ev) => { if (ev.type === 'provider-failover') failover.load(); } };
 }
 
 // ---------- who is working right now ----------

@@ -260,19 +260,60 @@ try {
   const originalResolve = engine.resolveMethod.bind(engine);
   engine.resolveMethod = (id) => ['claude', 'codex'].includes(id) ? 'cli' : originalResolve(id);
   const failoverAgent = await engine.createLead({ name: 'Failover specialist', provider: 'mock' });
-  Object.assign(failoverAgent, { provider: 'claude', model: 'custom-claude' });
+  Object.assign(failoverAgent, { provider: 'codex', model: 'custom-codex' });
+  const claudeAgent = await engine.createLead({ name: 'Existing Claude specialist', provider: 'mock' });
+  claudeAgent.provider = 'claude';
+  const busyAgent = await engine.createLead({ name: 'Busy Codex specialist', provider: 'mock' });
+  Object.assign(busyAgent, { provider: 'codex', status: 'working' });
   await page.reload();
-  await page.getByRole('combobox', { name: 'Failover direction' }).selectOption('codex');
-  await page.getByRole('button', { name: 'Fail over to Codex', exact: true }).click();
-  await page.getByText('1 agent moved to Codex.', { exact: true }).waitFor();
-  assert.equal(failoverAgent.provider, 'codex');
-  await page.reload();
-  await page.getByRole('button', { name: 'Fail back to Claude', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Failover direction' }).selectOption('claude');
+  await page.getByRole('button', { name: 'Fail over to Claude', exact: true }).click();
   await page.getByText('1 agent moved to Claude.', { exact: true }).waitFor();
   assert.equal(failoverAgent.provider, 'claude');
-  assert.equal(failoverAgent.model, 'custom-claude');
+  const pendingSwitch = page.getByText('Will switch to Claude after their work finishes: Busy Codex specialist.', { exact: true });
+  await pendingSwitch.waitFor();
+  assert.equal(busyAgent.provider, 'codex');
+  engine._setStatus(busyAgent, 'idle');
+  await pendingSwitch.waitFor({ state: 'hidden' });
+  assert.equal(busyAgent.provider, 'claude');
+  await page.reload();
+  await page.getByRole('button', { name: 'Fail back to Codex', exact: true }).click();
+  await page.getByText('3 agents moved to Codex.', { exact: true }).waitFor();
+  assert.equal(failoverAgent.provider, 'codex');
+  assert.equal(failoverAgent.model, 'custom-codex');
+  assert.equal(claudeAgent.provider, 'codex');
+  await page.getByRole('button', { name: 'Fail over to Claude', exact: true }).click();
+  await page.getByText('3 agents moved to Claude.', { exact: true }).waitFor();
+  assert.equal(failoverAgent.provider, 'claude');
+  assert.equal(claudeAgent.provider, 'claude');
+  await page.getByRole('button', { name: 'Fail back to Codex', exact: true }).click();
+  await page.getByText('3 agents moved to Codex.', { exact: true }).waitFor();
   await engine.remove(failoverAgent.id);
+  await engine.remove(claudeAgent.id);
+  await engine.remove(busyAgent.id);
   engine.resolveMethod = originalResolve;
+
+  const questionAgent = await engine.createLead({ name: 'Question specialist', provider: 'mock' });
+  engine._msg(questionAgent, {
+    role: 'agent', text: 'I verified that both reports are available.',
+    status: { state: 'needs-you', reason: 'Which report should I attach?', choices: ['Attach the daily report', 'Attach the weekly report'] },
+  });
+  await open(`#/project/${questionAgent.id}`);
+  const waitingForYou = page.getByRole('region', { name: 'Waiting for you' });
+  await waitingForYou.getByText('Which report should I attach?', { exact: true }).waitFor();
+  await waitingForYou.getByRole('button', { name: 'Attach the weekly report', exact: true }).waitFor();
+  await waitingForYou.getByText('Read the agent’s message', { exact: true }).click();
+  await waitingForYou.getByText('I verified that both reports are available.', { exact: true }).waitFor();
+  engine._msg(questionAgent, {
+    role: 'agent', text: 'The previous check is complete.',
+    status: { state: 'needs-you', reason: 'Waiting for approval', choices: ['Approve', 'Deny'] },
+  });
+  engine._msg(questionAgent, { role: 'system', text: 'The provider was switched.' });
+  await waitingForYou.getByText('The previous check is complete.', { exact: true }).waitFor();
+  assert.equal(await waitingForYou.getByRole('button', { name: /^(Approve|Deny)$/ }).count(), 0);
+  await waitingForYou.getByRole('button', { name: 'Reply', exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.placeholder === 'Write your reply…');
+  await engine.remove(questionAgent.id);
 
   const taskTitle = 'Completed browser task';
   const followupTask = (await call('/api/tasks', 'POST', { title: taskTitle, assignee: projectId, project: projectId })).body;

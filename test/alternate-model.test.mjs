@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setup, check } from './harness.mjs';
 
-const { engine, call, done, Store, store } = await setup('apiary-alternate-model');
+const { engine, call, until, done, Store, store } = await setup('apiary-alternate-model');
 const { providers } = await import('../src/providers.js');
 const agent = await engine.createLead({ name: 'Security reviewer', provider: 'mock' });
 Object.assign(agent, { provider: 'claude', department: 'security', model: 'claude-opus-fixture' });
@@ -34,7 +34,7 @@ await check('a matched agent still has an alternate recommendation and shares it
   assert.equal(switched.body.model, advice.alternate.model);
 });
 
-await check('team failover and failback preserve original assignments and skip busy agents', async () => {
+await check('either direction switches all idle agents on its current source provider', async () => {
   const addAgent = async (name, model, status = 'idle') => {
     const a = await engine.createLead({ name, provider: 'mock' });
     Object.assign(a, { provider: 'claude', model, status, sessionId: 'claude-session' });
@@ -45,6 +45,8 @@ await check('team failover and failback preserve original assignments and skip b
   const helper = await addAgent('Team helper', '');
   const busy = await addAgent('Busy agent', 'busy-claude', 'working');
   const reserved = await addAgent('Managed worker', 'scheduled-claude');
+  const retired = await addAgent('Retired agent', 'retired-claude');
+  retired.retired = true;
   const endpoint = '/api/provider-failover';
   const apply = (body) => call(endpoint, 'POST', body);
   const resolveMethod = engine.resolveMethod;
@@ -56,7 +58,8 @@ await check('team failover and failback preserve original assignments and skip b
   assert.equal((await call(endpoint)).body.active, null);
 
   // Managed tasks reserve a worker before its visible status becomes Working.
-  const switched = engine.changeProviderFailover({ to: 'codex' }, new Set([reserved.id]));
+  engine.managedWorkerReservations.add(reserved.id);
+  const switched = (await apply({ to: 'codex' })).body;
   assert.deepEqual(switched.changed, ['Security lead', 'Team helper']);
   assert.deepEqual(switched.skipped, ['Busy agent', 'Managed worker']);
   assert.equal(lead.provider, 'codex');
@@ -68,35 +71,91 @@ await check('team failover and failback preserve original assignments and skip b
   assert.equal(restoredStore.data.agents[lead.id].provider, 'codex');
   assert.equal(restoredStore.data.providerFailover.previous[lead.id], 'custom-claude');
   assert.equal(restoredStore.data.providerFailover.id, switched.active.id);
+  assert.deepEqual(restoredStore.data.providerFailover.pending, { to: 'codex', ids: [busy.id, reserved.id] });
+  assert.deepEqual((await call(endpoint)).body.active.agents.map((a) => a.name), [agent.name, 'Security lead', 'Team helper']);
   assert.equal((await apply({ to: 'codex' })).status, 409);
 
   const restore = switched.active.id;
+  assert.equal((await apply({ to: 'claude', continuation: restore })).status, 409, 'an active switch can only be continued in its original direction');
+  engine.managedWorkerReservations.delete(reserved.id);
+  await until(() => reserved.provider === 'codex');
+  const continued = (await call(endpoint)).body;
+  assert.deepEqual(continued.pending, { to: 'codex', names: ['Busy agent'] });
+  assert.equal(continued.active.id, restore);
+
+  const newAgent = await engine.createLead({ name: 'New Codex agent', provider: 'mock' });
+  Object.assign(newAgent, { provider: 'codex', department: 'security' });
   helper.status = 'waiting';
+  agent.status = 'working';
   const partial = (await apply({ restore })).body;
-  assert.deepEqual(partial.changed, ['Security lead']);
-  assert.deepEqual(partial.skipped, ['Team helper']);
+  assert.deepEqual(partial.changed, ['Security lead', 'Managed worker', 'New Codex agent']);
+  assert.deepEqual(partial.skipped, [agent.name, 'Team helper']);
   assert.equal(partial.active.id, restore);
   assert.equal(lead.provider, 'claude');
   assert.equal(lead.model, 'custom-claude');
+  assert.equal(reserved.model, 'scheduled-claude');
   assert.equal(helper.provider, 'codex');
-  assert.equal(agent.provider, 'codex', 'an agent originally on the backup stays there');
+  assert.equal(newAgent.provider, 'claude');
+  assert.equal(newAgent.model, 'claude-opus-fixture');
 
   helper.status = 'idle';
-  const returned = (await apply({ restore })).body;
-  assert.deepEqual(returned.changed, ['Team helper']);
+  agent.status = 'idle';
+  await until(() => helper.provider === 'claude' && agent.provider === 'claude');
+  const returned = (await call(endpoint)).body;
   assert.equal(returned.active, null);
   assert.equal(helper.provider, 'claude');
   assert.equal(helper.model, '', 'the original default model selection is restored');
+  assert.equal(agent.provider, 'claude', 'failback includes agents that were already on the backup');
   assert.equal((await apply({ restore })).status, 409, 'an old request cannot start a new switch');
+  busy.status = 'idle';
+  assert.deepEqual(engine.applyPendingProviderFailover(), [], 'the reversed direction cancels the queued move');
+  assert.equal(busy.provider, 'claude');
 
-  const reverse = (await apply({ to: 'claude' })).body;
-  assert.deepEqual(reverse.changed, [agent.name]);
-  assert.equal(agent.provider, 'claude');
-  assert.equal(lead.model, 'custom-claude');
-  const reverseRestore = (await apply({ restore: reverse.active.id })).body;
-  assert.deepEqual(reverseRestore.changed, [agent.name]);
+  // An in-progress switch saved by Beta 10 has the same structure. Its recorded
+  // models are useful, even though its recorded IDs no longer limit failback.
+  Object.assign(agent, { provider: 'codex', model: 'gpt-6.2' });
+  engine.store.data.providerFailover = {
+    id: 'existing-switch', from: 'codex', to: 'claude', previous: { [lead.id]: 'custom-codex' },
+  };
+  const toggled = (await apply({ restore: 'existing-switch' })).body;
+  assert.deepEqual(toggled.changed, ['Security lead', 'Team helper', 'Busy agent', 'Managed worker', 'New Codex agent']);
+  assert.equal(lead.model, 'custom-codex');
   assert.equal(agent.provider, 'codex');
-  assert.equal(agent.model, 'gpt-6.2');
+  assert.equal(retired.provider, 'claude');
+});
+
+await check('a running task keeps its approval and switches automatically when its turn ends', async () => {
+  const worker = await engine.createLead({ name: 'Approval specialist', provider: 'mock' });
+  worker.provider = 'codex';
+  const task = engine.tasks.add({ title: 'Validate the fixture', assignee: { id: worker.id, name: worker.name } });
+  const originalExec = engine._exec;
+  const turns = [];
+  engine._exec = async (a, prompt) => {
+    turns.push([prompt, a.provider, engine.curTask.get(a.id)]);
+    if (prompt === 'Wait for approval') {
+      const approval = await engine._ask(a, { kind: 'command', title: 'Approve fixture step' }, { manual: true });
+      assert.equal(approval.decision, 'approve');
+      assert.equal(a.provider, 'codex', 'the original turn resumes on its existing provider');
+    }
+    return 'Fixture complete.';
+  };
+  const endpoint = '/api/provider-failover';
+  try {
+    const run = engine.send(worker.id, 'Wait for approval', null, { taskId: task.id });
+    const pendingApproval = () => engine.approvals().find((a) => a.title === 'Approve fixture step' && a.status === 'pending');
+    await until(pendingApproval);
+    const id = pendingApproval().id;
+    const moved = (await call(endpoint, 'POST', { to: 'claude' })).body;
+    assert.deepEqual(moved.pending, { to: 'claude', names: [worker.name] });
+    assert.equal(worker.provider, 'codex');
+    assert.equal(pendingApproval().id, id);
+    assert.equal((await call(`/api/approvals/${id}/decide`, 'POST', { decision: 'approve' })).status, 200);
+    await run;
+    await until(() => worker.provider === 'claude');
+    assert.equal((await call(endpoint)).body.pending, null);
+    await engine.send(worker.id, 'Next task comment', null, { taskId: task.id });
+    assert.deepEqual(turns, [['Wait for approval', 'codex', task.id], ['Next task comment', 'claude', task.id]]);
+  } finally { engine._exec = originalExec; }
 });
 
 console.log('alternate model checks passed');

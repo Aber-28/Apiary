@@ -537,6 +537,7 @@ input.num-inline{width:84px;min-height:38px;padding:6px 8px;text-align:center;di
 .need-badge{display:inline-grid;place-items:center;min-width:24px;height:24px;border-radius:12px;background:var(--accent);color:#fff;font-weight:700;font-size:13px;padding:0 6px}
 .need-row{padding:8px 0;border-top:1px solid var(--line)}.need-row:first-of-type{border-top:0}
 .need-q{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}.need-q small{color:var(--muted)}
+.need-q .need-question{max-height:160px;overflow:auto;overflow-wrap:anywhere}
 .need-btns{display:flex;flex-wrap:wrap;gap:8px}
 .need-btns .btn.big{min-height:44px;padding:8px 18px;font-size:15px}
 .approval.flash{animation:needflash 1.8s ease-out}

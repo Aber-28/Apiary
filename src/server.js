@@ -91,7 +91,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
   engine.backups.version = VERSION;
   const clients = new Set();
   const projectionQueues=new Map();
-  const activePreviewAgents=new Set(), activePreviewTasks=new Set(), activeLeases=new Set();
+  const activePreviewAgents=engine.managedWorkerReservations, activePreviewTasks=new Set(), activeLeases=new Set();
   let shuttingDown=false;
   const managed=(b)=>engine.tasks.list.find(t=>t.postgresLink?.taskId===b.taskId);
   const managedOrganisation=b=>engine.tasks.list.some(t=>t.postgresLink?.organisationId===b.organisationId);
@@ -155,6 +155,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           const agent=engine.agents[b.realAgentId];
           if (!agent || agent.retired || !previewWorkers(linked).some(a=>a.id===agent.id)) return respond(400,{error:'Choose an active agent'});
           if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(b.taskId)||engine.chains.has(agent.id))return respond(409,{error:'Agent or task is already executing'});
+          engine.applyPendingProviderFailover();
           // Reserve synchronously before any database await; two concurrent HTTP
           // requests must not queue multiple managed turns onto the same agent.
           activePreviewAgents.add(agent.id);activePreviewTasks.add(b.taskId);
@@ -869,8 +870,8 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       // ----- model advice -----
       if (url.pathname === '/api/model-match' && req.method === 'GET') return json(res, 200, { agents: engine.matchPlan() });
       if (url.pathname === '/api/model-match' && req.method === 'POST') { const b = await readBody(req); return json(res, 200, engine.matchApply(b.ids)); }
-      if (url.pathname === '/api/provider-failover' && req.method === 'GET') return json(res, 200, engine.providerFailoverStatus(activePreviewAgents));
-      if (url.pathname === '/api/provider-failover' && req.method === 'POST') return json(res, 200, engine.changeProviderFailover((await readBody(req)) || {}, activePreviewAgents));
+      if (url.pathname === '/api/provider-failover' && req.method === 'GET') return json(res, 200, engine.providerFailoverStatus());
+      if (url.pathname === '/api/provider-failover' && req.method === 'POST') return json(res, 200, engine.changeProviderFailover((await readBody(req)) || {}));
       if ((r = m(/^\/api\/agents\/([\w-]+)\/model-advice$/)) && req.method === 'GET') return json(res, 200, engine.adviseModel(r[1]));
       if ((r = m(/^\/api\/agents\/([\w-]+)\/model$/)) && req.method === 'PUT') return json(res, 200, engine.setModel(r[1], (await readBody(req)).model));
       if ((r = m(/^\/api\/agents\/([\w-]+)\/provider$/)) && req.method === 'PUT') return json(res, 200, engine.setProvider(r[1], String((await readBody(req)).provider || '')));
@@ -1286,7 +1287,13 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
     server.on('close',()=>clearInterval(scheduleTimer));
   }
   let autoStartTimer;
-  server.on('listening', () => { autoStartTimer = setInterval(() => { if (!shuttingDown) engine.startReadyTasks(activePreviewAgents); }, 1000).unref(); });
+  server.on('listening', () => {
+    autoStartTimer = setInterval(() => {
+      if (shuttingDown) return;
+      engine.applyPendingProviderFailover();
+      engine.startReadyTasks(activePreviewAgents);
+    }, 1000).unref();
+  });
   server.on('close', () => clearInterval(autoStartTimer));
   return server;
 }

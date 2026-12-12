@@ -128,6 +128,7 @@ dialog form{padding:24px;display:flex;flex-direction:column}
 .approval .task .rich p{margin:6px 0}.approval .task{display:block;color:var(--muted);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
 .approval input[type=text]{flex:1;min-width:180px}
 .check{display:flex;gap:12px;align-items:flex-start;margin-bottom:14px;font-weight:400}.check input{width:20px;height:20px;margin-top:2px;accent-color:var(--accent);flex:none}
+.task-auto-start[hidden]{display:none}
 .diffstat,.diff{background:#0a0d12;color:#d6dbe4;border-radius:10px;padding:12px;font-size:11px;line-height:1.5;overflow:auto;max-height:340px;margin:8px 0;white-space:pre}
 .diff .add{color:#6fdba5}.diff .del{color:#f58a90}.diff .hunk{color:#6ea8fe}.diff .file{color:#f5b83d;font-weight:600}
 details summary{cursor:pointer;color:var(--accent-text);font-weight:600;min-height:32px;display:flex;align-items:center}
@@ -766,6 +767,12 @@ html[data-density=comfortable] .dash-pan h3{font-size:15px}
 .side .conn-row{display:flex;align-items:center;gap:8px;padding:4px 6px;margin:0 -6px;border-radius:8px;color:inherit;text-decoration:none;font-size:12.5px}
 .side .conn-row:hover{background:var(--hover)}
 .side .conn-row small{margin-left:auto;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px}
+.side .conn-ai{display:grid;grid-template-columns:auto minmax(0,1fr) 44px auto;gap:6px}
+.conn-gauge{width:44px;height:40px;position:relative;display:grid;place-items:center;padding-bottom:2px;font-size:10px;font-weight:600;font-variant-numeric:tabular-nums}
+.conn-gauge::before{content:"";position:absolute;inset:0 2px;border-radius:50%;background:conic-gradient(from 225deg,var(--gauge-tone) 0deg var(--gauge-fill),var(--line) var(--gauge-fill) 270deg,transparent 270deg);mask:radial-gradient(farthest-side,transparent calc(100% - 4px),#000 calc(100% - 3px))}
+.side .conn-ai .conn-state{margin-left:0;font-weight:600}
+.side .conn-state.ok{color:var(--ok-text)}
+.side .conn-state.err{color:var(--err)}
 .side-foot .coffee svg{flex:none}
 
 /* ---- Warning strip under the top bar ---- */

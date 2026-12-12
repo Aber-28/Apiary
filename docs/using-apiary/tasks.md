@@ -22,6 +22,8 @@ A task always has someone to do it. When you add one, **Who does it** starts as 
 
 Press **Start** on a card to send the task to its agent now. It moves to *In progress*, and you follow it in that agent's chat.
 
+For an ordinary **To do** task, tick **Start automatically when ready** when creating or editing it. The option starts off. Apiary waits for its prerequisites and for its assigned agent to be free. Any required approvals still apply. The option clears when the task leaves **To do**. PostgreSQL-managed tasks use the scheduling controls in their execution panel.
+
 ## Tasks inside a project, and for each agent
 
 Every project has a **Tasks** tab between Chat and Plan. It lists the project's tasks grouped by status, and for a blocked task it shows why. Select an agent in the Team list and the same tab shows the tasks in that agent's name.

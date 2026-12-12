@@ -7,6 +7,7 @@ Apiary is built so that **agents propose and you decide**. By default, every new
 | Request | When it appears | What you can do |
 | --- | --- | --- |
 | **Create sub-agents** | An agent wants to hand work to new agents | See each agent's name, role, AI and complete task. Tick the ones you want, add a note, **Approve** or **Deny** |
+| **Hire team members** | An agent proposes a permanent specialist | Give the name when you request the hire or edit it on the card. Names must be unique within the team. Select **Approve hiring** to use the names shown. |
 | **Merge changes** (git projects) | A sub-agent finished and its branch would be merged into its parent's | Read the file summary and the full changes, then **Approve merge** or **Deny** |
 
 A third checkpoint is always yours: **nothing is pushed to GitHub until you press Open pull request**, and you can **Review changes** first.

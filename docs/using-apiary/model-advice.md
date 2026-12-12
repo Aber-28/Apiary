@@ -36,6 +36,7 @@ Under **Settings → General → Agent behaviour → Best AI for each role**, pr
 
 * **Which AI.** Hands-on code and infrastructure work (engineering, data, networking) goes to **Codex**. Planning, writing, research, legal, finance, security, leading and everything else goes to **Claude**. If only one of them is connected, agents stay on that one and only the model is chosen.
 * **Which model.** The most capable model for high-stakes work, a balanced one for everyday work, a fast and cheap one for routine work (see above).
+* **Alternate AI.** Every agent has a model recommendation for the other provider, including agents whose current model already matches. Apiary uses that role-based choice when you switch providers or when a run falls back to the other connected AI.
 
 Every change is listed with the reason and a tick box. Untick any agent you want to leave alone, then press **Apply selected**. Nothing changes before that. Agents that are busy at that moment are skipped, so their work is not cut off. A changed agent starts a fresh conversation with its AI (what it remembers is kept), the change is written in its chat and in the Audit log, and a stronger model can use more tokens. This is a starting point based on the job, not a promise that one AI is always better: you can change any agent by hand afterwards.
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.106.0-beta.8
+
+- Carry requested agent names into hire proposals and keep the names you edit on approval cards through live updates.
+- Show 0–100% usage gauges for Claude Code and Codex next to a separate connection status.
+- Opt in to automatic start on an ordinary To do task. Apiary waits for prerequisites and an available worker.
+- Review an alternate provider and model for every agent under **Best AI for each role**. Provider switches and quota failover use that role-based model recommendation.
+
 ## 0.106.0-beta.7
 
 - Click a device on the infrastructure map and select **Delete** at the bottom of its dialog to remove it and its links from the map after confirmation.

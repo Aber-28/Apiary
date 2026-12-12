@@ -9,6 +9,7 @@ import { guideChip } from './guide.js';
 // Apiary web UI: vanilla JS, no build step. All text is inserted with textContent (never innerHTML),
 // so agent output can never inject markup.
 const S = { agents: [], providers: [], limits: {}, defs: [], approvals: [], approvalsDefault: true, onboardingDone: true, defaultProvider: '', conns: null, msgs: {}, msgsMore: {}, logs: {}, stream: {}, activity: {}, sel: null, tab: 'chat', open: {}, version: '' };
+const hireDrafts = new Map();
 const $ = (s) => document.querySelector(s);
 const view = $('#view');
 let page = null; // { update?() } for the current route
@@ -296,15 +297,7 @@ function renderSide() {
       h('button', { 'aria-expanded': String(open), onclick: () => { S.openGroup = open ? null : g.id; S.justOpened = open ? null : g.id; renderSide(); } }, svg(g.icon), h('span', { style: 'flex:1' }, g.label), open ? null : badgeEl(sumBadge(g.items)), h('span', { class: 'chev' }, svg(ICON.chev, 16, 2))),
       h('div', { class: 'sub' }, draw(g.items, 1)));
   });
-  const conn = (S.conns || []).map((c) => {
-    const check=c.readiness?.status|| (c.ready?'untested':'missing');
-    const ok = c.id === 'github' ? c.status?.ok : check==='verified';
-    const way = c.method === 'cli' ? 'Terminal' : c.method === 'api' ? 'Web · API' : 'Web · token';
-    const label=c.id==='github'?(ok?way:'Not connected'):({verified:way+' · tested',untested:'Not tested',missing:'Not configured',stale:'Test outdated',failed:'Test failed'}[check]||'Not tested');
-    const tone=ok?'ok':c.id==='github'||check==='missing'||check==='failed'?'err':'';
-    const name = c.id === 'claude' ? 'Claude Code' : c.id === 'codex' ? 'Codex' : 'GitHub';
-    return h('a', { class: 'conn-row', href: `#/connections/${c.id}`, title: `${name}: ${label}`, onclick: () => $('#side').classList.remove('open') }, h('span', { class: 'dot '+tone }), h('span', {}, name), h('small', {}, label));
-  });
+  const conn = (S.conns || []).map(sideConnection);
   const daily = DAILY.map(([href, label]) => h('a', { class: 'nav-item nav-top', href, 'aria-current': isActive(href) ? 'page' : null, onclick: () => $('#side').classList.remove('open') }, svg(NAV_ICON[href], 18), h('span', { style: 'flex:1' }, label), badgeEl(badgeFor(href))));
   side.replaceChildren(
     h('div', { class: 'brand' }, h('img', { class: 'brand-logo', src: '/brand/logo-256.webp', alt: 'Apiary', width: 96, height: 96 })),
@@ -458,6 +451,7 @@ function connectEvents() {
       if (!ev.message.room) (S.msgs[ev.agentId] ||= []).push(ev.message);   // work in a task or ticket room is not part of the agent's chat
       if (ev.message.role === 'agent') delete S.stream[ev.agentId];
     } else if (ev.type === 'approval') {
+      if (ev.approval.status !== 'pending') hireDrafts.delete(ev.approval.id);
       const i = S.approvals.findIndex((a) => a.id === ev.approval.id);
       if (i >= 0) S.approvals[i] = ev.approval; else S.approvals.unshift(ev.approval);
       updateBadge(); renderSide();
@@ -509,10 +503,25 @@ function asksForDecision(text) {
 }
 function approvalCard(ap) {
   const isPending = ap.status === 'pending';
-  const note = h('input', { type: 'text', placeholder: 'Optional note to the agent', 'aria-label': 'Note to the agent' });
-  const checks = (ap.items || []).map((it, i) => h('input', { type: 'checkbox', checked: true, 'aria-label': `${ap.kind === 'hire' ? 'Hire' : 'Create'} ${it.name}`, 'data-i': i }));
-  const nameIn = (ap.kind === 'hire' ? ap.items : []).map((it) => h('input', { type: 'text', value: it.name, 'aria-label': `Name for the ${it.title || it.role}` }));
-  const modelIn = (ap.kind === 'hire' ? ap.items : []).map((it) => it.suggestedModel ? h('select', { 'aria-label': `AI model for ${it.title || it.name}` }, h('option', { value: it.suggestedModel }, `Suggested: ${it.suggestedModel}`), h('option', { value: '' }, 'Default model'), (it.modelOptions || []).filter((m) => m !== it.suggestedModel).map((m) => h('option', { value: m }, m))) : null);
+  const hireItems = ap.kind === 'hire' ? ap.items : [];
+  let hireDraft = hireDrafts.get(ap.id);
+  if (ap.kind === 'hire' && isPending && !hireDraft) {
+    hireDraft = { names: hireItems.map((it) => it.name), models: hireItems.map((it) => it.suggestedModel), selected: hireItems.map(() => true), note: '' };
+    hireDrafts.set(ap.id, hireDraft);
+  }
+  const note = h('input', { type: 'text', value: hireDraft?.note, placeholder: 'Optional note to the agent', 'aria-label': 'Note to the agent',
+    oninput: hireDraft && ((e) => { hireDraft.note = e.target.value; }) });
+  const checks = (ap.items || []).map((it, i) => h('input', { type: 'checkbox', checked: hireDraft?.selected[i] ?? true, 'aria-label': `${ap.kind === 'hire' ? 'Hire' : 'Create'} ${it.name}`, 'data-i': i,
+    onchange: hireDraft && ((e) => { hireDraft.selected[i] = e.target.checked; }) }));
+  const nameIn = hireItems.map((it, i) => h('input', { type: 'text', value: hireDraft?.names[i] ?? it.name, maxlength: '40', 'aria-label': `Name for the ${it.title || it.role}`,
+    oninput: hireDraft && ((e) => { hireDraft.names[i] = e.target.value; }) }));
+  const modelIn = hireItems.map((it, i) => {
+    if (!it.suggestedModel) return null;
+    const model = h('select', { 'aria-label': `AI model for ${it.title || it.name}`, onchange: hireDraft && ((e) => { hireDraft.models[i] = e.target.value; }) },
+      h('option', { value: it.suggestedModel }, `Suggested: ${it.suggestedModel}`), h('option', { value: '' }, 'Default model'), (it.modelOptions || []).filter((m) => m !== it.suggestedModel).map((m) => h('option', { value: m }, m)));
+    if (hireDraft) model.value = hireDraft.models[i];
+    return model;
+  });
   // A plan can be edited while you approve it: change a step, give it to someone, remove it or add one.
   const teamNames = () => { const byId = new Map(S.agents.map((a) => [a.id, a])), rootOf = (a) => { let x = a; while (x && x.parentId) x = byId.get(x.parentId); return x; }; return S.agents.filter((a) => rootOf(a)?.id === ap.projectId).map((a) => a.name); };
   const draft = ap.kind === 'plan' ? (ap.phases || []).map((p) => ({ title: p.title, goal: p.goal || '', steps: (p.steps || []).map((t, i) => ({ text: t, owner: (p.owners || [])[i] || '' })) })) : [];
@@ -530,8 +539,12 @@ function approvalCard(ap) {
     if (mode) body.mode = mode;
     if (decision === 'approve' && ap.kind === 'plan') body.phases = planOut();
     if (decision === 'approve' && modelIn.some(Boolean)) { body.models = {}; modelIn.forEach((m, i) => { if (m) body.models[i] = m.value; }); }
-    if (decision === 'approve' && nameIn.length) { const names = {}; nameIn.forEach((n, i) => { if (n.value.trim() && n.value.trim() !== ap.items[i].name) names[i] = n.value.trim(); }); if (Object.keys(names).length) body.names = names; }
-    if (decision === 'approve' && checks.length) { const only = checks.filter((c) => c.checked).map((c) => Number(c.dataset.i)); if (!only.length) { toast('Select at least one, or choose Deny', true); return; } if (only.length < checks.length) body.only = only; }
+    if (decision === 'approve' && checks.length) {
+      const only = checks.filter((c) => c.checked).map((c) => Number(c.dataset.i));
+      if (!only.length) { toast('Select at least one, or choose Deny', true); return; }
+      if (only.length < checks.length) body.only = only;
+      if (nameIn.length) body.names = Object.fromEntries(only.map((i) => [i, nameIn[i].value.trim()]));
+    }
     await api(`/api/approvals/${ap.id}/decide`, 'POST', body);
   });
   const label = { approved: ['ok', 'Approved'], denied: ['err', 'Denied'], cancelled: ['', 'Cancelled'], expired: ['', 'Expired'], pending: ['work', 'Waiting for you'] }[ap.status];
@@ -539,7 +552,7 @@ function approvalCard(ap) {
     h('div', { class: 'kv', style: 'justify-content:space-between;align-items:flex-start' }, h('b', {}, ap.num ? h('span', { class: 'mono', style: 'font-weight:600;opacity:.7;margin-right:8px' }, `AP-${String(ap.num).padStart(4, '0')}`) : null, ap.title), h('span', { class: 'pill ' + label[0] }, label[1])),
     ap.detail ? rich(ap.detail, 'hint') : null,
     ap.kind === 'plan' ? (isPending ? h('div', {}, planBox, h('p', { class: 'hint' }, 'Edit anything you like, then approve. Every step becomes a task with its own ID, given to the person you choose.')) : h('ol', { class: 'plan-list' }, (ap.phases || []).map((p) => h('li', {}, h('b', {}, p.title), p.goal ? ` — ${p.goal}` : '', p.steps?.length ? h('ul', {}, p.steps.map((t, i) => h('li', {}, t, (p.owners || [])[i] ? ` (${p.owners[i]})` : ''))) : null)))) :
-    ap.kind === 'hire' ? h('div', { class: 'items' }, ap.items.map((it, i) => h('label', { class: 'item' }, isPending ? checks[i] : null, h('span', { style: 'flex:1' }, isPending ? nameIn[i] : h('b', {}, it.name), ` · ${it.title ? it.title + ' · ' : ''}${it.departmentLabel}${it.role ? ' · ' + it.role : ''}`, h('span', { class: 'task' }, `Why: ${it.reason || 'not given'}`), it.modelWhy ? h('span', { class: 'task' }, `Model: ${it.modelWhy}`) : null, isPending && modelIn[i] ? modelIn[i] : null, h('small', { class: 'hint', style: 'display:block' }, `Reports to ${it.reportsTo} · ${PNAME[it.provider] || it.provider}`), h('details', {}, h('summary', {}, 'Profile and guardrails (written for you)'), h('pre', { class: 'diffstat mono', style: 'white-space:pre-wrap' }, it.instructions)))))) :
+    ap.kind === 'hire' ? h('div', { class: 'items' }, ap.items.map((it, i) => h('label', { class: 'item' }, isPending ? checks[i] : null, h('span', { style: 'flex:1' }, isPending ? nameIn[i] : h('b', {}, ap.names?.[i] ?? it.name), ` · ${it.title ? it.title + ' · ' : ''}${it.departmentLabel}${it.role ? ' · ' + it.role : ''}`, h('span', { class: 'task' }, `Why: ${it.reason || 'not given'}`), it.modelWhy ? h('span', { class: 'task' }, `Model: ${it.modelWhy}`) : null, isPending && modelIn[i] ? modelIn[i] : null, h('small', { class: 'hint', style: 'display:block' }, `Reports to ${it.reportsTo} · ${PNAME[it.provider] || it.provider}`), h('details', {}, h('summary', {}, 'Profile and guardrails (written for you)'), h('pre', { class: 'diffstat mono', style: 'white-space:pre-wrap' }, it.instructions)))))) :
     ap.items ? h('div', { class: 'items' }, ap.items.map((it, i) => h('label', { class: 'item' }, isPending ? checks[i] : null, h('span', {}, h('b', {}, it.name), ` · ${PNAME[it.provider] || it.provider}`, it.role ? ` · ${it.role}` : '', h('div', { class: 'task' }, rich(it.task)))))) : null,
     ap.diff ? diffView(ap.diff) : null,
     isPending && ap.kind === 'newsecret' ? newSecretForm(ap, decide)
@@ -2052,6 +2065,34 @@ const debounce = (fn, ms = 700) => { let t; return (...a) => { clearTimeout(t); 
 const dlgOpen = (title, ...body) => { const d = h('dialog', {}, h('form', { method: 'dialog' }, h('h2', {}, title), ...body)); document.body.append(d); d.addEventListener('close', () => d.remove()); d.showModal(); return d; };
 
 // ---------- usage numbers shown next to the connections ----------
+function sideConnection(c) {
+  const link = { href: `#/connections/${c.id}`, onclick: () => $('#side').classList.remove('open') };
+  if (c.id === 'github') {
+    const ok = c.status?.ok, label = ok ? (c.method === 'cli' ? 'Terminal' : 'Web · token') : 'Not connected';
+    return h('a', { ...link, class: 'conn-row', title: `GitHub: ${label}` }, h('span', { class: 'dot ' + (ok ? 'ok' : 'err') }), h('span', {}, 'GitHub'), h('small', {}, label));
+  }
+  const name = c.id === 'claude' ? 'Claude Code' : 'Codex';
+  const check = c.readiness?.status || (c.ready ? 'untested' : 'missing');
+  const limited = check === 'failed' && c.readiness?.category === 'limit';
+  const status = check === 'verified' || limited ? 'OK' : check === 'failed' || check === 'missing' ? 'Error' : 'Unknown';
+  const detail = limited ? 'Provider responded with a usage limit' : ({
+    verified: 'Last connection check passed', failed: 'Last connection check failed', missing: 'Connection is not configured', stale: 'Connection check is outdated', untested: 'Connection has not been tested'
+  }[check]);
+  const tone = status === 'OK' ? 'ok' : status === 'Error' ? 'err' : '';
+  const report = S.reported?.[c.id];
+  const usage = report?.ok && report.windows.reduce((highest, current) =>
+    Number.isFinite(current.pct) && (!highest || current.pct > highest.pct) ? current : highest, null);
+  const pct = usage ? Math.max(0, Math.min(100, Math.round(usage.pct))) : null;
+  const usageLabel = usage ? `${name} ${usage.label} usage${report.source === 'last-session' ? ' from the last recorded session' : ''}` : `${name} usage unavailable`;
+  const usageTone = pct >= 100 ? 'var(--err)' : pct >= 80 ? 'var(--warn)' : 'var(--ok)';
+  return h('a', { ...link, class: 'conn-row conn-ai', title: detail },
+    h('span', { class: 'dot ' + tone }), h('span', {}, name),
+    h('span', { class: 'conn-gauge', title: usage ? `${usageLabel}: ${pct}%` : usageLabel, role: usage ? 'meter' : 'img', 'aria-label': usageLabel,
+      'aria-valuemin': usage ? '0' : null, 'aria-valuemax': usage ? '100' : null, 'aria-valuenow': pct,
+      style: `--gauge-fill:${(pct ?? 0) * 2.7}deg;--gauge-tone:${usageTone}` }, pct == null ? '—' : `${pct}%`),
+    h('small', { class: 'conn-state ' + tone }, status));
+}
+
 async function loadUsage() { try { S.usage = await api('/api/usage?days=14'); const l = await api('/api/provider-usage'); S.reported = l.limits; if (l.pending?.length) setTimeout(loadUsage, 4000); renderSide(); } catch { /* not ready */ } }
 setInterval(() => { if (!document.hidden) loadUsage(); }, 60000);
 const untilText = (iso) => { const m = Math.round((Date.parse(iso) - Date.now()) / 60000); if (!(m > 0)) return 'resets soon'; if (m < 90) return `resets in ${m} min`; if (m < 2880) return `resets in ${Math.round(m / 60)} h`; return `resets in ${Math.round(m / 1440)} days`; };
@@ -2133,7 +2174,7 @@ function pageUsage() {
         h('div', { class: 'legend' }, [...top.map((a) => [a.name, colorOf.get(a.id)]), ...(u.agents.length > 7 ? [['Others', '#94a3b8']] : [])].map(([n, c]) => h('span', {}, h('i', { style: `background:${c}` }), n)))),
       h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, 'By agent'), u.agents.length ? h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, ['Agent', 'AI', 'In', 'Out', 'Total', 'Share'].map((x) => h('th', {}, x)))), h('tbody', {}, u.agents.map((a) => h('tr', {}, h('td', {}, a.name), h('td', {}, PNAME[a.provider] || a.provider), h('td', {}, fmtTok(a.input)), h('td', {}, fmtTok(a.output)), h('td', {}, h('b', {}, fmtTok(a.total))), h('td', {}, `${Math.round((a.total / total) * 100)}%`))))) : h('p', { class: 'hint' }, 'No agent has worked yet.')),
       whereCard(bd),
-      h('h2', { style: 'margin-top:24px' }, 'Limits'), h('p', { class: 'hint' }, 'Apiary cannot see your plan\'s real limit, so set the number you want to stay under. Each AI\'s bar in the sidebar fills as you get close, and Apiary also notices when the AI itself says its limit is reached.'),
+      h('h2', { style: 'margin-top:24px' }, 'Limits'), h('p', { class: 'hint' }, 'Set a daily or weekly budget for Apiary. The sidebar gauges show usage reported by each AI provider.'),
       rows.length ? rows : h('div', { class: 'card empty' }, 'No usage yet.'),
       rows.length ? h('button', { class: 'btn primary', onclick: guard(async () => { const limits = {}; for (const [id, [d, w]] of Object.entries(lim)) limits[id] = { daily: d.value, weekly: w.value }; await api('/api/usage/limits', 'PUT', { limits }); toast('Limits saved'); draw(); }) }, 'Save limits') : null,
       h('p', { class: 'hint', style: 'margin-top:16px' }, 'Numbers come from the AI when it reports them. Otherwise Apiary estimates (about 4 characters per token) and marks them as estimated. Cached input is not counted.'));
@@ -2225,6 +2266,8 @@ async function pageHome() {
 
 // Why a blocked task is stuck and what to do, in plain steps (built on the server).
 const stuckBox = (help) => help ? h('div', { class: 'card stuck', style: 'margin:8px 0;border-left:4px solid var(--err)' }, h('b', {}, 'What happened'), h('p', { style: 'margin:4px 0' }, help.why), help.tried?.length ? h('details', { style: 'margin:4px 0' }, h('summary', {}, 'What Apiary already tried'), h('ul', { class: 'hint', style: 'margin:4px 0;padding-left:20px' }, help.tried.map((x) => h('li', {}, x)))) : null, h('b', {}, 'What to do'), h('ol', { style: 'margin:4px 0 0;padding-left:20px' }, help.steps.map((x) => h('li', {}, x)))) : null;
+const automaticStartLabel = (input) => h('label', { class: 'check task-auto-start' }, input, ' Start automatically when ready');
+
 function pageTasks() {
   crumbs('Workspace', 'Tasks');
   let tasks = [], showAllDone = false, agents = [], form = null, board = null;
@@ -2244,11 +2287,16 @@ function pageTasks() {
   const edit = (t) => {
     const title = h('input', { type: 'text', value: t.title, 'aria-label': 'Title' }), notes = h('textarea', { rows: '5', 'aria-label': 'Details' }); notes.value = t.notes || '';
     const labels = h('input', { type: 'text', value: t.labels.join(', '), 'aria-label': 'Labels' }), st = h('select', { 'aria-label': 'Status' }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n))), who = agentSel(t.assignee?.id, 'Who does it', t.project, t.assignee);
+    const autoStart = h('input', { type: 'checkbox', checked: !!t.autoStart });
+    const autoStartRow = automaticStartLabel(autoStart);
+    const updateAutoStartRow = () => { autoStartRow.hidden = st.value !== 'todo' || !!t.postgresDescendants; };
+    st.onchange = updateAutoStartRow;
+    updateAutoStartRow();
     const att = attacher(t.images || []); notes.onpaste = att.onPaste;
     const d = dlgOpen('Edit task', h('label', { class: 'f' }, 'Title', title), h('label', { class: 'f' }, 'Details', notes), h('div', { class: 'f' }, h('span', {}, 'Pictures'), h('div', { class: 'kv' }, att.btn, att.file, h('small', { class: 'hint' }, 'Screenshots help the AI see what you mean.')), att.strip), h('label', { class: 'f' }, 'Labels (comma separated)', labels), h('label', { class: 'f' }, 'Status', st), h('label', { class: 'f' }, 'Who does it', who),
-      t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null,
+      autoStartRow, t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null,
       h('div', { class: 'dlg-actions' }, h('button', { class: 'btn danger', value: 'x', onclick: (e) => { e.preventDefault(); guard(async () => { await api('/api/tasks/' + t.id, 'DELETE'); d.close(); load(); })(); } }, 'Delete'), h('span', { style: 'flex:1' }), h('button', { class: 'btn', value: 'c' }, 'Cancel'),
-        h('button', { class: 'btn primary', value: 's', onclick: (e) => { e.preventDefault(); guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items() }); d.close(); load(); })(); } }, 'Save')));
+        h('button', { class: 'btn primary', value: 's', onclick: (e) => { e.preventDefault(); guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items(), autoStart: !autoStartRow.hidden && autoStart.checked }); d.close(); load(); })(); } }, 'Save')));
     att.dropOn(d); const prevActive = ACTIVE_ATTACH; ACTIVE_ATTACH = att; d.addEventListener('close', () => { ACTIVE_ATTACH = prevActive; });
   };
   const card = (t) => {
@@ -2277,6 +2325,11 @@ function pageTasks() {
     if (!form) {
     const title = h('input', { type: 'text', placeholder: 'Task title', 'aria-label': 'New task title', onkeydown: (e) => { if (e.key === 'Enter') add.click(); } }), notes = h('textarea', { rows: '5', placeholder: 'More detail (optional). Write as much as you need; new lines and paragraphs are kept.', 'aria-label': 'Details', style: 'width:100%;resize:vertical;min-height:110px' }), labels = h('input', { type: 'text', placeholder: 'Labels, e.g. website, money', 'aria-label': 'Labels' });
     const st = h('select', { 'aria-label': 'Where does it go' }, h('option', { value: 'backburner' }, 'Back burner (unfinished idea)'), h('option', { value: 'todo' }, 'To do (ready to start)'));
+    const autoStart = h('input', { type: 'checkbox' });
+    const autoStartRow = automaticStartLabel(autoStart);
+    const updateAutoStartRow = () => { autoStartRow.hidden = st.value !== 'todo'; };
+    st.onchange = updateAutoStartRow;
+    updateAutoStartRow();
     const who = agentSel(agents.find((a) => a.ceo)?.id, 'Who does it');
     // A task can belong to a project: it then runs in that project's folder, by one of its own agents.
     const openProjects = () => leads().filter((a) => !a.member && !a.retired && a.stage !== 'closed');
@@ -2287,9 +2340,9 @@ function pageTasks() {
       who.replaceChildren(...agentSel(defaultWorker, 'Who does it', project).children);
     };
     const att = attacher(); notes.onpaste = att.onPaste; title.onpaste = att.onPaste; ACTIVE_ATTACH = att;
-    const clearForm = () => { title.value = ''; notes.value = ''; labels.value = ''; att.clear(); title.focus(); };
-    const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, ...(proj.value ? { project: proj.value } : {}), images: att.items() }); clearForm(); load(); }) }, 'Submit');
-      form = (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, proj, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })();
+    const clearForm = () => { title.value = ''; notes.value = ''; labels.value = ''; autoStart.checked = false; att.clear(); title.focus(); };
+    const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, ...(proj.value ? { project: proj.value } : {}), images: att.items(), autoStart: !autoStartRow.hidden && autoStart.checked }); clearForm(); load(); }) }, 'Submit');
+      form = (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), autoStartRow, h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, proj, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })();
     }
     if (!board) { board = h('div', { class: 'board' }); const adder = h('details', { class: 'new-task', open: !tasks.length }, h('summary', { class: 'btn primary' }, svg(ICON.plus, 16, 2.2), 'New task'), form);
       view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Tasks'), h('p', { class: 'sub-title' }, 'What your team is working on, and what needs you.')), adder), board); }
@@ -2303,7 +2356,7 @@ function pageTasks() {
       return box;
     }));
   };
-  load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message'].includes(ev.type)) load().catch(() => {}); else if (ev.type === 'activity') draw(); }) };
+  load().catch((e) => toast(e.message, true)); page = { shows: () => true, update: debounce((ev) => { if (['agent', 'message', 'task'].includes(ev.type)) load().catch(() => {}); else if (ev.type === 'activity') draw(); }) };
 }
 
 // ---------- one task: read it, see its conversation, and carry on working on it ----------
@@ -2459,7 +2512,7 @@ async function pageTask(id) {
     send.disabled = executionLocked;
     text.disabled = executionLocked;
     legacyPanel.hidden=executionLocked;
-    const eligible=S.previewEnabled&&t.source==='human'&&!t.ref&&['todo','backburner'].includes(t.status)&&!t.images?.length;
+    const eligible=S.previewEnabled&&!t.autoStart&&t.source==='human'&&!t.ref&&['todo','backburner'].includes(t.status)&&!t.images?.length;
     await managed.show(t.postgresLink||eligible?t:null);
     const cancelBtn = !executionLocked && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;
     const statusSel = h('select', { disabled: executionLocked, 'aria-label': 'Status', onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { status: e.target.value }); toast('Status updated'); load().catch(() => {}); }) }, MOVE.map(([k, n]) => h('option', { value: k, selected: t.status === k }, n)));
@@ -2474,7 +2527,9 @@ async function pageTask(id) {
       h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Details'), t.notes ? rich(t.notes) : h('p', { class: 'hint' }, 'No details yet.'), picStrip(t.images),
         t.closure ? h('p', { style: 'color:var(--ok-text);font-weight:600' }, t.closure) : null,
         t.evidence ? evidenceBox(t.evidence) : null,
-        h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel), executionLocked ? h('p', {class:'hint'}, t.postgresLink?'Managed by PostgreSQL — use the execution and review panel.':'Activate this parent after its subtasks are managed.') : waitBox()),
+        h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel),
+        !executionLocked && t.status === 'todo' ? automaticStartLabel(h('input', { type: 'checkbox', checked: !!t.autoStart, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { autoStart: e.target.checked }); await load(); }) })) : null,
+        executionLocked ? h('p', {class:'hint'}, t.postgresLink?'Managed by PostgreSQL — use the execution and review panel.':'Activate this parent after its subtasks are managed.') : waitBox()),
       (t.subtasks?.length||eligible&&!t.postgresLink) ? h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, (t.subtasks||[]).map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`))), eligible&&!t.postgresLink?h('button',{class:'btn',onclick:addPlannedSubtask},'Add planned subtask'):null) : null,
       t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null];
     const wasOpen = side.querySelector('.task-more')?.open;
@@ -2841,11 +2896,13 @@ function matchCard() {
     h('p', { class: 'hint' }, 'Looks at every agent\'s job and picks the AI (Claude or Codex) and the model that suit it: hands-on code and infrastructure work to Codex, planning, writing and judgement to Claude, and a stronger or lighter model depending on how demanding the work is. You see every change first and can untick any of them. Nothing changes until you apply.'),
     h('button', { class: 'btn', onclick: guard(async (e) => { e.currentTarget.disabled = true; try { show((await api('/api/model-match')).agents); } finally { e.currentTarget.disabled = false; } }) }, 'Review the team'));
   const show = (rows) => {
-    const picks = rows.filter((x) => x.changes).map((x) => ({ x, box: h('input', { type: 'checkbox', checked: !x.busy, disabled: x.busy, 'aria-label': `Change ${x.name}` }) }));
+    const choices = rows.map((x) => ({ x, box: x.changes ? h('input', { type: 'checkbox', checked: !x.busy, disabled: x.busy, 'aria-label': `Change ${x.name}` }) : null }));
+    const picks = choices.filter((choice) => choice.box);
     box.replaceChildren(h('h2', {}, 'Best AI for each role'),
-      picks.length ? h('p', { class: 'hint' }, `${picks.length} agent${picks.length === 1 ? '' : 's'} would change. A changed agent starts a fresh conversation with its AI; what it remembers is kept. Using a stronger model can use more tokens.`) : h('p', {}, 'Every agent already has the best match for its role.'),
-      !picks.length ? null : h('div', { class: 'tablewrap' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Agent'), h('th', {}, 'Now'), h('th', {}, 'Best match'), h('th', {}, 'Why'))),
-        h('tbody', {}, picks.map(({ x, box: cb }) => h('tr', {}, h('td', {}, cb), h('td', {}, h('b', {}, x.name), h('div', { class: 'hint' }, x.departmentLabel || x.role)), h('td', {}, nm(x.from)), h('td', {}, nm(x.to), x.busy ? h('div', { class: 'hint' }, 'Busy now, skipped') : null), h('td', { class: 'hint' }, x.why)))))),
+      picks.length ? h('p', { class: 'hint' }, `${picks.length} agent${picks.length === 1 ? '' : 's'} would change. A changed agent starts a fresh conversation with its AI; what it remembers is kept. Using a stronger model can use more tokens.`) : h('p', {}, rows.length ? 'Every agent already has the best match for its role.' : 'There are no agents to match yet.'),
+      !rows.length ? null : h('div', { class: 'tablewrap' }, h('table', { class: 'tbl' }, h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Agent'), h('th', {}, 'Now'), h('th', {}, 'Best match'), h('th', {}, 'Alternate AI'), h('th', {}, 'Why'))),
+        h('tbody', {}, choices.map(({ x, box: cb }) => h('tr', {}, h('td', {}, cb), h('td', {}, h('b', {}, x.name), h('div', { class: 'hint' }, x.departmentLabel || x.role)), h('td', {}, nm(x.from)), h('td', {}, nm(x.to), x.busy && x.changes ? h('div', { class: 'hint' }, 'Busy now, skipped') : null),
+          h('td', {}, x.alternate ? nm(x.alternate) + (x.alternate.model ? '' : ' · Default model') : null, x.alternate && !x.alternate.connected ? h('div', { class: 'hint' }, 'Not connected') : null), h('td', { class: 'hint' }, x.why)))))),
       h('div', { class: 'row', style: 'margin-top:10px;gap:8px' },
         picks.length ? h('button', { class: 'btn primary', onclick: guard(async (e) => {
           const ids = picks.filter((p) => p.box.checked).map((p) => p.x.id); if (!ids.length) { toast('Tick at least one agent', true); return; }

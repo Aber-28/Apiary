@@ -64,13 +64,13 @@ export class Tasks {
     return `Closed by ${by}.${refer ? ` Refer to ${refer}.` : ''}`;
   }
 
-  add({ title, notes = '', status = 'todo', labels = [], assignee = null, project = null, source = 'human', ref = null, parent = null, images = [] }) {
+  add({ title, notes = '', status = 'todo', labels = [], assignee = null, project = null, source = 'human', ref = null, parent = null, images = [], autoStart = false }) {
     title = clean(title, 140); if (!title) throw err(400, 'Give the task a title');
     if (!STATUSES.includes(status)) throw err(400, 'Unknown status');
     const now = Date.now();
     const par = parent ? this.all[parent] : null;
     if(par?.postgresLink)throw err(409,'Cannot add a legacy subtask to a PostgreSQL task');
-    const t = { id: randomUUID().slice(0, 8), ...this._nextCode(), parent: par ? par.id : null, title, notes: clean(notes, 4000), images, status, labels: this._labels(labels), assignee, project, source, ref, createdAt: now, updatedAt: now, log: [{ at: now, text: `Created as ${STATUS_LABELS[status]}` }] };
+    const t = { id: randomUUID().slice(0, 8), ...this._nextCode(), parent: par ? par.id : null, title, notes: clean(notes, 4000), images, status, labels: this._labels(labels), assignee, project, source, ref, createdAt: now, updatedAt: now, log: [{ at: now, text: `Created as ${STATUS_LABELS[status]}` }], ...(status === 'todo' && autoStart === true ? { autoStart: true } : {}) };
     while (Object.values(this.all).some((x) => x.id === t.id)) t.id = randomUUID().slice(0, 8);
     this.all[t.id] = t;
     if (par) { par.log.push({ at: now, text: `Opened ${t.code} for ${assignee?.name || 'a teammate'}: ${clean(title, 80)}` }); par.updatedAt = now; }
@@ -115,6 +115,7 @@ export class Tasks {
       if (!STATUSES.includes(patch.status)) throw err(400, 'Unknown status');
       t.log.push({ at: now, text: `${who} moved it from ${STATUS_LABELS[t.status]} to ${STATUS_LABELS[patch.status]}${patch.reason ? ': ' + clean(patch.reason, 200) : ''}` });
       t.status = patch.status;
+      if (t.status !== 'inprogress') delete t.autoStartedAt;
       if (t.status === 'done') {
         const by = who === 'Apiary' || who === 'you' ? (who === 'you' ? 'You' : t.assignee?.name || 'Apiary') : who;
         t.doneAt = now; t.closedBy = by; t.closure = this._closure(t, by); t.log.push({ at: now, text: t.closure });
@@ -123,6 +124,8 @@ export class Tasks {
       } else { delete t.doneAt; delete t.closedBy; delete t.closure; }
       if (t.status === 'blocked') { delete t.plain; t.reason = patch.reason ? clean(patch.reason, 200) : ''; patch._nowBlocked = true; } else delete t.plain;   // the reason is kept, so later notes in the history do not hide it
     }
+    if (t.status !== 'todo' || patch.autoStart === false) delete t.autoStart;
+    else if (patch.autoStart === true) t.autoStart = true;
     t.log = t.log.slice(-40); t.updatedAt = now; this.store.save();
     if (patch._nowBlocked) { try { this.onBlocked?.(t); } catch { /* helping is best effort */ } }
     return t;

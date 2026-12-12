@@ -132,6 +132,84 @@ try {
   await page.getByRole('button', { name: 'Show newest on top' }).click();
   await checkApprovals();
 
+  // An unrelated live update used to rebuild the approval card with its original names.
+  chatLead.approvals = true;
+  const hire = engine._hire(chatLead, [
+    { title: 'Automation specialist', role: 'Maintains scheduled jobs', department: 'operations' },
+    { title: 'Reporting specialist', name: 'Beacon', role: 'Prepares reports', department: 'research' },
+  ], []);
+  await open('#/approvals');
+  const hireCard = page.locator('.approval.pending').filter({ hasText: 'suggests hiring 2 people' });
+  const hireName = hireCard.getByRole('textbox', { name: 'Name for the Automation specialist' });
+  assert.equal(await hireCard.getByRole('textbox', { name: 'Name for the Reporting specialist' }).inputValue(), 'Beacon');
+  await hireName.fill('Jarvis');
+  await hireName.evaluate((input) => { input.dataset.beforeRefresh = 'true'; });
+  await page.getByRole('heading', { name: 'Approvals', exact: true }).click();
+  const pendingHire = engine.approvals().find((a) => a.kind === 'hire' && a.status === 'pending');
+  engine.emit('event', { type: 'approval', approval: pendingHire });
+  await page.locator('[data-before-refresh]').waitFor({ state: 'detached' });
+  assert.equal(await hireName.inputValue(), 'Jarvis');
+  await hireName.fill('Beacon');
+  await hireCard.getByRole('button', { name: 'Approve hiring' }).click();
+  await page.getByText('The name "Beacon" is already in use on this team or in this approval. Choose a different name.', { exact: true }).waitFor();
+  assert.equal(engine.store.data.approvals[pendingHire.id].status, 'pending');
+  await hireName.fill('Jarvis');
+  await hireCard.getByRole('button', { name: 'Approve hiring' }).click();
+  await hire;
+  assert.deepEqual(engine._roster(chatLead).map((a) => a.name).sort(), ['Beacon', 'Jarvis']);
+  await page.locator('.approval').filter({ hasText: 'suggests hiring 2 people' }).getByText('Jarvis', { exact: true }).waitFor();
+  engine._setStatus(chatLead, 'idle');
+
+  // Auto-start is an unchecked option only when the new task is filed as To do.
+  await open('#/tasks');
+  await page.locator('.new-task:not([open]) summary').click();
+  const whereTo = page.getByRole('combobox', { name: 'Where does it go' });
+  const autoStart = page.getByRole('checkbox', { name: 'Start automatically when ready' });
+  await whereTo.selectOption('todo');
+  assert.equal(await autoStart.isChecked(), false);
+  await whereTo.selectOption('backburner');
+  await autoStart.waitFor({ state: 'hidden' });
+
+  // The sidebar presents provider usage independently of connectivity.
+  const checks = [
+    { id: 'claude', method: 'cli', ready: true, readiness: { status: 'verified' } },
+    { id: 'codex', method: 'cli', ready: true, readiness: { status: 'failed', category: 'limit' } },
+    { id: 'github', method: 'cli', status: { ok: true } },
+  ];
+  const usage = {
+    claude: { ok: true, windows: [{ label: 'Session', pct: 18 }, { label: 'Weekly', pct: 64 }] },
+    codex: { ok: true, windows: [{ label: 'Session', pct: 100 }] },
+  };
+  await page.route('**/api/connections', (route) => route.fulfill({ json: checks }));
+  await page.route('**/api/provider-usage', (route) => route.fulfill({ json: { limits: usage } }));
+  await open('#/home');
+  await page.reload();
+  const sidebarConnections = page.locator('.conn-box');
+  const claudeGauge = sidebarConnections.getByRole('meter', { name: 'Claude Code Weekly usage' });
+  const codexGauge = sidebarConnections.getByRole('meter', { name: 'Codex Session usage' });
+  await codexGauge.waitFor({ timeout: 5000 });
+  assert.equal(await claudeGauge.getAttribute('aria-valuenow'), '64');
+  assert.equal(await codexGauge.getAttribute('aria-valuenow'), '100');
+  assert.equal(await sidebarConnections.getByText('OK', { exact: true }).count(), 2);
+  checks[1].readiness.category = 'network';
+  usage.codex.windows[0].pct = 0;
+  await page.reload();
+  await sidebarConnections.getByText('Error', { exact: true }).waitFor({ timeout: 5000 });
+  await codexGauge.waitFor({ timeout: 5000 });
+  assert.equal(await codexGauge.getAttribute('aria-valuenow'), '0');
+  await page.unroute('**/api/connections');
+  await page.unroute('**/api/provider-usage');
+
+  await page.route('**/api/model-match', (route) => route.fulfill({ json: { agents: [{
+    id: 'matched-fixture', name: 'Already matched specialist', from: { provider: 'claude', model: 'claude-opus-fixture' },
+    to: { provider: 'claude', model: 'claude-opus-fixture' }, alternate: { provider: 'codex', model: 'gpt-6.2', connected: true },
+    changes: false, why: 'Fixture recommendation',
+  }] } }));
+  await open('#/behaviour');
+  await page.getByRole('button', { name: 'Review the team' }).click();
+  await page.getByRole('row').filter({ hasText: 'Already matched specialist' }).getByText('Codex · gpt-6.2', { exact: true }).waitFor();
+  await page.unroute('**/api/model-match');
+
   // Maintenance setup and a saved Proxmox request are available from the UI.
   await call('/api/infra', 'POST', { name: 'Demo website', type: 'website', url: 'https://shop.example.test' });
   await call('/api/projects/' + projectId + '/stage', 'PUT', { stage: 'maintenance' });

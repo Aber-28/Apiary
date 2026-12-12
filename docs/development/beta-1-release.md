@@ -7,7 +7,7 @@ Apiary `0.106.0-beta.11` is available for a single-owner pilot. Team provider fa
 Run this in an interactive terminal on a clean Ubuntu VM as the user who will run Apiary.
 
 ```bash
-pin=cb86f92189f77d447b6e7ef345f0e881d388d909; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
+pin=554c228da1e09a86df3617a134cbd14e56b9e4c9; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
 ```
 
 1. Choose installer-managed Docker or provide an external PostgreSQL database for Apiary.

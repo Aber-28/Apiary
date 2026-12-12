@@ -1,13 +1,13 @@
 # PostgreSQL-managed beta
 
-Apiary `0.106.0-beta.7` is available for a single-owner pilot. This release adds a Delete button to device dialogs on the infrastructure map and groups repeated automatic command approvals in conversations. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
+Apiary `0.106.0-beta.8` is available for a single-owner pilot. This release preserves approved hire names, adds provider usage gauges, offers automatic start for ordinary To do tasks, and recommends an alternate model for every agent. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
 
 ## Clean installation
 
 Run this in an interactive terminal on a clean Ubuntu VM as the user who will run Apiary.
 
 ```bash
-pin=3b8baa09eecf008963e5f340974bbae9a56d8446; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
+pin=3e2dbcfa21f40218325587f901cce8fead491827; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
 ```
 
 1. Choose installer-managed Docker or provide an external PostgreSQL database for Apiary.

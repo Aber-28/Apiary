@@ -30,10 +30,10 @@ export class UnblockMethods {
     for (let t = this.tasks.all[id]; t; t = this.tasks.all[t.parent]) {
       if (t.status !== 'inprogress' || t.postgresLink) continue;
       const children = this.tasks.children(t);
-      if (!isChatWork(t) && !children.some(isChatWork)) continue;
+      if (!t.autoStartedAt && !isChatWork(t) && !children.some(isChatWork)) continue;
       if (this._hasTaskRun(t) || this.tasks.hasManagedDescendant(t)) continue;
-      if (t.blockedBy?.some((key) => this.tasks.all[key] && this.tasks.all[key].status !== 'done')) continue;
-      if (children.some((child) => child.status === 'todo' || child.status === 'backburner')) continue;
+      if (!t.autoStartedAt && t.blockedBy?.some((key) => this.tasks.all[key] && this.tasks.all[key].status !== 'done')) continue;
+      if (!t.autoStartedAt && children.some((child) => child.status === 'todo' || child.status === 'backburner')) continue;
       this.tasks.update(t.id, { status: 'blocked', reason: NO_ACTIVE_TASK_RUN }, 'Apiary');
     }
   }

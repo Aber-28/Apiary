@@ -299,6 +299,23 @@ export class Engine extends EventEmitter {
     let editedPhases = null;   // you may edit a plan while approving it; checked before anything changes
     if (decision === 'approve' && rec.kind === 'plan' && Array.isArray(phases)) { editedPhases = cleanPhases(phases); if (!editedPhases.length) throw httpErr(400, 'The plan needs at least one phase with a title'); }
     if (only !== undefined && (!Array.isArray(only) || only.some((i) => !Number.isInteger(i) || i < 0 || i >= (rec.items?.length || 0)))) throw httpErr(400, 'Bad selection');
+    let hireNames;
+    if (decision === 'approve' && rec.kind === 'hire') {
+      const owner = this.agents[rec.agentId];
+      const team = rec.teamId ? this.agents[rec.teamId] : owner && this._teamRoot(owner);
+      if (!team) throw httpErr(409, 'The hiring team is no longer available.');
+      const taken = this._takenMemberNames(team);
+      hireNames = {};
+      for (const i of new Set(only ?? rec.items.map((_, i) => i))) {
+        const value = names?.[i] ?? rec.items[i].name;
+        const name = typeof value === 'string' ? value.trim() : '';
+        if (!name || name.length > 40) throw httpErr(400, 'Enter a name of 1 to 40 characters for each selected hire.');
+        const key = name.toLowerCase();
+        if (taken.has(key)) throw httpErr(409, `The name "${name}" is already in use on this team or in this approval. Choose a different name.`);
+        taken.add(key);
+        hireNames[i] = name;
+      }
+    }
     if (decision === 'approve' && rec.kind === 'newsecret') {
       // Saved first: if this fails the request stays pending. The value is not kept on the request or in the chat.
       const sv = secret && typeof secret === 'object' ? secret : {};
@@ -315,10 +332,7 @@ export class Engine extends EventEmitter {
     if (decision === 'approve' && (rec.kind === 'secret' || rec.kind === 'pickSecret')) rec.mode = mode === 'always' ? 'always' : 'once';
     if (decision === 'approve' && rec.kind === 'pickSecret') rec.pick = pick;
     if (decision === 'approve' && rec.kind === 'command') rec.mode = ['exact', 'program', 'readonly', 'agent'].includes(mode) ? mode : 'once';
-    if (decision === 'approve' && rec.kind === 'hire' && names && typeof names === 'object') {
-      rec.names = {};
-      for (const [i, n] of Object.entries(names)) { const t = String(n || '').trim().slice(0, 40); if (t && rec.items?.[Number(i)]) rec.names[Number(i)] = t; }
-    }
+    if (hireNames) rec.names = hireNames;
     if (decision === 'approve' && rec.kind === 'hire' && models && typeof models === 'object') {
       rec.models = {};
       for (const [i, m] of Object.entries(models)) if (rec.items?.[Number(i)]) rec.models[Number(i)] = String(m || '').trim().slice(0, 80);
@@ -563,17 +577,27 @@ export class Engine extends EventEmitter {
   _scope(root) { return root.kind === 'general' ? 'org' : root.id; }
   _standing(agent) { const p = this._persona(agent); return (p.mdFile && orgfiles.readStanding(p.mdFile)) || p.instructions || ''; }
 
+  _takenMemberNames(root) {
+    const active = this.tree(root.id).map((id) => this.agents[id]?.name);
+    const claimed = this._claimedNames?.get(root.id) || [];
+    return new Set([...active, ...claimed].filter(Boolean).map((name) => name.toLowerCase()));
+  }
+
   // Create a permanent team member: name (comic-book style unless given), full profile, Markdown file.
   async _makeMember(root, spec) {
-    const roster = this._roster(root);
     // Names being handed out right now count as taken too: two hires at the same moment must not pick the same codename.
     const claimed = (this._claimedNames ||= new Map()); if (!claimed.has(root.id)) claimed.set(root.id, new Set());
     const mine = claimed.get(root.id);
-    const taken = new Set([root.name, ...roster.map((m) => m.name), ...this.tree(root.id).map((id) => this.agents[id]?.name), ...mine].filter(Boolean).map((n) => n.toLowerCase()));   // everyone in this team: a name must point to one person
+    const taken = this._takenMemberNames(root);
     const title = String(spec.title || spec.name || 'Specialist').trim().slice(0, 60);
     const dept = DEPARTMENTS[spec.department] ? spec.department : inferDepartment(title, spec.role);
     let name = String(spec.name || '').trim().slice(0, 40) || pickName(dept, taken);
-    if (taken.has(name.toLowerCase())) { let i = 2; while (taken.has(`${name} ${i}`.toLowerCase())) i++; name = `${name} ${i}`; }
+    if (taken.has(name.toLowerCase())) {
+      if (spec.exactName) throw httpErr(409, `The name "${name}" is already in use on this team.`);
+      let i = 2;
+      while (taken.has(`${name} ${i}`.toLowerCase())) i++;
+      name = `${name} ${i}`;
+    }
     mine.add(name);
     try {
     const profile = buildProfile({ name, title, role: spec.role, department: dept, reason: spec.reason, instructions: spec.instructions, guardrails: spec.guardrails });
@@ -708,7 +732,7 @@ export class Engine extends EventEmitter {
     const root = this._teamRoot(proposer);
     const roster = this._roster(root);
     const titles = new Set(roster.map((m) => (m.title || m.name).toLowerCase()));
-    const taken = new Set([root.name, ...roster.map((m) => m.name), ...this.tree(root.id).map((id) => this.agents[id]?.name)].filter(Boolean).map((n) => n.toLowerCase()));
+    const taken = this._takenMemberNames(root);
     const ok = [];
     // Every hire that is not made says why, in the chat and the activity log, so nothing is dropped silently.
     const drop = (text) => { notes.push(text); this._log(proposer, `! ${text}`); this._msg(proposer, { role: 'system', text }); };
@@ -721,15 +745,14 @@ export class Engine extends EventEmitter {
       const dept = DEPARTMENTS[h.department] ? h.department : inferDepartment(title, h.role);
       const fit = h.name ? fitName(h.name, 40) : { name: '', cut: false };
       if (fit.cut) this._msg(proposer, { role: 'system', text: `The name "${h.name}" is longer than 40 characters, so it was shortened to "${fit.name}". Ask for a shorter name if you prefer.` });
-      const given = fit.name;
-      const name = given && !taken.has(given.toLowerCase()) ? given : pickName(dept, taken);
+      const name = fit.name || pickName(dept, taken);
       taken.add(name.toLowerCase());
       const provider = this.available.some((p) => p.id === h.provider) ? h.provider : root.provider;
       const want = String(h.reportsTo || '').toLowerCase();
       const same = (m) => m.name.toLowerCase() === want || (m.title || '').toLowerCase() === want;
       const up = [root, ...roster].find(same) || ok.find((o) => o.name.toLowerCase() === want || o.title.toLowerCase() === want) || (proposer.member ? proposer : root);
       const advice = suggestModel({ provider, department: dept, role: h.role, complexity: h.complexity, models: this._modelList(provider) });
-      ok.push({ title, name, provider, advice, spec: { ...h, title, department: dept }, reportsTo: up.id || null, reportsToName: up.name, profile: buildProfile({ name, title, role: h.role, department: dept, reason: h.reason, instructions: h.instructions, guardrails: h.guardrails }) });
+      ok.push({ title, name, provider, advice, spec: { ...h, title, department: dept }, named: !!fit.name, reportsTo: up.id || null, reportsToName: up.name, profile: buildProfile({ name, title, role: h.role, department: dept, reason: h.reason, instructions: h.instructions, guardrails: h.guardrails }) });
     }
     if (!ok.length) return;
     let chosen = ok.map((x, i) => ({ x, i })), names = {}, models = {};
@@ -738,7 +761,7 @@ export class Engine extends EventEmitter {
       this.emit('event', { type: 'activity', agentId: proposer.id, text: 'Waiting for your approval to hire' });
       this._msg(proposer, { role: 'system', text: `Proposed hire waiting for your approval on the Approvals page: ${ok.map((x) => x.title).join(', ')}.` });
       const r = await this._ask(proposer, {
-        kind: 'hire', title: `${proposer.name} suggests hiring ${ok.length} ${ok.length > 1 ? 'people' : 'person'}`,
+        kind: 'hire', teamId: root.id, title: `${proposer.name} suggests hiring ${ok.length} ${ok.length > 1 ? 'people' : 'person'}`,
         items: ok.map((x) => ({ name: x.name, title: x.title, role: x.profile.role, department: x.profile.department, departmentLabel: x.profile.departmentLabel, reason: x.profile.reason, provider: x.provider, reportsTo: x.reportsToName, instructions: x.profile.instructions, guardrails: x.profile.guardrails, suggestedModel: x.advice.model, modelWhy: x.advice.why, modelOptions: this._modelList(x.provider).map((m) => m.id) })),
       });
       if (r.decision === 'deny') { notes.push(`The human did not approve these hires${r.note ? ': ' + r.note : ''}. Carry on without them or propose something different.`); return; }
@@ -751,9 +774,16 @@ export class Engine extends EventEmitter {
       // a manager proposed in the same batch only counts if they were actually hired
       const boss = x.reportsTo || made.get(x.reportsToName) || root.id;
       const pickedModel = i in models ? models[i] : x.advice.model;
-      const child = await this._makeMember(root, { ...x.spec, name: names[i] || x.name, provider: x.provider, model: x.provider === 'mock' ? '' : pickedModel, reportsTo: boss });
+      let child;
+      try {
+        child = await this._makeMember(root, { ...x.spec, name: names[i] || x.name, exactName: x.named || Object.hasOwn(names, i), provider: x.provider, model: x.provider === 'mock' ? '' : pickedModel, reportsTo: boss });
+      } catch (e) {
+        if (e.status !== 409) throw e;
+        drop(`Could not hire the ${x.title}. ${e.message} Propose the hire again with a different name.`);
+        continue;
+      }
       made.set(x.name, child.id);
-      this._msg(root, { role: 'system', text: `Hired ${child.name}, ${x.title} (${x.profile.departmentLabel}), reporting to ${x.reportsToName}`, agentId: child.id });
+      this._msg(root, { role: 'system', text: `Hired ${child.name}, ${x.title} (${x.profile.departmentLabel}), reporting to ${this.agents[child.reportsTo]?.name || root.name}`, agentId: child.id });
       hired.push(`${child.name} (${x.title})`);
     }
     if (hired.length) notes.push(`Hired: ${hired.join(', ')}. They are now permanent team members: hand them work with apiary-assign.`);
@@ -1166,8 +1196,8 @@ export class Engine extends EventEmitter {
     else if (agent.kind === 'general') s += '\nYou are the person\'s everyday assistant: answer questions, think things through and do quick tasks here. When something is a real piece of work with its own files and goals (a website, an app, a report series), suggest they create a project for it in Projects so it gets its own space, team and documents.\n';
     if (!agent.parentId) {
       s += '\nYou can propose permanent hires when this project needs a specialist that the team lacks. Apiary shows your proposal to the human with your reasons, writes each hire\'s profile and guardrails from its department, and adds approved people to the team (visible in the organisation chart). Propose like this:\n\n' +
-        '```apiary-hire\n{"title":"Job title","role":"What they do","department":"engineering|marketing|design|security|networking|research|data|product|operations|finance|legal","reason":"Why this project needs them","instructions":"Optional specifics for this role","complexity":"simple|normal|hard","reportsTo":"Optional existing member name or title"}\n```\n\n' +
-        'Every hire automatically gets a comic-book style codename (the human can change it), so give a job title, not a name. Say how hard the work is ("complexity"): Apiary then suggests the right AI model for the role. Hire only when the work justifies a standing role, and give a real reason. Use apiary-spawn instead for a one-off helper.\n';
+        '```apiary-hire\n{"title":"Job title","name":"Optional name requested by the human","role":"What they do","department":"engineering|marketing|design|security|networking|research|data|product|operations|finance|legal","reason":"Why this project needs them","instructions":"Optional specifics for this role","complexity":"simple|normal|hard","reportsTo":"Optional existing member name or title"}\n```\n\n' +
+        'If the human gives a name in their request, copy it exactly into "name" and put the job title in "title". Leave "name" out when the human leaves the choice to Apiary. Say how hard the work is ("complexity") so Apiary can suggest a model. Hire only when the work justifies a standing role, and give a real reason. Use apiary-spawn for a one-off helper.\n';
     }
     if (agent.kind === 'general' || agent.org || (proj && who.kind === 'general') || !agent.parentId || agent.member) {
       const known = this.infra.summary();
@@ -1469,8 +1499,9 @@ export class Engine extends EventEmitter {
         // 3. a limit, a lost login or a repeated failure: hand this step to the other AI
         const alt = !switched ? this._alternate(agent) : null;
         if (alt && (kind !== 'other')) {
-          switched = true; cur = { ...agent, provider: alt, method: this.resolveMethod(alt), sessionId: null, model: '', switchedFrom: agent.provider, attempt };
-          this._msg(agent, { role: 'system', text: `${this._failWords(kind, label(agent.provider))}, so ${label(alt)} takes over this step.` });
+          const model = this._modelForRole(agent, alt).model;
+          switched = true; cur = { ...agent, provider: alt, method: this.resolveMethod(alt), sessionId: null, model, switchedFrom: agent.provider, attempt };
+          this._msg(agent, { role: 'system', text: `${this._failWords(kind, label(agent.provider))}, so ${label(alt)}${model ? ` (${model})` : ''} takes over this step.` });
           this._log(agent, `↪ switching to ${alt} for this step`);
           continue;
         }
@@ -1724,6 +1755,11 @@ export class Engine extends EventEmitter {
 
   // ----- task board, tickets, model advice -----
   _modelList(provider) { return this.connections.known(provider); }
+  _modelForRole(agent, provider) {
+    const department = agent.department || inferDepartment(agent.title || agent.name, agent.role);
+    const adv = suggestModel({ provider, department, role: agent.role, models: this._modelList(provider) });
+    return { ...adv, model: adv.model || this.defaultModel(provider) || '' };
+  }
   // ----- model nudges: too weak, or stronger than needed -----
   _watch(agent) { return ((this.store.data.modelWatch ||= {})[agent.id] ||= { runs: '', coolUntil: 0 }); }
   noteRun(agent, ok) {
@@ -1771,7 +1807,8 @@ export class Engine extends EventEmitter {
     if (!a) throw httpErr(404, 'No such agent');
     if (!this.available.some((p) => p.id === provider)) throw httpErr(400, 'That AI is not connected');
     const from = a.provider;
-    a.provider = provider; a.model = this.defaultModel(provider) || ''; a.sessionId = null; a.method = this.resolveMethod(provider);
+    a.model = from === provider ? this.defaultModel(provider) || '' : this._modelForRole(a, provider).model;
+    a.provider = provider; a.sessionId = null; a.method = this.resolveMethod(provider);
     if (from !== provider) { this._msg(a, { role: 'system', text: `${a.name} now runs on ${PROVIDER_LABEL[provider] || provider} instead of ${PROVIDER_LABEL[from] || from}. You changed this by hand.` }); this._log(a, `↪ provider changed by hand: ${from} → ${provider}`); }
     this.emit('event', { type: 'agent', agent: a }); this.store.save();
     return a;
@@ -1787,13 +1824,14 @@ export class Engine extends EventEmitter {
   matchPlan() {
     const have = this.available.map((p) => p.id);
     return Object.values(this.agents).filter((a) => a.provider !== 'mock').map((a) => {
-      const department = a.department || inferDepartment(a.name, a.role);
+      const department = a.department || inferDepartment(a.title || a.name, a.role);
       const pv = suggestProvider({ department, role: a.role, available: have }), provider = pv.provider || a.provider;
-      const adv = suggestModel({ provider, department, role: a.role, models: this._modelList(provider) });
-      const model = adv.model || '';
+      const adv = this._modelForRole(a, provider), model = adv.model;
+      const other = provider === 'claude' ? 'codex' : 'claude';
       const keepsModel = provider === a.provider && (!model || model === (a.model || ''));
-      return { id: a.id, name: a.name, role: a.role, department, departmentLabel: DEPARTMENTS[department]?.label || '', busy: a.status === 'working' || a.status === 'waiting',
-        from: { provider: a.provider, model: a.model || '' }, to: { provider, model }, tier: adv.tier, why: `${pv.why} ${adv.why}`, changes: !keepsModel };
+      return { id: a.id, name: a.name, role: a.role, department, departmentLabel: DEPARTMENTS[department]?.label || '', busy: a.status === 'working' || a.status === 'waiting' || this.chains.has(a.id),
+        from: { provider: a.provider, model: a.model || '' }, to: { provider, model }, alternate: { provider: other, model: this._modelForRole(a, other).model, connected: have.includes(other) },
+        tier: adv.tier, why: `${pv.why} ${adv.why}`, changes: !keepsModel };
     });
   }
   matchApply(ids) {
@@ -1856,6 +1894,7 @@ export class Engine extends EventEmitter {
     return a ? { id: a.id, name: a.name } : null;
   }
   createTask(b = {}) {
+    if (b.autoStart !== undefined && typeof b.autoStart !== 'boolean') throw httpErr(400, 'Automatic start must be on or off.');
     const parent=b.parent?this.tasks.get(b.parent):null;
     const project=parent?parent.project:b.project||null;
     const key=b.delegationRequestId;
@@ -1863,6 +1902,7 @@ export class Engine extends EventEmitter {
     if(key!==undefined){
       if(!parent||typeof key!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(key)||b.images?.length)
         throw httpErr(400,'A planned subtask requires a valid delegation request ID and no attachments');
+      if (b.autoStart) throw httpErr(400, 'Planned managed subtasks use the PostgreSQL scheduler.');
       fingerprint=JSON.stringify([parent.id,project,String(b.title??'').trim(),String(b.notes??'').trim(),b.assignee||null,b.status||'todo',b.labels||[]]);
       requests=this.store.data.delegationRequests||=(Object.create(null));
       const prior=requests[key];
@@ -1889,18 +1929,35 @@ export class Engine extends EventEmitter {
         seen.add(ancestor.id);ancestor=ancestor.parent?this.tasks.get(ancestor.parent):null;
       }
     }
-    const task=this.tasks.add({ title: b.title, notes: b.notes, status: ['todo', 'backburner'].includes(b.status) ? b.status : 'todo', labels: b.labels, project, parent:parent?.id||null, assignee: this._assignee(b.assignee||(parent&&project?project:null)), images: this.images.resolve(b.images) });
+    const task=this.tasks.add({ title: b.title, notes: b.notes, status: ['todo', 'backburner'].includes(b.status) ? b.status : 'todo', labels: b.labels, project, parent:parent?.id||null, assignee: this._assignee(b.assignee||((parent||b.autoStart)&&project?project:null)), images: this.images.resolve(b.images), autoStart: b.autoStart });
     if(requests){requests[key]={fingerprint,taskId:task.id};this.store.flush();}
     return task;
   }
   updateTask(id, b = {}) {
     const patch = { ...b };
+    if (patch.autoStart !== undefined && typeof patch.autoStart !== 'boolean') throw httpErr(400, 'Automatic start must be on or off.');
     if (patch.images !== undefined) patch.images = this.images.resolve(patch.images);
     if (patch.assignee !== undefined) patch.assignee = this._assignee(patch.assignee);
     return this.tasks.update(id, patch);
   }
+  startReadyTasks(reservedWorkers) {
+    if (this.updateHold) return;
+    const queued = Object.values(this.tasks.all).filter((t) => t.autoStart && t.status === 'todo' && !t.postgresLink).sort((a, b) => a.num - b.num);
+    if (!queued.length) return;
+    const waiting = Object.values(this.store.data.approvals).filter((a) => a.status === 'pending');
+    for (const t of queued) {
+      if (this.tasks.hasManagedDescendant(t)) continue;
+      const who = this.agents[t.assignee?.id];
+      if (!who || who.retired || who.status !== 'idle' || reservedWorkers?.has(who.id) || this.chains.has(who.id) || this.ctls.has(who.id) || waiting.some((a) => a.agentId === who.id) || !this.resolveMethod(who.provider)) continue;
+      const root = this.rootOf(who);
+      if (root.retired || this.stageOf(root) === 'closed' || (t.project && root.id !== t.project)) continue;
+      if (this._hasTaskRun(t) || this.tasks.waitsFor(t).some((id) => this.tasks.all[id]?.status !== 'done')) continue;
+      try { this.startTask(t.id, { automatic: true }); }
+      catch (e) { this._log(who, `! Could not start ${t.code} automatically: ${e.message}`); }
+    }
+  }
   // Hand the task to its agent now.
-  startTask(id) {
+  startTask(id, { automatic = false } = {}) {
     const t = this.tasks.assertLegacy(id), who = (t.assignee && this.agents[t.assignee.id]) || this._ceo();
     if (!who) throw httpErr(409, 'There is no agent to do this yet. Set up your CEO first.');
     if (t.status === 'done') throw httpErr(409, 'This task is already done. Move it back to To do first.');
@@ -1910,10 +1967,19 @@ export class Engine extends EventEmitter {
       const open = this.tasks.children(t).filter((child) => child.status !== 'done');
       if (open.length) throw httpErr(409, `Review ${open.map((child) => child.code).join(', ')} before restarting this task.`);
     }
-    if (t.status !== 'inprogress') this.tasks.update(id, { status: 'inprogress', assignee: { id: who.id, name: who.name } }, 'you');
+    if (t.status !== 'inprogress') this.tasks.update(id, { status: 'inprogress', assignee: { id: who.id, name: who.name } }, automatic ? 'Automatic start' : 'you');
+    if (automatic) {
+      t.autoStartedAt = Date.now();
+      this.store.flush();
+      this.emit('event', { type: 'task', taskId: t.id });
+    }
     const review = needsReview ? '\n\nStart by checking the history and verifying what changed. Carry on only with work that remains. If you cannot verify prior changes, ask the human before repeating any action.' : '';
     const prompt = `Task from the board: ${t.title}\n\nTask code: ${t.code}\n\n${t.notes || '(no more detail given)'}\n\nDo it, or hand it to the right teammate. Keep ${t.code} up to date with an apiary-task block that includes \"code\":\"${t.code}\".${review}${t.images?.length ? `\n\n(${t.images.length === 1 ? 'A picture is' : `${t.images.length} pictures are`} attached to this task.)` : ''}`;
-    try { this.send(who.id, prompt, null, { taskId: t.id, ...(t.images?.length ? { images: t.images } : {}) }).catch(() => {}); }
+    try {
+      const run = this.send(who.id, prompt, null, { taskId: t.id, automaticTask: automatic, ...(t.images?.length ? { images: t.images } : {}) });
+      if (automatic) run.then(() => this.emit('event', { type: 'task', taskId: t.id }), () => this.emit('event', { type: 'task', taskId: t.id }));
+      else run.catch(() => {});
+    }
     catch (e) { this._reviewIdleTask(t.id); throw e; }
     return { started: true, agent: who.name };
   }
@@ -2041,7 +2107,7 @@ export class Engine extends EventEmitter {
     if (opts.taskId && this.tasks.all[opts.taskId]) {
       const t = this.tasks.assertLegacy(opts.taskId); this.curTask.set(agent.id, t.id); opts.onTask?.(t);
       if (t.status === 'todo' || t.status === 'blocked') this.tasks.update(t.id, { status: 'inprogress' }, opts.evidenceRetry ? 'Apiary' : 'you');   // a follow-up carries the same task on; it never opens another
-      return { task: t, own: !!opts.evidenceRetry, startedAt: Date.now() };   // Apiary's own follow-up (show evidence, fix it) may close the task
+      return { task: t, own: !!(opts.evidenceRetry || opts.automaticTask), startedAt: Date.now() };
     }
     if (opts.noTask || (from && from.id === 'meeting')) return null;
     const sender = from && this.agents[from.id] ? this.agents[from.id] : null, root = this.rootOf(agent);

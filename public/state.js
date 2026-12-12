@@ -36,6 +36,6 @@ export function taskState(t, { approvals = [] } = {}) {
   if (ap) return { key: 'needs', label: GROUP_LABEL.needs, line: `Approve: ${ap.title || 'a request'}` };
   if (wait.length || kids.length) return { key: 'waiting', label: GROUP_LABEL.waiting, line: `Waiting on ${[...wait.map((x) => x.code), ...kids].join(', ')}` };
   if (t.status === 'inprogress') return { key: 'working', label: GROUP_LABEL.working, line: t.assignee?.name ? `${t.assignee.name} is working on it` : 'Working' };
-  return { key: 'todo', label: GROUP_LABEL.todo, line: t.status === 'backburner' ? 'An idea for later' : 'Ready to start' };
+  return { key: 'todo', label: GROUP_LABEL.todo, line: t.status === 'backburner' ? 'An idea for later' : t.autoStart ? 'Queued to start automatically' : 'Ready to start' };
 }
 const firstSentence = (s) => { const m = /^[^.!?\n]{8,140}[.!?]?/.exec(String(s).trim()); return m ? m[0] : String(s).slice(0, 120); };

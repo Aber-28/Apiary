@@ -154,7 +154,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           }
           const agent=engine.agents[b.realAgentId];
           if (!agent || agent.retired || !previewWorkers(linked).some(a=>a.id===agent.id)) return respond(400,{error:'Choose an active agent'});
-          if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(b.taskId)||(engine.chains.get(agent.id)&&['working','waiting'].includes(agent.status)))return respond(409,{error:'Agent or task is already executing'});
+          if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(b.taskId)||engine.chains.has(agent.id))return respond(409,{error:'Agent or task is already executing'});
           // Reserve synchronously before any database await; two concurrent HTTP
           // requests must not queue multiple managed turns onto the same agent.
           activePreviewAgents.add(agent.id);activePreviewTasks.add(b.taskId);
@@ -333,7 +333,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
           const t=managed({taskId:job.task_id});
           const agent=t&&t.postgresLink.organisationId===organisationId&&previewWorkers(t).find(a=>workerIdentity(organisationId,a.id)===job.worker_id);
           if(!agent||(t?.recurrenceOccurrence&&Date.now()-Date.parse(job.due_at)>300000)){if(await preview.dispatch('interruptSchedule',lease)&&t)engine.emit('event',{type:'task',taskId:t.id});continue;}
-          if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(job.task_id)||(engine.chains.get(agent.id)&&['working','waiting'].includes(engine.agents[agent.id]?.status))){
+          if(activePreviewAgents.has(agent.id)||activePreviewTasks.has(job.task_id)||engine.chains.has(agent.id)){
             await preview.dispatch('releaseSchedule',lease);
             continue;
           }
@@ -590,14 +590,14 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             const seen=new Set([t.id]);let current=t;
             while(current.parent){
               const parent=engine.tasks.all[current.parent];
-              if(!parent||seen.has(parent.id)||parent.project!==t.project||parent.postgresLink||!['todo','backburner'].includes(parent.status))return false;
+              if(!parent||seen.has(parent.id)||parent.project!==t.project||parent.postgresLink||parent.autoStart||!['todo','backburner'].includes(parent.status))return false;
               seen.add(parent.id);current=parent;
             }
             return true;
           };
-          const eligible=()=>engine.tasks.all[t.id]===t&&['todo','backburner'].includes(t.status)&&t.source==='human'&&!t.ref&&!t.images?.length&&(!t.project||previewWorkers(t).length>0)&&inactiveAncestors();
+          const eligible=()=>engine.tasks.all[t.id]===t&&!t.autoStart&&['todo','backburner'].includes(t.status)&&t.source==='human'&&!t.ref&&!t.images?.length&&(!t.project||previewWorkers(t).length>0)&&inactiveAncestors();
           if(!t.postgresLink){
-            if(!eligible())return json(res,409,{error:'Managed preview supports not-started human tasks with not-started ancestors in open projects, without image or ticket attachments'});
+            if(!eligible())return json(res,409,{error:'Managed preview requires a not-started human task with not-started ancestors in an open project, with automatic start off and no image or ticket attachments'});
             if(!settings.previewNamespace)settings.previewNamespace=randomBytes(16).toString('hex');
             const namespace=settings.previewNamespace+':managed-v2';
             const projectKey=t.project||null;
@@ -1283,6 +1283,9 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
     server.on('listening',()=>{scheduleTimer=setInterval(()=>void schedulerTick(),2000);scheduleTimer.unref();});
     server.on('close',()=>clearInterval(scheduleTimer));
   }
+  let autoStartTimer;
+  server.on('listening', () => { autoStartTimer = setInterval(() => { if (!shuttingDown) engine.startReadyTasks(activePreviewAgents); }, 1000).unref(); });
+  server.on('close', () => clearInterval(autoStartTimer));
   return server;
 }
 

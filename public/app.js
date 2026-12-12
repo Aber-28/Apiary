@@ -2894,7 +2894,12 @@ function matchCard() {
   const box = h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' }), nm = (x) => `${x.provider === 'codex' ? 'Codex' : x.provider === 'claude' ? 'Claude' : x.provider}${x.model ? ` · ${x.model}` : ''}`;
   const intro = () => box.replaceChildren(h('h2', {}, 'Best AI for each role'),
     h('p', { class: 'hint' }, 'Looks at every agent\'s job and picks the AI (Claude or Codex) and the model that suit it: hands-on code and infrastructure work to Codex, planning, writing and judgement to Claude, and a stronger or lighter model depending on how demanding the work is. You see every change first and can untick any of them. Nothing changes until you apply.'),
-    h('button', { class: 'btn', onclick: guard(async (e) => { e.currentTarget.disabled = true; try { show((await api('/api/model-match')).agents); } finally { e.currentTarget.disabled = false; } }) }, 'Review the team'));
+    h('button', { class: 'btn', onclick: guard(async (e) => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      try { show((await api('/api/model-match')).agents); }
+      finally { button.disabled = false; }
+    }) }, 'Review the team'));
   const show = (rows) => {
     const choices = rows.map((x) => ({ x, box: x.changes ? h('input', { type: 'checkbox', checked: !x.busy, disabled: x.busy, 'aria-label': `Change ${x.name}` }) : null }));
     const picks = choices.filter((choice) => choice.box);
@@ -2906,8 +2911,12 @@ function matchCard() {
       h('div', { class: 'row', style: 'margin-top:10px;gap:8px' },
         picks.length ? h('button', { class: 'btn primary', onclick: guard(async (e) => {
           const ids = picks.filter((p) => p.box.checked).map((p) => p.x.id); if (!ids.length) { toast('Tick at least one agent', true); return; }
-          e.currentTarget.disabled = true; const r = await api('/api/model-match', 'POST', { ids });
-          toast(`${r.done.length} agent${r.done.length === 1 ? '' : 's'} updated${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}`); loadState().catch(() => {}); intro();
+          const button = e.currentTarget;
+          button.disabled = true;
+          try {
+            const r = await api('/api/model-match', 'POST', { ids });
+            toast(`${r.done.length} agent${r.done.length === 1 ? '' : 's'} updated${r.skipped.length ? `, ${r.skipped.length} skipped` : ''}`); loadState().catch(() => {}); intro();
+          } finally { button.disabled = false; }
         }) }, 'Apply selected') : null,
         h('button', { class: 'btn', onclick: intro }, picks.length ? 'Cancel' : 'Close')));
   };

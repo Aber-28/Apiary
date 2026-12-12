@@ -23,8 +23,9 @@ export function questionFor(last, agentIdle, asks) {
   const genericReason = /^(?:(?:waiting|awaiting|asking) (?:for )?(?:your )?(?:approval|input|an answer|confirmation)|(?:approval|input|confirmation) (?:needed|required)|please (?:approve|confirm))[.!?]*$/i;
   const question = genericReason.test(reason) ? '' : reason;
   const genericChoice = /^(?:yes|no|ok(?:ay)?|approve|deny|allow|go ahead|continue|proceed|confirm)[.!]*$/i;
-  const choices = question && Array.isArray(last.status.choices)
-    ? last.status.choices.filter((choice) => typeof choice === 'string').map((choice) => choice.trim()).filter((choice) => choice && !genericChoice.test(choice))
+  const offered = last.status?.choices;
+  const choices = question && Array.isArray(offered)
+    ? offered.filter((choice) => typeof choice === 'string').map((choice) => choice.trim()).filter((choice) => choice && !genericChoice.test(choice))
     : [];
   return { question: question || message, context: question && question !== message ? message : '', choices };
 }

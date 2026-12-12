@@ -12,11 +12,19 @@ export function quickFor(ap) {
   return { buttons: [{ label: k === 'merge' ? 'Approve merge' : 'Approve', primary: true, body: { decision: 'approve' } }, { label: 'Deny', danger: true, body: { decision: 'deny' } }] };
 }
 
-// Does the agent's last message wait for an answer? Returns the answers to offer, or null.
+// Chat replies are separate from approval records. Use the agent's question
+// and its explicit choices, without inventing blanket approval buttons.
 export function questionFor(last, agentIdle, asks) {
   if (!last || last.role !== 'agent' || !agentIdle) return null;
   const waiting = last.status ? last.status.state === 'needs-you' : asks(last.text);
   if (!waiting) return null;
-  const ch = (last.status?.choices || []).filter(Boolean);
-  return ch.length ? { choices: ch } : { choices: [], yesNo: true };
+  const reason = typeof last.status?.reason === 'string' ? last.status.reason.trim() : '';
+  const message = typeof last.text === 'string' ? last.text.trim() : '';
+  const genericReason = /^(?:(?:waiting|awaiting|asking) (?:for )?(?:your )?(?:approval|input|an answer|confirmation)|(?:approval|input|confirmation) (?:needed|required)|please (?:approve|confirm))[.!?]*$/i;
+  const question = genericReason.test(reason) ? '' : reason;
+  const genericChoice = /^(?:yes|no|ok(?:ay)?|approve|deny|allow|go ahead|continue|proceed|confirm)[.!]*$/i;
+  const choices = question && Array.isArray(last.status.choices)
+    ? last.status.choices.filter((choice) => typeof choice === 'string').map((choice) => choice.trim()).filter((choice) => choice && !genericChoice.test(choice))
+    : [];
+  return { question: question || message, context: question && question !== message ? message : '', choices };
 }

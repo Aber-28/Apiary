@@ -16,10 +16,14 @@ await check('each approval kind gets the same answers as its card, and typing ki
   assert.equal(quickFor({ kind: 'command' }).buttons[0].body.mode, 'once');
 });
 
-await check('a question from the agent offers its own choices, or Approve/Deny; nothing when it is not waiting', async () => {
+await check('a chat question shows its scope and uses explicit choices or a written reply', async () => {
   const asks = (t) => /\?$/.test(t || '');
-  assert.deepEqual(questionFor({ role: 'agent', text: 'x', status: { state: 'needs-you', choices: ['A', 'B'] } }, true, asks).choices, ['A', 'B']);
-  assert.equal(questionFor({ role: 'agent', text: 'Shall I go ahead?' }, true, asks).yesNo, true);
+  assert.deepEqual(questionFor({ role: 'agent', text: 'Both profiles are available.', status: { state: 'needs-you', reason: 'Which profile should I use?', choices: ['Read checks only', 'Detailed checks'] } }, true, asks), {
+    question: 'Which profile should I use?', context: 'Both profiles are available.', choices: ['Read checks only', 'Detailed checks'],
+  });
+  assert.deepEqual(questionFor({ role: 'agent', text: 'Shall I go ahead?' }, true, asks), { question: 'Shall I go ahead?', context: '', choices: [] });
+  assert.deepEqual(questionFor({ role: 'agent', text: 'The last check is complete.', status: { state: 'needs-you', choices: ['Approve', 'Deny'] } }, true, asks), { question: 'The last check is complete.', context: '', choices: [] });
+  assert.deepEqual(questionFor({ role: 'agent', text: '', status: { state: 'needs-you', reason: 'Waiting for approval', choices: [' Yes ', 'Deny', 'Continue'] } }, true, asks).choices, []);
   assert.equal(questionFor({ role: 'agent', text: 'Shall I go ahead?' }, false, asks), null, 'a working agent is not waiting');
   assert.equal(questionFor({ role: 'agent', text: 'Done.', status: { state: 'done' } }, true, asks), null);
   assert.equal(questionFor({ role: 'user', text: 'ok?' }, true, asks), null);

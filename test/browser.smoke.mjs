@@ -293,6 +293,28 @@ try {
   await engine.remove(busyAgent.id);
   engine.resolveMethod = originalResolve;
 
+  const questionAgent = await engine.createLead({ name: 'Question specialist', provider: 'mock' });
+  engine._msg(questionAgent, {
+    role: 'agent', text: 'I verified that both reports are available.',
+    status: { state: 'needs-you', reason: 'Which report should I attach?', choices: ['Attach the daily report', 'Attach the weekly report'] },
+  });
+  await open(`#/project/${questionAgent.id}`);
+  const waitingForYou = page.getByRole('region', { name: 'Waiting for you' });
+  await waitingForYou.getByText('Which report should I attach?', { exact: true }).waitFor();
+  await waitingForYou.getByRole('button', { name: 'Attach the weekly report', exact: true }).waitFor();
+  await waitingForYou.getByText('Read the agent’s message', { exact: true }).click();
+  await waitingForYou.getByText('I verified that both reports are available.', { exact: true }).waitFor();
+  engine._msg(questionAgent, {
+    role: 'agent', text: 'The previous check is complete.',
+    status: { state: 'needs-you', reason: 'Waiting for approval', choices: ['Approve', 'Deny'] },
+  });
+  engine._msg(questionAgent, { role: 'system', text: 'The provider was switched.' });
+  await waitingForYou.getByText('The previous check is complete.', { exact: true }).waitFor();
+  assert.equal(await waitingForYou.getByRole('button', { name: /^(Approve|Deny)$/ }).count(), 0);
+  await waitingForYou.getByRole('button', { name: 'Reply', exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.placeholder === 'Write your reply…');
+  await engine.remove(questionAgent.id);
+
   const taskTitle = 'Completed browser task';
   const followupTask = (await call('/api/tasks', 'POST', { title: taskTitle, assignee: projectId, project: projectId })).body;
   await call(`/api/tasks/${followupTask.id}`, 'PUT', { status: 'done' });

@@ -51,7 +51,7 @@ Approvals gate Apiary's own decisions (new agents, merges, pull requests). They 
 Whenever an agent needs an answer from you, a highlighted bar with the count appears just above the message box. It stays there while the conversation scrolls, so nothing you have to answer can be missed.
 
 - Each question has big buttons with the same answers as its full card: Approve merge / Deny, Try again / Give up, Allow once / Deny, Yes, close it out / No, there is more to do.
-- When the agent asked a plain question, the bar offers its own choices, or Approve and Deny, plus Other to type your own answer.
+- For a chat question, the bar shows what the agent is asking and any specific answers it offered. Use **Reply** or **Other** to write your own answer or ask the agent to clarify.
 - Things that need typing or choosing (a new secret, which secret, a plan to edit, a hiring list) get a single button that jumps to the full card and highlights it.
 - The same bar appears inside a support ticket and at the top of a task.
 - When nothing is waiting, the bar disappears.

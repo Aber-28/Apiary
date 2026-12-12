@@ -5,6 +5,7 @@
 ## 0.106.0-beta.11
 
 - Team failover and failback now switch all agents on the source provider, including agents that were already there. Busy agents finish their current work, including approvals, then switch automatically.
+- The **Waiting for you** bar shows the agent’s question and gives you a reply field when it needs clarification.
 
 ## 0.106.0-beta.10
 

@@ -497,11 +497,11 @@ function newSecretForm(ap, decide) {
     h('button', { class: 'btn primary', onclick: save }, 'Save to the vault'),
     h('button', { class: 'btn danger', onclick: decide('deny') }, 'Deny'));
 }
-// An agent sometimes asks "shall I go ahead?" in plain chat. That message gets Approve, Deny and Other buttons so nobody has to type it.
+// Recognize requests for a reply in chat, without treating mentions of past approvals as requests.
 function asksForDecision(text) {
   const t = String(text || '').trim().slice(-500);
   if (!t) return false;
-  return /\?\s*[\u201d"')\]*_]*\s*$/.test(t) || /\b(approve|approval|go ahead|proceed|confirm|permission|ok to|okay to|shall i|should i|do you want me to|would you like me to|want me to|let me know (if|whether|how)|reply (with )?(yes|approve|ok))\b/i.test(t);
+  return /\?\s*[\u201d"')\]*_]*\s*$/.test(t) || /\b(?:please (?:approve|confirm|choose)|(?:need|awaiting|waiting for) your approval|let me know (?:if|whether|how)|reply (?:with )?(?:yes|no|approve|ok))\b/i.test(t);
 }
 function approvalCard(ap) {
   const isPending = ap.status === 'pending';
@@ -586,12 +586,14 @@ function needBar(items, { reply, focusInput, scrollTo } = {}) {
           ...q.buttons.map((b) => h('button', { class: 'btn big' + (b.primary ? ' primary' : b.danger ? ' danger' : ''), onclick: go(b.body) }, b.label)),
           q.review ? h('button', { class: 'btn big primary', onclick: show }, q.label) : h('button', { class: 'btn', onclick: show }, q.more || 'Details…')));
     }
-    const ch = it.q.choices;
-    return h('div', { class: 'need-row' }, h('div', { class: 'need-q' }, h('b', {}, `${it.name} is asking you`), h('small', {}, 'Pick an answer, or choose Other and type your own.')),
+    const { choices, question, context } = it.q;
+    return h('div', { class: 'need-row' }, h('div', { class: 'need-q' },
+      h('b', {}, `${it.name} is asking you`),
+      question ? rich(question, 'need-question') : h('small', {}, 'No question was provided. Ask the agent to clarify.'),
+      context ? h('details', {}, h('summary', {}, 'Read the agent’s message'), rich(context, 'need-question')) : null),
       h('div', { class: 'need-btns', role: 'group', 'aria-label': `Answer ${it.name}` },
-        ...(ch.length ? ch.map((c, k) => h('button', { class: 'btn big' + (k ? '' : ' primary'), onclick: () => reply(c) }, c))
-          : [h('button', { class: 'btn big primary', onclick: () => reply('Approved. Please go ahead.') }, 'Approve'), h('button', { class: 'btn big danger', onclick: () => reply('Denied. Please do not do this, and stop here.') }, 'Deny')]),
-        h('button', { class: 'btn big', onclick: focusInput }, 'Other…')));
+        ...choices.map((choice) => h('button', { class: 'btn big', onclick: () => reply(choice) }, choice)),
+        h('button', { class: `btn big${choices.length ? '' : ' primary'}`, onclick: focusInput }, choices.length ? 'Other…' : 'Reply')));
   });
   return h('section', { class: 'needbar', role: 'region', 'aria-label': 'Waiting for you' },
     h('div', { class: 'need-head' }, h('span', { class: 'need-badge' }, String(items.length)), h('b', {}, items.length === 1 ? 'Waiting for you' : 'Waiting for you, one at a time or all of them')), ...rows);
@@ -898,9 +900,11 @@ function pageProject(leadId, general = false) {
     if (near) msgsEl.scrollTop = msgsEl.scrollHeight;
     if (needEl) {
       const items = pending().filter((x) => x.projectId === leadId).map((ap) => ({ ap }));
-      { const msgs = S.msgs[a.id] || [], q = items.length || S.stream[a.id] ? null : questionFor(msgs[msgs.length - 1], a.status === 'idle', asksForDecision); if (q) items.push({ q, name: a.name }); }
+      const last = (S.msgs[a.id] || []).findLast((msg) => msg.role === 'agent' || msg.role === 'user');
+      const q = items.length || S.stream[a.id] ? null : questionFor(last, a.status === 'idle', asksForDecision);
+      if (q) items.push({ q, name: a.name });
       const reply = guard(async (text) => { forceBottom = true; setTimeout(() => { forceBottom = false; }, 4000); await api(`/api/agents/${a.id}/messages`, 'POST', { text }); drawMsgs(); });
-      const focusInput = () => { if (input) { input.placeholder = 'Tell the agent what you want instead…'; input.focus(); } };
+      const focusInput = () => { if (input) { input.placeholder = 'Write your reply…'; input.focus(); } };
       const scrollTo = (ap) => { const c = msgsEl.querySelector(`[data-ap="${ap.id}"]`); if (c) c.scrollIntoView({ block: 'center', behavior: 'smooth' }); return c; };
       needEl.replaceChildren(...[needBar(items, { reply, focusInput, scrollTo })].filter(Boolean));
     }

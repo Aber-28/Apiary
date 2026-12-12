@@ -271,6 +271,7 @@ const cur = () => location.hash.replace(/\?.*$/, '') || '#/home';
 const isActive = (href) => cur() === href || (href === '#/home' && cur() === '#/') || (href === '#/projects' && cur().startsWith('#/project/'));
 function renderSide() {
   const side = $('#side');
+  const focusedUsage = side.contains(document.activeElement) && document.activeElement.dataset.usageRefresh;
   const newBtn = h('button', { class: 'btn primary big', onclick: () => openNewProject() }, svg(ICON.plus, 16, 2.2), 'New project');
   const badgeFor = (href) => {
     if (href === '#/approvals' && pendingCount()) return { n: pendingCount(), label: 'waiting' };
@@ -305,6 +306,7 @@ function renderSide() {
       h('a', { class: 'nav-item nav-top nav-settings', href: S.lastSettings || '#/appearance', 'aria-current': inSettings() ? 'page' : null, onclick: () => $('#side').classList.remove('open') }, svg(ICON.sliders, 18), h('span', { style: 'flex:1' }, 'Settings'), badgeEl(S.update?.state === 'ready' ? { n: 1, label: 'update ready' } : null))),
     h('div', { class: 'conn-box' }, h('h4', {}, 'Connections'), conn.length ? conn : h('small', { class: 'hint' }, 'Checking…')),
     h('div', { class: 'side-foot' }, h('a', { class: 'coffee', href: 'https://www.buymeacoffee.com/aber28', target: '_blank', rel: 'noopener noreferrer', title: 'Apiary is free. If it saves you time, a coffee helps keep it going.' }, svg(P.coffee, 16, 2), 'Buy me a coffee')));
+  if (focusedUsage) [...side.querySelectorAll('[data-usage-refresh]')].find((button) => button.dataset.usageRefresh === focusedUsage)?.focus({ preventScroll: true });
   S.justOpened = null;
   renderBanner(); renderTabbar();
 }
@@ -2085,22 +2087,52 @@ function sideConnection(c) {
   const pct = usage ? Math.max(0, Math.min(100, Math.round(usage.pct))) : null;
   const usageLabel = usage ? `${name} ${usage.label} usage${report.source === 'last-session' ? ' from the last recorded session' : ''}` : `${name} usage unavailable`;
   const usageTone = pct >= 100 ? 'var(--err)' : pct >= 80 ? 'var(--warn)' : 'var(--ok)';
-  return h('a', { ...link, class: 'conn-row conn-ai', title: detail },
-    h('span', { class: 'dot ' + tone }), h('span', {}, name),
-    h('span', { class: 'conn-gauge', title: usage ? `${usageLabel}: ${pct}%` : usageLabel, role: usage ? 'meter' : 'img', 'aria-label': usageLabel,
+  const refreshing = S.refreshing?.has(c.id) || false;
+  const gauge = h('span', { class: 'conn-gauge', role: usage ? 'meter' : 'img', 'aria-label': usageLabel,
       'aria-valuemin': usage ? '0' : null, 'aria-valuemax': usage ? '100' : null, 'aria-valuenow': pct,
-      style: `--gauge-fill:${(pct ?? 0) * 2.7}deg;--gauge-tone:${usageTone}` }, pct == null ? '—' : `${pct}%`),
-    h('small', { class: 'conn-state ' + tone }, status));
+      style: `--gauge-fill:${(pct ?? 0) * 2.7}deg;--gauge-tone:${usageTone}` }, pct == null ? '—' : `${pct}%`);
+  const usageDetail = usage ? `${pct}% · ${usageLabel}` : usageLabel;
+  return h('div', { class: 'conn-row conn-ai' },
+    h('a', { ...link, class: 'conn-ai-link', title: detail }, h('span', { class: 'dot ' + tone }), h('span', {}, name)),
+    h('button', { type: 'button', class: 'conn-gauge-refresh', 'data-usage-refresh': c.id, 'aria-label': `Refresh ${name} usage`,
+      'aria-description': usageDetail, 'aria-busy': String(refreshing), 'aria-disabled': String(refreshing), title: `Refresh usage · ${usageDetail}`,
+      onclick: () => refreshProviderUsage(c.id) }, gauge),
+    h('small', { class: 'conn-state ' + tone, title: detail }, status));
 }
 
-async function loadUsage() { try { S.usage = await api('/api/usage?days=14'); const l = await api('/api/provider-usage'); S.reported = l.limits; if (l.pending?.length) setTimeout(loadUsage, 4000); renderSide(); } catch { /* not ready */ } }
+async function loadUsage() {
+  try {
+    S.usage = await api('/api/usage?days=14');
+    const l = await api('/api/provider-usage');
+    for (const id of ['claude', 'codex']) {
+      const current = S.reported?.[id], next = l.limits[id];
+      if (S.refreshing?.has(id) || (next && current?.fetchedAt > next.fetchedAt)) continue;
+      (S.reported ||= {})[id] = next;
+    }
+    if (l.pending?.length) setTimeout(loadUsage, 4000);
+    renderSide();
+  } catch { /* not ready */ }
+}
 setInterval(() => { if (!document.hidden) loadUsage(); }, 60000);
 const untilText = (iso) => { const m = Math.round((Date.parse(iso) - Date.now()) / 60000); if (!(m > 0)) return 'resets soon'; if (m < 90) return `resets in ${m} min`; if (m < 2880) return `resets in ${Math.round(m / 60)} h`; return `resets in ${Math.round(m / 1440)} days`; };
-const refreshBtn = (id) => h('button', { type: 'button', class: 'icon-btn' + (S.refreshing?.has(id) ? ' spin' : ''), 'aria-label': `Refresh ${PNAME[id] || id} usage`, title: 'Refresh usage now', disabled: S.refreshing?.has(id) || null, onclick: async () => {
-  (S.refreshing ||= new Set()).add(id); renderSide();
-  try { const l = await api('/api/provider-usage/refresh', 'POST', { id }); S.reported = l.limits; } catch (e) { toast(e.message, true); }
-  S.refreshing.delete(id); renderSide(); if (cur() === '#/usage') pageUsage();
-} }, '↻');
+async function refreshProviderUsage(id) {
+  const refreshing = (S.refreshing ||= new Set());
+  if (refreshing.has(id)) return;
+  refreshing.add(id);
+  renderSide();
+  try {
+    const { limits } = await api('/api/provider-usage/refresh', 'POST', { id });
+    const report = limits[id];
+    (S.reported ||= {})[id] = report;
+    if (!report?.ok) toast(report?.error || 'No usage information is available for this provider.', true);
+  } catch (e) { toast(e.message, true); }
+  finally {
+    refreshing.delete(id);
+    renderSide();
+    if (cur() === '#/usage') pageUsage();
+  }
+}
+const refreshBtn = (id) => h('button', { type: 'button', class: 'icon-btn' + (S.refreshing?.has(id) ? ' spin' : ''), 'aria-label': `Refresh ${PNAME[id] || id} usage`, title: 'Refresh usage now', disabled: S.refreshing?.has(id) || null, onclick: () => refreshProviderUsage(id) }, '↻');
 function reportedLine(id, R) {
   const old = R.source === 'last-session';
   return h('div', { class: 'ulines' },

@@ -191,6 +191,29 @@ try {
   assert.equal(await claudeGauge.getAttribute('aria-valuenow'), '64');
   assert.equal(await codexGauge.getAttribute('aria-valuenow'), '100');
   assert.equal(await sidebarConnections.getByText('OK', { exact: true }).count(), 2);
+  const refreshGauge = sidebarConnections.getByRole('button', { name: 'Refresh Codex usage' });
+  let releaseRefresh;
+  const finishRefresh = new Promise((resolve) => { releaseRefresh = resolve; });
+  await page.route('**/api/provider-usage/refresh', async (route) => {
+    assert.equal(route.request().method(), 'POST');
+    assert.deepEqual(route.request().postDataJSON(), { id: 'codex' });
+    await finishRefresh;
+    return route.fulfill({ json: { limits: {
+      claude: { ok: true, windows: [{ label: 'Weekly', pct: 1 }] },
+      codex: { ok: true, windows: [{ label: 'Session', pct: 34 }] },
+    } } });
+  });
+  const beforeRefreshUrl = page.url();
+  await refreshGauge.click();
+  assert.equal(await refreshGauge.getAttribute('aria-busy'), 'true');
+  assert.equal(await codexGauge.getAttribute('aria-valuenow'), '100', 'keep the prior reading while refreshing');
+  releaseRefresh();
+  await sidebarConnections.getByText('34%', { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(await refreshGauge.getAttribute('aria-busy'), 'false');
+  assert.equal(await refreshGauge.evaluate((button) => document.activeElement === button), true);
+  assert.equal(await claudeGauge.getAttribute('aria-valuenow'), '64');
+  assert.equal(page.url(), beforeRefreshUrl);
+  await page.unroute('**/api/provider-usage/refresh');
   checks[1].readiness.category = 'network';
   usage.codex.windows[0].pct = 0;
   await page.reload();

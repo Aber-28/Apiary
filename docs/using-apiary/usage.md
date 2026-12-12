@@ -15,7 +15,7 @@ In the sidebar, each AI has a 0–100% usage gauge. It shows the provider window
 
 The connection status sits beside the gauge. **OK** means the provider responded on its latest check, including a response reporting a quota limit. **Error** indicates a connection or configuration problem. **Unknown** means a recent check is unavailable.
 
-- It refreshes **every hour** by itself. Press the **↻ button** next to the bars to refresh right away (at most once every 15 seconds).
+- Usage refreshes **every hour**. Click a sidebar gauge or use the **↻ button** on the Usage page to request an immediate update for that provider.
 - **Claude Code:** read with your Claude Code login, the same way Claude Code's own status line does. If the login has expired, run Claude Code once in the terminal.
 - **Codex:** read with your Codex (ChatGPT) login. If that does not work, Apiary shows the last numbers Codex wrote into its own records and tells you how old they are.
 - If you use a pay-per-use API key, there is no subscription limit to read. Then the numbers are only what Apiary counted, and it says so.

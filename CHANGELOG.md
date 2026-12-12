@@ -5,6 +5,7 @@
 ## 0.106.0-beta.9
 
 - Fix a spurious error after **Review the team** loads model recommendations. Keep both review and apply available for retry if a request fails.
+- Click either sidebar usage gauge to refresh that provider without leaving the current page.
 
 ## 0.106.0-beta.8
 

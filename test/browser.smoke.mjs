@@ -191,6 +191,29 @@ try {
   assert.equal(await claudeGauge.getAttribute('aria-valuenow'), '64');
   assert.equal(await codexGauge.getAttribute('aria-valuenow'), '100');
   assert.equal(await sidebarConnections.getByText('OK', { exact: true }).count(), 2);
+  const refreshGauge = sidebarConnections.getByRole('button', { name: 'Refresh Codex usage' });
+  let releaseRefresh;
+  const finishRefresh = new Promise((resolve) => { releaseRefresh = resolve; });
+  await page.route('**/api/provider-usage/refresh', async (route) => {
+    assert.equal(route.request().method(), 'POST');
+    assert.deepEqual(route.request().postDataJSON(), { id: 'codex' });
+    await finishRefresh;
+    return route.fulfill({ json: { limits: {
+      claude: { ok: true, windows: [{ label: 'Weekly', pct: 1 }] },
+      codex: { ok: true, windows: [{ label: 'Session', pct: 34 }] },
+    } } });
+  });
+  const beforeRefreshUrl = page.url();
+  await refreshGauge.click();
+  assert.equal(await refreshGauge.getAttribute('aria-busy'), 'true');
+  assert.equal(await codexGauge.getAttribute('aria-valuenow'), '100', 'keep the prior reading while refreshing');
+  releaseRefresh();
+  await sidebarConnections.getByText('34%', { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(await refreshGauge.getAttribute('aria-busy'), 'false');
+  assert.equal(await refreshGauge.evaluate((button) => document.activeElement === button), true);
+  assert.equal(await claudeGauge.getAttribute('aria-valuenow'), '64');
+  assert.equal(page.url(), beforeRefreshUrl);
+  await page.unroute('**/api/provider-usage/refresh');
   checks[1].readiness.category = 'network';
   usage.codex.windows[0].pct = 0;
   await page.reload();
@@ -200,14 +223,38 @@ try {
   await page.unroute('**/api/connections');
   await page.unroute('**/api/provider-usage');
 
-  await page.route('**/api/model-match', (route) => route.fulfill({ json: { agents: [{
+  const matched = {
     id: 'matched-fixture', name: 'Already matched specialist', from: { provider: 'claude', model: 'claude-opus-fixture' },
     to: { provider: 'claude', model: 'claude-opus-fixture' }, alternate: { provider: 'codex', model: 'gpt-6.2', connected: true },
     changes: false, why: 'Fixture recommendation',
-  }] } }));
+  };
+  const change = { ...matched, id: 'change-fixture', name: 'Agent to update', from: { provider: 'claude', model: '' }, changes: true };
+  let reviewError = false, applies = 0;
+  await page.route('**/api/model-match', (route) => {
+    if (route.request().method() === 'GET') {
+      return reviewError ? route.fulfill({ status: 503, json: { error: 'Could not load recommendations' } })
+        : route.fulfill({ json: { agents: [matched, change] } });
+    }
+    assert.deepEqual(route.request().postDataJSON().ids, ['change-fixture']);
+    if (++applies === 1) return route.fulfill({ status: 503, json: { error: 'Could not apply recommendations' } });
+    return route.fulfill({ json: { done: [{ name: change.name }], skipped: [] } });
+  });
   await open('#/behaviour');
-  await page.getByRole('button', { name: 'Review the team' }).click();
+  const reviewTeam = page.getByRole('button', { name: 'Review the team' });
+  await reviewTeam.click();
   await page.getByRole('row').filter({ hasText: 'Already matched specialist' }).getByText('Codex · gpt-6.2', { exact: true }).waitFor();
+  assert.equal(await page.locator('#toast.show.err').count(), 0, 'successful review shows no error');
+  const applyMatch = page.getByRole('button', { name: 'Apply selected' });
+  await applyMatch.click();
+  await page.getByText('Could not apply recommendations', { exact: true }).waitFor();
+  assert.ok(await applyMatch.isEnabled(), 'a failed apply can be retried');
+  await applyMatch.click();
+  await page.getByText('1 agent updated', { exact: true }).waitFor();
+  await reviewTeam.waitFor();
+  reviewError = true;
+  await reviewTeam.click();
+  await page.getByText('Could not load recommendations', { exact: true }).waitFor();
+  assert.ok(await reviewTeam.isEnabled(), 'a failed review can be retried');
   await page.unroute('**/api/model-match');
 
   // Maintenance setup and a saved Proxmox request are available from the UI.

@@ -1,13 +1,13 @@
 # PostgreSQL-managed beta
 
-Apiary `0.106.0-beta.11` is available for a single-owner pilot. Team provider failover and failback switch every agent on the selected source provider. Running work and pending approvals can finish before the agent switches automatically. The **Waiting for you** bar shows the agent’s question in chat. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
+Apiary `0.106.0-beta.12` is available for a single-owner pilot. Ordinary requests stay on one task card, with proposed steps on its checklist and delegated work under **Subtasks**. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
 
 ## Clean installation
 
 Run this in an interactive terminal on a clean Ubuntu VM as the user who will run Apiary.
 
 ```bash
-pin=554c228da1e09a86df3617a134cbd14e56b9e4c9; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
+pin=a80c8ae8aea525b67a5d07070364664580b02f7d; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
 ```
 
 1. Choose installer-managed Docker or provide an external PostgreSQL database for Apiary.

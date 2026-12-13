@@ -19,7 +19,8 @@ export function boardTasks(tasks) {
   const byId = new Map(tasks.map((task) => [task.id, task]));
   return tasks.filter((task) => {
     const parent = byId.get(task.parent);
-    return !parent || task.source === 'human' || task.postgresLink || (parent.status === 'done' && task.status !== 'done');
+    const automatic = task.source === 'system' || (task.source && task.source !== 'human' && task.labels?.includes('handover'));
+    return !parent || !automatic || task.postgresLink || (parent.status === 'done' && task.status !== 'done');
   });
 }
 

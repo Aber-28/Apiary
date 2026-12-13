@@ -41,9 +41,10 @@ await check('automatic handoffs are grouped and independently actionable work is
   const handoff = { id: 'handoff', parent: parent.id, source: 'system', status: 'blocked' };
   const planned = { id: 'planned', parent: parent.id, source: 'human', status: 'todo' };
   const managed = { id: 'managed', parent: parent.id, source: 'recurrence', postgresLink: {}, status: 'todo' };
-  const work = [parent, handoff, planned, managed];
-  assert.deepEqual(boardTasks(work), [parent, planned, managed]);
-  assert.deepEqual(boardTasks(work.slice(1)), [handoff, planned, managed]);
+  const legacy = { id: 'legacy', parent: parent.id, status: 'todo' };
+  const work = [parent, handoff, planned, managed, legacy];
+  assert.deepEqual(boardTasks(work), [parent, planned, managed, legacy]);
+  assert.deepEqual(boardTasks(work.slice(1)), [handoff, planned, managed, legacy]);
   parent.status = 'done';
   assert.deepEqual(boardTasks(work), work);
 });

@@ -73,7 +73,6 @@ await check('D-7: managed runs from the page start in the background and are fol
 await check('D-8: an unanswered command approval is denied in time with an honest message and does not stay pending', async () => {
   const agent = await engine.createLead({ name: 'D8 project', provider: 'mock', approvals: false });
   const pendingCmd = () => Object.values(engine.store.data.approvals).filter((r) => r.kind === 'command' && r.agentId === agent.id);
-  const tick = () => new Promise((r) => setTimeout(r, 20));
   process.env.APIARY_APPROVAL_WAIT_MS = '150';
   try {
     const run = engine.beginApprovalBridge(agent, new AbortController().signal);
@@ -85,12 +84,15 @@ await check('D-8: an unanswered command approval is denied in time with an hones
   } finally { delete process.env.APIARY_APPROVAL_WAIT_MS; }
   // A request still open when the run ends is withdrawn too.
   const run2 = engine.beginApprovalBridge(agent, new AbortController().signal);
-  const p = engine.requestCommandApproval(run2.token, { tool_name: 'Bash', input: { command: 'touch /tmp/d8-ended' } });
-  await tick();
-  assert.equal(pendingCmd().at(-1).status, 'pending');
+  const command = 'touch /tmp/d8-ended';
+  const p = engine.requestCommandApproval(run2.token, { tool_name: 'Bash', input: { command } });
+  const findRequest = () => pendingCmd().find((approval) => approval.detail === command);
+  await t.until(findRequest);
+  const request = findRequest();
+  assert.equal(request.status, 'pending');
   engine.endApprovalBridge(run2);
   assert.equal((await p).behavior, 'deny');
-  assert.equal(pendingCmd().at(-1).status, 'cancelled', 'no request is left pending after the run ends');
+  assert.equal(request.status, 'cancelled', 'no request is left pending after the run ends');
   assert.equal(pendingCmd().filter((r) => r.status === 'pending').length, 0);
   await engine.remove(agent.id);
 });

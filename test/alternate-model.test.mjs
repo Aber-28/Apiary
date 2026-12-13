@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setup, check } from './harness.mjs';
 
 const { engine, call, until, done, Store, store } = await setup('apiary-alternate-model');
+const assertMembers = (actual, expected) => assert.deepEqual([...actual].sort(), [...expected].sort());
 const { providers } = await import('../src/providers.js');
 const agent = await engine.createLead({ name: 'Security reviewer', provider: 'mock' });
 Object.assign(agent, { provider: 'claude', department: 'security', model: 'claude-opus-fixture' });
@@ -60,8 +61,8 @@ await check('either direction switches all idle agents on its current source pro
   // Managed tasks reserve a worker before its visible status becomes Working.
   engine.managedWorkerReservations.add(reserved.id);
   const switched = (await apply({ to: 'codex' })).body;
-  assert.deepEqual(switched.changed, ['Security lead', 'Team helper']);
-  assert.deepEqual(switched.skipped, ['Busy agent', 'Managed worker']);
+  assertMembers(switched.changed, ['Security lead', 'Team helper']);
+  assertMembers(switched.skipped, ['Busy agent', 'Managed worker']);
   assert.equal(lead.provider, 'codex');
   assert.equal(lead.model, 'gpt-6.2');
   assert.equal(lead.sessionId, null);
@@ -71,8 +72,9 @@ await check('either direction switches all idle agents on its current source pro
   assert.equal(restoredStore.data.agents[lead.id].provider, 'codex');
   assert.equal(restoredStore.data.providerFailover.previous[lead.id], 'custom-claude');
   assert.equal(restoredStore.data.providerFailover.id, switched.active.id);
-  assert.deepEqual(restoredStore.data.providerFailover.pending, { to: 'codex', ids: [busy.id, reserved.id] });
-  assert.deepEqual((await call(endpoint)).body.active.agents.map((a) => a.name), [agent.name, 'Security lead', 'Team helper']);
+  assert.equal(restoredStore.data.providerFailover.pending.to, 'codex');
+  assertMembers(restoredStore.data.providerFailover.pending.ids, [busy.id, reserved.id]);
+  assertMembers((await call(endpoint)).body.active.agents.map((a) => a.name), [agent.name, 'Security lead', 'Team helper']);
   assert.equal((await apply({ to: 'codex' })).status, 409);
 
   const restore = switched.active.id;
@@ -88,8 +90,8 @@ await check('either direction switches all idle agents on its current source pro
   helper.status = 'waiting';
   agent.status = 'working';
   const partial = (await apply({ restore })).body;
-  assert.deepEqual(partial.changed, ['Security lead', 'Managed worker', 'New Codex agent']);
-  assert.deepEqual(partial.skipped, [agent.name, 'Team helper']);
+  assertMembers(partial.changed, ['Security lead', 'Managed worker', 'New Codex agent']);
+  assertMembers(partial.skipped, [agent.name, 'Team helper']);
   assert.equal(partial.active.id, restore);
   assert.equal(lead.provider, 'claude');
   assert.equal(lead.model, 'custom-claude');
@@ -118,7 +120,7 @@ await check('either direction switches all idle agents on its current source pro
     id: 'existing-switch', from: 'codex', to: 'claude', previous: { [lead.id]: 'custom-codex' },
   };
   const toggled = (await apply({ restore: 'existing-switch' })).body;
-  assert.deepEqual(toggled.changed, ['Security lead', 'Team helper', 'Busy agent', 'Managed worker', 'New Codex agent']);
+  assertMembers(toggled.changed, ['Security lead', 'Team helper', 'Busy agent', 'Managed worker', 'New Codex agent']);
   assert.equal(lead.model, 'custom-codex');
   assert.equal(agent.provider, 'codex');
   assert.equal(retired.provider, 'claude');

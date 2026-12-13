@@ -103,6 +103,26 @@ export class Tasks {
   }
   _labels(l) { return [...new Set((Array.isArray(l) ? l : String(l || '').split(',')).map((x) => clean(x, 24).toLowerCase()).filter(Boolean))].slice(0, 8); }
 
+  recordChecklist(id, changes) {
+    const task = this.assertLegacy(id);
+    const key = (title) => title.toLowerCase().replace(/\s+/g, ' ');
+    const steps = new Map((task.checklist || []).map((step) => [key(step.title), step]));
+    for (const change of changes) {
+      const title = clean(change.title, 140);
+      if (!title) continue;
+      const prior = steps.get(key(title));
+      steps.set(key(title), {
+        title: prior?.title || title,
+        status: STATUSES.includes(change.status) ? change.status : prior?.status || 'todo',
+        notes: clean(change.notes, 4000) || prior?.notes || '',
+      });
+    }
+    task.checklist = [...steps.values()];
+    task.updatedAt = Date.now();
+    this.store.save();
+    return task;
+  }
+
   update(id, patch = {}, who = 'you') {
     const t = this.assertLegacy(id), now = Date.now();
     if (patch.title !== undefined) { const v = clean(patch.title, 140); if (!v) throw err(400, 'Give the task a title'); t.title = v; }

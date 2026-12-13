@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.106.0-beta.12
+
+- Keep ordinary requests on one board task. Proposed steps go on its checklist and delegated work appears under Subtasks.
+
 ## 0.106.0-beta.11
 
 - Team failover and failback now switch all agents on the source provider, including agents that were already there. Busy agents finish their current work, including approvals, then switch automatically.

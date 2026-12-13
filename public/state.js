@@ -13,6 +13,16 @@ export const MOVE = [['backburner', 'Not started: back burner'], ['todo', 'Not s
 
 const open = (list) => (list || []).filter((x) => x && x.status !== 'done');
 
+// Internal handoffs remain visible from their parent task. Keep orphaned work
+// and open work with a closed parent visible on the main board.
+export function boardTasks(tasks) {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  return tasks.filter((task) => {
+    const parent = byId.get(task.parent);
+    return !parent || task.source === 'human' || task.postgresLink || (parent.status === 'done' && task.status !== 'done');
+  });
+}
+
 // taskState(task, { approvals }) -> { key, label, line }
 // approvals: pending approvals (each may carry agentId) so a task whose agent is waiting for you counts as "Needs you".
 export function taskState(t, { approvals = [] } = {}) {

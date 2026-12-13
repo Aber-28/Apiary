@@ -14,6 +14,8 @@ The **Tasks** page is a board with five columns:
 
 Use **New task** to add work. Choose **Back burner** for an idea or **To do (ready to start)** for work that is ready. Set the project, agent and labels as needed. Open a task by its title. For cards in **Needs you**, **Open and answer** takes you to the action that needs your attention.
 
+An ordinary request stays on one board task. Open it to see proposed steps under **Checklist** and delegated work under **Subtasks**. You can ask to create separate board tasks when you need to track them independently.
+
 On the PostgreSQL-managed beta, see [PostgreSQL-managed tasks](managed-tasks.md) for running, scheduling and independently reviewing a task. The chat and task controls described below apply to ordinary tasks.
 
 ## Every task has an agent

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { taskState } from '../public/state.js';
+import { boardTasks, taskState } from '../public/state.js';
 import { setup, check } from './harness.mjs';
 
 const { engine, store, call, until, tmp, Engine, Store, done } = await setup('apiary-task-handoff');
@@ -9,6 +9,45 @@ const worker = await engine._makeMember(lead, { title: 'Specialist', provider: '
 const assignee = { id: lead.id, name: lead.name };
 const block = (name, data) => '\n\n```apiary-' + name + '\n' + JSON.stringify(data) + '\n```';
 const working = block('status', { state: 'working', job: true });
+
+await check('an ordinary request keeps proposed work and its plan in one task', async () => {
+  const before = new Set(engine.tasks.list.map((t) => t.id));
+  const steps = Array.from({ length: 12 }, (_, i) => `Check item ${i + 1}`);
+  const planned = block('plan', { goal: 'Inspect the device', phases: [{ title: 'Checks', steps }] });
+  const originalExec = engine._exec;
+  engine._exec = async (_agent, prompt) => {
+    if (prompt === 'Create a task list for inspecting the device.') {
+      return 'I will inspect it.' + planned + block('task', [{ title: 'Check the manual' }, { title: steps[0], status: 'blocked', notes: 'Waiting for the test window' }]);
+    }
+    return 'Inspection complete.' + block('task', { title: ' check  ITEM 1 ', status: 'done' });
+  };
+  try {
+    await engine.send(lead.id, 'Create a task list for inspecting the device.');
+    const newTasks = engine.tasks.list.filter((t) => !before.has(t.id));
+    assert.equal(newTasks.length, 1);
+    const [task] = newTasks;
+    assert.equal(lead.plan, undefined);
+    assert.equal(task.checklist.length, 13);
+    assert.equal(task.checklist.find((step) => step.title === steps[0]).status, 'done');
+    assert.equal(task.checklist.find((step) => step.title === steps[0]).notes, 'Waiting for the test window');
+    assert.equal(task.checklist.find((step) => step.title === steps[1]).status, 'todo');
+    const { body } = await call(`/api/tasks/${task.id}`);
+    assert.deepEqual(body.checklist, task.checklist);
+  } finally { engine._exec = originalExec; }
+});
+
+await check('automatic handoffs are grouped and independently actionable work is visible', () => {
+  const parent = { id: 'parent', status: 'inprogress' };
+  const handoff = { id: 'handoff', parent: parent.id, source: 'system', status: 'blocked' };
+  const planned = { id: 'planned', parent: parent.id, source: 'human', status: 'todo' };
+  const managed = { id: 'managed', parent: parent.id, source: 'recurrence', postgresLink: {}, status: 'todo' };
+  const legacy = { id: 'legacy', parent: parent.id, status: 'todo' };
+  const work = [parent, handoff, planned, managed, legacy];
+  assert.deepEqual(boardTasks(work), [parent, planned, managed, legacy]);
+  assert.deepEqual(boardTasks(work.slice(1)), [handoff, planned, managed, legacy]);
+  parent.status = 'done';
+  assert.deepEqual(boardTasks(work), work);
+});
 
 await check('a follow-up reopens the same closed task before work begins', async () => {
   const task = engine.tasks.add({ title: 'Device follow-up', assignee });

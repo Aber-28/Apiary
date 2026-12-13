@@ -317,6 +317,8 @@ try {
 
   const taskTitle = 'Completed browser task';
   const followupTask = (await call('/api/tasks', 'POST', { title: taskTitle, assignee: projectId, project: projectId })).body;
+  const internalHandoff = engine.tasks.add({ title: 'Internal review fixture', parent: followupTask.id, project: projectId, source: 'system', status: 'done' });
+  engine.tasks.recordChecklist(followupTask.id, [{ title: 'Compare the report', status: 'done' }]);
   await call(`/api/tasks/${followupTask.id}`, 'PUT', { status: 'done' });
   const originalExec = engine._exec;
   let releaseFollowup;
@@ -324,6 +326,8 @@ try {
   engine._exec = () => runningFollowup;
   try {
     await open(`#/task/${followupTask.id}`);
+    await page.getByRole('region', { name: 'Checklist' }).getByText('Compare the report').waitFor();
+    await page.getByRole('link', { name: `${internalHandoff.code} ${internalHandoff.title}`, exact: true }).waitFor();
     await page.getByRole('textbox', { name: 'What to tell the agent next' }).fill('Please check the result again.');
     await page.getByRole('button', { name: 'Reopen and send', exact: true }).click();
     await page.locator('.st-working').getByText('Working', { exact: true }).waitFor({ timeout: 5000 });

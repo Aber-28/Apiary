@@ -91,6 +91,8 @@ const clean4000 = (t) => String(t ?? '').trim().slice(0, 4000);
 // A reply that says the work is stuck is not a finished job.
 export const looksBlocked = (text) => /^\W*(blocked|stuck|not started|failed|cannot|can't|can not|unable to|waiting (?:for|on))\b/i.test(String(text || ''));
 const TASK_RE = /```apiary-task\s*([\s\S]*?)```/g;
+const BOARD_TASK_REQUEST = /^\s*(?:please\s+)?(?:add|create|open|make|log)\s+(?:(?:a|one|new|separate|\d+|two|three|four|five)\s+)*(?:board\s+)?tasks?\b(?!\s+(?:list|checklist|plan|summary|breakdown)\b)/i;
+const PROJECT_PLAN_REQUEST = /^\s*(?:please\s+)?(?:draft|create|make|write|revise|update|prepare|propose|give me)\s+(?:(?:a|the|our|my|new|phased|updated)\s+)*(?:project plan\b|plan for (?:this|the|my) project\b)/i;
 const ASSIGN_RE = /```apiary-assign\s*([\s\S]*?)```/g;
 // Shortens a name to a maximum length, at a word boundary where possible. Reports whether it changed.
 function fitName(raw, max) {
@@ -1212,6 +1214,8 @@ export class Engine extends EventEmitter {
     { const ct = this.tasks.all[this.curTask.get(agent.id)];
       if (ct) {
         s += `\nCURRENT TASK: ${ct.code} "${ct.title}". Use apiary-assign, apiary-send or apiary-spawn to hand off work. A handoff is confirmed by Apiary and opens a linked subtask. Report actual handoffs with their task codes. Assignment in prose does not dispatch work.\n`;
+        if (ct.checklist?.length) s += 'Checklist for the current task:\n' + ct.checklist.slice(-20).map((step) =>
+          `- ${step.title} (${STATUS_LABELS[step.status]})`).join('\n') + '\n';
         const children = this.tasks.children(ct);
         if (children.length) s += 'Linked subtasks:\n' + children.map((child) =>
           `- ${child.code} (${child.assignee?.name || 'unassigned'}): ${child.status === 'inprogress' ? (this._hasTaskRun(child) ? 'queued or running' : 'no active run') : STATUS_LABELS[child.status]}`).join('\n') + '\n';
@@ -1225,10 +1229,10 @@ export class Engine extends EventEmitter {
     if (this._planOwner(agent) && (!agent.parentId || agent.member)) {
       const lead = !agent.parentId;
       s += this._planContext(agent);
-      if (lead && !this._planOwner(agent).plan) s += '\nBIG PROJECTS: this is a project, so the work is usually large and long. Do not start building straight away. First propose a phased plan the human can approve: ```apiary-plan\n{"goal":"What done looks like","phases":[{"title":"Short phase name","goal":"What this phase achieves","steps":["Concrete step",{"text":"Another step","owner":"Name of the teammate who does it"}]}]}\n```. A step may name its owner (a teammate on your team); steps without one are yours. Every step becomes a task with its own ID once the human approves. Use 3 to 7 phases (for example research and requirements, design, build, test, launch), each with concrete steps. Small one-off questions do not need a plan.\n';
+      if (lead && !this._planOwner(agent).plan) s += '\nBIG PROJECTS: when the human asks for a project plan, propose phases and concrete steps for approval: ```apiary-plan\n{"goal":"What done looks like","phases":[{"title":"Short phase name","goal":"What this phase achieves","steps":["Concrete step",{"text":"Another step","owner":"Name of the teammate who does it"}]}]}\n```. A step may name its owner (a teammate on your team). For ordinary requests, keep the steps on the current task.\n';
       s += '\nProgress: when you finish a step (or get stuck), tell Apiary so the human can see where the project stands: ```apiary-progress\n{"phase":1,"step":2,"status":"done","note":"Optional short note"}\n```. "phase" and "step" are numbers or exact names; status is done, active or blocked. Omit "step" to update the whole phase.' + (lead ? ' If the plan needs to change, send a new apiary-plan block; finished work is kept.' : '') + '\n';
     }
-    s += '\nTasks: you can add to the human\'s task board, or move a task, with ```apiary-task\n{"title":"Short task title","notes":"Optional detail","status":"todo|backburner|inprogress|blocked|done"}\n```. To update a task you already have, include its code, for example "code":"T-0012" (the task you are working on is named at the top of your instructions); the same title also works. Never open a second task for work that already has one. "backburner" is for ideas that are not ready yet.\n';
+    s += '\nTasks: keep one board task per ordinary request. Use ```apiary-task\n{"title":"Short title","notes":"Optional detail","status":"todo|backburner|inprogress|blocked|done"}\n``` to track checklist steps on the current task. Use the same step title to report progress. Include the task code to update a board task itself. When the human explicitly asks to create board tasks, use one block per requested task. Delegate only work that needs a teammate.\n';
     if ((agent.member || !agent.parentId) && this.vault.exists) s += '\nSecrets: you never see passwords or keys. If a task needs one, ask with a block like ```apiary-secret\n{"name":"Name of the secret","why":"what you need it for"}\n```. If it is not assigned to you yet, the human is asked right then whether to allow it. The human approves each use unless they chose always. If approved, it is available to your shell commands as an environment variable named in the reply; use it there and never print or save it.\n';
     if ((agent.member || !agent.parentId) && this.vault.exists) s += this._secretsNote(agent);
     if ((agent.member || !agent.parentId) && this.vault.exists) s += '\nSECRETS YOU MAKE: if you create a password, key or token that must be kept, do not print it. Ask to save it with ```apiary-newsecret\n{"name":"Short name","type":"login|token|ssh","username":"","host":"","why":"What it is for"}\n```. Never include the value; the person types it on the Approvals page.\n';
@@ -1964,16 +1968,28 @@ export class Engine extends EventEmitter {
     const open = hits.filter((x) => x.status !== 'done'), pool = open.length ? open : hits;
     return pool.find((x) => x.assignee?.id === agent.id) || pool[0];   // list is newest first
   }
-  _agentTasks(agent, list) {
+  _agentTasks(agent, list, { createSeparate = true } = {}) {
     const project = this.rootOf(agent).id;
+    const current = this.tasks.all[this.curTask.get(agent.id)];
+    const checklist = [];
     for (const t of list.slice(0, 10)) {
       const status = TASK_STATUSES.includes(t.status) ? t.status : null;
-      const same = this._matchTask(agent, t, project);
+      const currentTitle = current?.title.trim().toLowerCase() === t.title.trim().toLowerCase();
+      const same = t.code || createSeparate ? this._matchTask(agent, t, project) : currentTitle ? current : null;
       try {
         if (same) this.tasks.update(same.id, { ...(status ? { status } : {}), ...(t.notes ? { notes: t.notes } : {}) }, agent.name);
-        else this.tasks.add({ title: t.title, notes: t.notes, status: status || 'todo', assignee: { id: agent.id, name: agent.name }, project, source: agent.name });
+        else if (!t.code && createSeparate) this.tasks.add({ title: t.title, notes: t.notes, status: status || 'todo', assignee: { id: agent.id, name: agent.name }, project, source: agent.name });
+        else if (!t.code && current) checklist.push({ title: t.title, status, notes: t.notes });
       } catch { /* ignore a bad task from an agent */ }
     }
+    if (checklist.length) this._recordTaskChecklist(current, checklist);
+  }
+  _recordTaskChecklist(task, steps) {
+    if (!task || !steps.length) return false;
+    try { this.tasks.recordChecklist(task.id, steps); }
+    catch (e) { if (e.status === 404 || e.status === 409) return false; throw e; }
+    this.emit('event', { type: 'task', taskId: task.id });
+    return true;
   }
   // Every task has an agent. Without a choice it is the CEO, who can hand it to a specialist.
   _ceo() { return Object.values(this.agents).find((a) => a.kind === 'general'); }
@@ -2265,6 +2281,8 @@ export class Engine extends EventEmitter {
     }
   }
   async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal, draftPlan = false) {
+    const createSeparate = !from && BOARD_TASK_REQUEST.test(userText);
+    const requestedPlan = !from && PROJECT_PLAN_REQUEST.test(userText);
     this.stopped.delete(agent.id);
     this._msg(agent, { role: 'user', text: userText, from: from ? { id: from.id, name: from.name } : null, ...(images?.length ? { images } : {}), ...(via ? { via } : {}) });
     // A message from a teammate (not the parent handing over a task) is labelled so the agent knows who is asking.
@@ -2290,13 +2308,21 @@ export class Engine extends EventEmitter {
         if (this.memoryEnabled) for (const n of mem.notes) this.memory.add({ kind: 'note', text: this._redact(n.text), who: agent.name, agent: n.scope === 'agent' ? this._mkey(agent) : null, project: n.scope === 'project' ? this._room(agent) : null });
         final = clean || final;
         if (status) this.turnStatus.set(agent.id, status);
-        if (status?.job || tasks.length || sends.length || assigns.length || spawns.length || hires.length || plans.length) this._materialize(agent);
+        if (status?.job || (!createSeparate && tasks.length) || sends.length || assigns.length || spawns.length || hires.length || plans.length) this._materialize(agent);
         if (clean) this._msg(agent, { role: 'agent', text: clean, ...(status ? { status } : {}) });
-        if (tasks.length) this._agentTasks(agent, tasks);
+        if (tasks.length) this._agentTasks(agent, tasks, { createSeparate });
         if (infra.length) this._infra(agent, infra);
         for (const rb of runbooks) { try { const r = this.runbooks.propose(agent.name, this._pname(agent), rb); this._msg(agent, { role: 'system', text: `Saved the runbook "${r.title}" as a draft for you to review (Runbooks page).` }); } catch (e) { this._msg(agent, { role: 'system', text: `Runbook not saved: ${e.message}`, error: true }); } }
         const planNotes = [];
-        if (plans.length) await this._plan(agent, plans.at(-1), planNotes);
+        if (plans.length) {
+          const proposed = plans.at(-1);
+          if (requestedPlan) await this._plan(agent, proposed, planNotes);
+          else {
+            const task = this.tasks.all[this.curTask.get(agent.id)];
+            const steps = proposed.phases.flatMap((phase) => phase.steps.map((title) => ({ title })));
+            if (this._recordTaskChecklist(task, steps)) planNotes.push(`The steps are on the checklist for ${task.code}. Continue on this task and use apiary-task with the same step titles to record progress.`);
+          }
+        }
         if (progress.length) this._progress(agent, progress, planNotes);
         if ((!spawns.length && !sends.length && !assigns.length && !hires.length && !secrets.length && !newSecrets.length && !errors.length && !plans.length) || round === this.limits.maxRounds) break;
 

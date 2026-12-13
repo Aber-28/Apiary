@@ -1,6 +1,6 @@
 import { maintenancePanel } from './maintenance.js';
 import { vmRequestPage } from './proxmox-vm.js';
-import { taskState, GROUPS, GROUP_LABEL, MOVE } from './state.js';
+import { boardTasks, taskState, GROUPS, GROUP_LABEL, MOVE } from './state.js';
 import { managedTaskPanel } from './managed-task.js';
 import { infraMap as buildInfraMap } from './map.js';
 import { quickFor, questionFor } from './needs.js';
@@ -851,7 +851,7 @@ function pageProject(leadId, general = false) {
   if (general && !S.orgDone) el.tabs.style.display = 'none';
   // The right-hand side of every chat: the team, and the tasks this chat is about, so the conversation can take the middle.
   let sideTasks = [];
-  const loadSide = () => api('/api/tasks').then(({ tasks }) => { sideTasks = tasks.filter((t) => (general ? !t.project : t.project === leadId) && t.status !== 'done').slice(0, 10); drawTeam(); }).catch(() => {});
+  const loadSide = () => api('/api/tasks').then(({ tasks }) => { sideTasks = boardTasks(tasks).filter((t) => (general ? !t.project : t.project === leadId) && t.status !== 'done').slice(0, 10); drawTeam(); }).catch(() => {});
   const drawTeam = () => {
     const hasTeam = !(general && !kidsOf(leadId).length);
     if (!hasTeam && !sideTasks.length) { el.team.style.display = 'none'; return; }
@@ -1002,7 +1002,7 @@ function pageProject(leadId, general = false) {
   const drawTasksTab = () => {
     const a = sel(), mine = a.id !== leadId || general, box = h('div', {}, h('p', { class: 'hint' }, 'Loading tasks…'));
     api('/api/tasks').then(({ tasks }) => {
-      const list = tasks.filter((t) => (mine ? t.assignee?.id === a.id : t.project === leadId));
+      const list = (mine ? tasks : boardTasks(tasks)).filter((t) => (mine ? t.assignee?.id === a.id : t.project === leadId));
       const groups = [['blocked', 'Needs you'], ['review', 'Needs you: review'], ['inprogress', 'Working'], ['todo', 'Not started'], ['backburner', 'Not started: back burner'], ['done', 'Done']];
       const row = (t) => h('li', { class: 'tcard', style: 'list-style:none;margin:6px 0' }, h('div', { class: 'kv', style: 'gap:8px;flex-wrap:wrap' }, h('span', { class: 'chip mono' }, t.code || ''), h('a', { href: `#/task/${t.id}` }, h('b', {}, t.title)), h('span', { class: `chip s-${t.status}` }, statusWord(t.status)), !mine && t.assignee ? h('small', { class: 'hint' }, t.assignee.name) : null),
         t.status === 'blocked' ? stuckBox(t.help) : null);
@@ -2308,7 +2308,7 @@ function pageTasks() {
   crumbs('Workspace', 'Tasks');
   let tasks = [], showAllDone = false, agents = [], form = null, board = null;
   const taskOpen = (S.taskOpen ||= {}), narrow = matchMedia('(max-width:760px)');
-  const load = async () => { [tasks, agents] = [(await api('/api/tasks')).tasks, await api('/api/tasks/agents').catch(() => [])]; draw(); };
+  const load = async () => { [tasks, agents] = [boardTasks((await api('/api/tasks')).tasks), await api('/api/tasks/agents').catch(() => [])]; draw(); };
   const agentSel = (value, label, project = null, current = null) => {
     const choices = project
       ? S.agents.filter((a) => !a.retired && rootOf(a).id === project)
@@ -2566,6 +2566,12 @@ async function pageTask(id) {
         h('label', { class: 'f', style: 'margin-top:8px' }, 'Status', statusSel),
         !executionLocked && t.status === 'todo' ? automaticStartLabel(h('input', { type: 'checkbox', checked: !!t.autoStart, onchange: guard(async (e) => { await api('/api/tasks/' + t.id, 'PUT', { autoStart: e.target.checked }); await load(); }) })) : null,
         executionLocked ? h('p', {class:'hint'}, t.postgresLink?'Managed by PostgreSQL — use the execution and review panel.':'Activate this parent after its subtasks are managed.') : waitBox()),
+      t.checklist?.length ? h('section', { class: 'card', 'aria-label': 'Checklist', style: 'margin-bottom:12px' },
+        h('h2', { style: 'margin-top:0' }, 'Checklist'),
+        h('ul', {}, t.checklist.map((step) => {
+          const state = taskState(step);
+          return h('li', {}, h('span', { class: `chip st-${state.key}` }, state.label), ' ', step.title, step.notes ? h('p', { class: 'hint' }, step.notes) : null);
+        }))) : null,
       (t.subtasks?.length||eligible&&!t.postgresLink) ? h('div', { class: 'card', style: 'margin-bottom:12px' }, h('h2', { style: 'margin-top:0' }, 'Subtasks'), h('ul', {}, (t.subtasks||[]).map((k) => h('li', {}, h('a', { href: `#/task/${k.id}` }, `${k.code} ${k.title}`), ` · ${k.assignee || 'unassigned'} · ${k.status === 'done' ? 'closed' : k.status}`))), eligible&&!t.postgresLink?h('button',{class:'btn',onclick:addPlannedSubtask},'Add planned subtask'):null) : null,
       t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null];
     const wasOpen = side.querySelector('.task-more')?.open;

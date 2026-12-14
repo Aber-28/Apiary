@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.106.0-beta.16
+
+- Continue handoffs on their existing tasks. Record prerequisite checks in the assigned task's checklist and send specialist escalations to the task owner on the original task.
+- Give the CEO an explicit coordination role. Specialists handle technical work, and the CEO relays verified results and specific requests that need the owner.
+
 ## 0.106.0-beta.15
 
 - Attach files and screenshots in chat, task conversations, and task forms. Drop files onto the conversation, paste a screenshot, or use **Attach**.

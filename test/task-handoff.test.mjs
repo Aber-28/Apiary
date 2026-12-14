@@ -166,6 +166,81 @@ await check('an unfinished assigned child is flagged and an identical assignment
   assert.equal(task.status, 'blocked');
 });
 
+await check('a reworded continuation selects the existing handoff and leaves separate jobs alone', async () => {
+  const task = engine.tasks.add({ title: 'Inspect the fixture', assignee });
+  const first = engine.tasks.add({ title: 'Verify the fixture', parent: task.id, labels: ['handover'], assignee: { id: worker.id, name: worker.name }, status: 'blocked' });
+  const separate = engine.tasks.add({ title: 'A separate inspection', labels: ['handover'], assignee: { id: worker.id, name: worker.name } });
+  let assigned;
+  engine._exec = async (agent) => {
+    assigned = engine.curTask.get(agent.id);
+    return 'Verified the fixture.';
+  };
+  engine.curTask.set(lead.id, task.id);
+  try {
+    const notes = [];
+    assert.equal(await engine._assignJob(lead, { to: worker.id, task: 'Review the revised fixture', resume: separate.code }, notes), null);
+    assert.match(notes[0], /could not be resumed/);
+    const report = await engine._assignJob(lead, { to: worker.id, task: `Continue ${task.code} with the revised fixture` }, []);
+    assert.equal(report.code, first.code);
+    assert.equal(assigned, first.id);
+    assert.equal(first.status, 'done');
+    assert.deepEqual(engine.tasks.children(task).map((child) => child.id), [first.id]);
+    notes.length = 0;
+    assert.equal(await engine._assignJob(lead, { to: worker.id, task: `Resume ${task.code}` }, notes), null);
+    assert.match(notes[0], new RegExp(first.code));
+    assert.equal(engine.tasks.children(task).length, 1);
+  } finally { engine.curTask.delete(lead.id); }
+});
+
+await check('a blocked prerequisite stays on its task even when the adviser tries another handoff', async () => {
+  const adviser = await engine._makeMember(lead, { title: 'Reviewer', provider: 'mock', consult: true });
+  const parent = engine.tasks.add({ title: 'Review a sample', assignee });
+  let ran = false;
+  engine._exec = async (agent, prompt) => {
+    if (agent.id === adviser.id) {
+      if (prompt.includes('Pre-check requested by')) return 'VERDICT: CONDITIONS\nREASON: Need the sample\nPREREQUISITE: Verify the sample is available';
+      return 'I need help finding the sample.' + block('send', { to: lead.id, text: 'Find the sample' });
+    }
+    ran = true;
+    return 'Completed.';
+  };
+  engine.curTask.set(lead.id, parent.id);
+  try {
+    const report = await engine._assignJob(lead, { to: worker.id, task: 'Review the sample' }, []);
+    const [child] = engine.tasks.children(parent);
+    assert.match(report.text, /could not complete a prerequisite/);
+    assert.equal(ran, false);
+    assert.equal(child.status, 'blocked');
+    assert.equal(child.checklist[0].status, 'blocked');
+    assert.match(child.checklist[0].notes, /Verify the sample is available/);
+    assert.equal(engine.tasks.children(child).length, 0);
+    assert.equal(engine.tasks.children(parent).length, 1);
+  } finally {
+    engine.curTask.delete(lead.id);
+    adviser.consult = false;
+  }
+});
+
+await check('a specialist reports a blocker to the CEO on the parent task', async () => {
+  lead.org = { name: lead.name };
+  const parent = engine.tasks.add({ title: 'Coordinate the sample inspection', assignee });
+  const child = engine.tasks.add({ title: 'Inspect the sample', parent: parent.id, labels: ['handover'], assignee: { id: worker.id, name: worker.name } });
+  const before = engine.tasks.list.length;
+  let received;
+  engine._exec = async (agent, prompt) => {
+    if (agent.id === lead.id) { received = engine.curTask.get(agent.id); return 'The specialist needs access to the sample.'; }
+    return prompt.includes('Notes from Apiary') ? 'Waiting for access.' + block('status', { state: 'blocked' })
+      : 'The sample requires access.' + block('send', { to: lead.id, text: 'I need access to the sample' });
+  };
+  await engine.send(worker.id, 'Inspect the sample', null, { taskId: child.id });
+  await until(() => received && !engine.busy().total);
+  assert.equal(received, parent.id);
+  assert.equal(engine.tasks.list.length, before);
+  assert.match(engine._system(lead), /Delegate technical diagnosis, commands and changes/);
+  assert.doesNotMatch(engine._system(worker), /You are the CEO of this person's organisation/);
+  delete lead.org;
+});
+
 await check('a saved idle chat task is recovered for review when Apiary starts', () => {
   const task = engine.tasks.add({ title: 'Old handoff', source: 'chat', status: 'inprogress', assignee });
   store.flush();

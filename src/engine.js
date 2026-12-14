@@ -34,6 +34,7 @@ import { Telegram } from './telegram.js';
 import { Templates } from './templates.js';
 import { Reports } from './report.js';
 import { Runbooks } from './runbooks.js';
+import { LearnedSkills, asksToShareSkill, hideSkillBlocks, parseLearnedSkills } from './learned-skills.js';
 import { Policy } from './policy.js';
 import { parseCommand, isDangerous, levelAllows, TRUST_LEVELS } from './command-rules.js';
 import { Backups } from './backup.js';
@@ -142,6 +143,7 @@ export class Engine extends EventEmitter {
     this.templates = new Templates(this);
     this.reports = new Reports(this);
     this.runbooks = new Runbooks(this);
+    this.learnedSkills = new LearnedSkills(this);
     this.policy = new Policy(this);
     this.vault = new Vault(path.join(path.dirname(store.file), 'vault.json'), process.env.APIARY_KEYFILE || path.join(os.homedir(), '.config', 'apiary', 'vault.key'));
     this.usage = new Usage(store);
@@ -436,6 +438,12 @@ export class Engine extends EventEmitter {
   _mkey(a) { const p = this._persona(a); return p.memKey || slug(p.name); }
   _pname(a) { const r = this.rootOf(a); return r.kind === 'general' ? '' : r.name; }
   _pkey(a) { const r = this.rootOf(a); return r.git?.repo || r.cwd || r.id; }
+  _skillProject(agent) {
+    const task = this.tasks.all[this.curTask.get(agent.id)];
+    if (task) return task.project || null;
+    const root = this.rootOf(agent);
+    return this.projectFor.get(agent.id) || (this._isProject(root) ? root.id : null);
+  }
   // The room an agent is working in: the general chat, one project, or one standalone task. Each room has its own memory.
   _room(a) {
     const r = this.rootOf(a); if (r.kind !== 'general') return this._pkey(a);
@@ -1250,7 +1258,7 @@ export class Engine extends EventEmitter {
     }
     if (agent.kind === 'general' || agent.org || !agent.parentId || agent.member) {
       const rb = this.runbooks.promptText();
-      s += '\nRUNBOOKS: when you solve a problem that could come back (a fix, a setup, a recovery), save the steps so they can be followed next time. Add a block ```apiary-runbook\n{"title":"Short name","problem":"When this applies","steps":["Step one","Step two"],"tags":["server"]}\n```. Never put passwords, keys or tokens in a runbook; say which secret to use by name. It is saved as a draft that the human must read and approve before it is trusted.\n' +
+      s += '\nRUNBOOKS: draft a runbook when the human asks you to document a procedure. Add a block ```apiary-runbook\n{"title":"Short name","problem":"When this applies","steps":["Step one","Step two"],"tags":["server"]}\n```. Never put passwords, keys or tokens in a runbook; say which secret to use by name. It is saved as a draft that the human must read and approve before it is trusted.\n' +
         (rb ? 'APPROVED RUNBOOKS (the human has approved these; follow them when the problem matches, and say which one you used):\n' + rb + '\n' : 'There are no approved runbooks yet.\n');
     }
     if (this._planOwner(agent) && (!agent.parentId || agent.member)) {
@@ -1444,13 +1452,24 @@ export class Engine extends EventEmitter {
     const approval = !draftPlan && agent.provider === 'claude' && agent.method !== 'api' && agent.access !== 'full' ? this.beginApprovalBridge(agent, ctl.signal) : undefined;
     try {
       const runner = providers.pick(agent);
-      const system = this._system(agent, { managedExecution }) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '') + netContext(this, prompt);   // the gateway's security log, when the work is about the network
+      const project = this._skillProject(agent);
+      const skillContext = draftPlan ? '' : this.learnedSkills.context(agent.id, project, task ? `${task.title}\n${task.notes || ''}` : prompt);
+      const skillScope = JSON.stringify(project);
+      if (agent.learnedSessionScope !== undefined && (!this.memoryEnabled || agent.learnedSessionScope !== skillScope)) {
+        agent.sessionId = null;
+        agent.history = [];
+        delete agent.learnedSessionScope;
+      }
+      if (skillContext || (this.memoryEnabled && asksToShareSkill(prompt))) agent.learnedSessionScope = skillScope;
+      const learn = managedExecution && task?.postgresLink && this.memoryEnabled
+        ? '\nAfter completing work, if you found a useful repeatable procedure, add one private apiary-skill block with JSON fields title, when, and steps (an array of short descriptions). Include only steps that worked, in plain language. Omit credentials, host details, executable code and commands. Apiary retains the skill only after independent verification. Keep your normal execution report separate.\n' : '';
+      const system = this._system(agent, { managedExecution }) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '') + netContext(this, prompt) + skillContext + learn;
       const res = await this._runRecovering(agent, ctl, { prompt, system, approval, runner, images: this.images.files(images), managedExecution, draftPlan });
       executionSignal?.throwIfAborted();
       this._usage(agent, res, system, prompt);
       if (res.sessionId && !res.switchedProvider) agent.sessionId = res.sessionId;
       if (agent.method === 'api') {
-        agent.history = [...(agent.history || []), { role: 'user', content: prompt }, { role: 'assistant', content: res.text }].slice(-40);
+        agent.history = [...(agent.history || []), { role: 'user', content: prompt }, { role: 'assistant', content: parseLearnedSkills(res.text).clean }].slice(-40);
       }
       return res.text;
     } catch (e) {
@@ -1496,14 +1515,27 @@ export class Engine extends EventEmitter {
       const bridge = cur.provider === agent.provider ? approval : (!draftPlan && cur.provider === 'claude' && cur.method !== 'api' && cur.access !== 'full' ? this.beginApprovalBridge(cur, rctl.signal) : undefined);
       try {
         const run = cur.provider === agent.provider ? runner : providers.pick(cur);
+        const deltas = hideSkillBlocks((text) => {
+          if (!text) return;
+          const room = this.msgRoom.get(agent.id);
+          this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text), ...(room ? { room } : {}) });
+        });
+        const logs = hideSkillBlocks((lines) => {
+          for (const line of lines.trimEnd().split('\n').filter(Boolean)) {
+            this._log(agent, line);
+            if (line.startsWith('$ ')) this._noteCommand(agent, line.slice(2));
+          }
+        });
         const res = await run.run({
           agent: cur, prompt: cur.hint ? `${prompt}\n\n${cur.hint}` : prompt, system: cur.switchedFrom && this.handoverOn ? system + this.handover.switchNote(agent.id, label(cur.switchedFrom)) : system, images, dirs: [...this.repos.dirsFor(agent), ...this._projectDirs(agent), ...(this.handoverOn ? [this.handover.dir] : []), ...new Set(images.map((file) => path.dirname(file.path)))], signal: rctl.signal, managedExecution, draftPlan, approval: bridge, connectors: draftPlan ? undefined : this._connectorsFor(agent),
           history: agent.history || [], conn: cur.method === 'api' ? this.connections.get(cur.provider) : null,
-          onText: (text) => { if (rctl.signal.aborted) return; ping(); const room = this.msgRoom.get(agent.id); this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text), ...(room ? { room } : {}) }); },
+          onText: (text) => { if (!rctl.signal.aborted) { ping(); deltas.write(text); } },
           onActivity: (text) => { if (rctl.signal.aborted) return; ping(); this.emit('event', { type: 'activity', agentId: agent.id, text }); },
-          onLog: (line) => { if (rctl.signal.aborted) return; ping(); this._log(agent, line); if (typeof line === 'string' && line.startsWith('$ ')) this._noteCommand(agent, line.slice(2)); }, env: draftPlan ? undefined : this._leaseEnv(agent),
+          onLog: (line) => { if (!rctl.signal.aborted) { ping(); logs.write(line + '\n'); } }, env: draftPlan ? undefined : this._leaseEnv(agent),
         });
         if (ctl.signal.aborted) throw abortError();
+        deltas.end();
+        logs.end();
         if (cur.provider !== agent.provider) res.switchedProvider = cur.provider;
         return res;
       } catch (e) {
@@ -2366,7 +2398,7 @@ export class Engine extends EventEmitter {
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
     const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
     this.turnStatus.delete(agent.id); this.workCmds.delete(agent.id); if (w?.lazy) this.lazyWork.set(agent.id, w);
-    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true, opts.signal, opts.draftPlan === true, opts.taskPrerequisite === true); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
+    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true, opts.signal, opts.draftPlan === true, opts.taskPrerequisite === true, managedTask ? opts : null); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
     finally {
       this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id);
@@ -2374,20 +2406,29 @@ export class Engine extends EventEmitter {
       if (w?.task && !opts.taskId && !managedTask) this._reviewIdleTask(w.task.id);
     }
   }
-  async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal, draftPlan = false, taskPrerequisite = false) {
+  async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal, draftPlan = false, taskPrerequisite = false, skillTurn = null) {
     const createSeparate = !from && BOARD_TASK_REQUEST.test(userText);
     const requestedPlan = !from && PROJECT_PLAN_REQUEST.test(userText);
+    const requestedRunbook = !from && /\b(?:write|draft|create|make|save|document|update)\b[^.!?\n]{0,80}\brunbook\b/i.test(userText);
     this.stopped.delete(agent.id);
     this._msg(agent, { role: 'user', text: userText, from: from ? { id: from.id, name: from.name } : null, ...(images?.length ? { images } : {}), ...(via ? { via } : {}) });
     // A message from a teammate (not the parent handing over a task) is labelled so the agent knows who is asking.
     let prompt = from && from.id !== agent.parentId && from.id !== 'meeting' ? `Message from teammate ${from.name}:\n\n${userText}` : userText, final = '';
     let decisionRequested = false;
+    const canShare = !from && !managedExecution && !draftPlan && !taskPrerequisite && this.memoryEnabled && asksToShareSkill(userText);
+    if (canShare) {
+      const names = this.learnedSkills.owned(agent.id, this._skillProject(agent)).map((skill) => skill.title);
+      prompt += '\n\nPrivate skill titles you own here: ' + JSON.stringify(names) +
+        '\nIf the user identifies one skill and one teammate, return an apiary-skill-share fenced block with JSON fields title and to. Ask for clarification if needed. Apiary will collect approval.';
+    }
     let lastRound = this.limits.maxRounds;
     try {
       for (let round = 0; round <= lastRound; round++) {
         const raw = await this._exec(agent, prompt, round === 0 ? images : [], managedExecution, signal, draftPlan);
         signal?.throwIfAborted();
-        const mem = parseRemember(raw);
+        const skill = parseLearnedSkills(raw);
+        if (skillTurn) skillTurn.learnedDraft = skill.draft;
+        const mem = parseRemember(skill.clean);
         const { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, taskApprovals, errors, status } = parseSpawns(mem.clean);
         if (draftPlan) {
           final = clean;
@@ -2436,9 +2477,14 @@ export class Engine extends EventEmitter {
         if (status) this.turnStatus.set(agent.id, status);
         if (status?.job || (!createSeparate && tasks.length) || sends.length || assigns.length || spawns.length || hires.length || plans.length) this._materialize(agent);
         if (clean) this._msg(agent, { role: 'agent', text: clean, ...(status ? { status } : {}) });
+        if (round === 0 && canShare && skill.share) {
+          final = await this._shareLearnedSkill(agent, skill.share, signal);
+          this._msg(agent, { role: 'system', text: final });
+          break;
+        }
         if (tasks.length && !taskPrerequisite) this._agentTasks(agent, tasks, { createSeparate });
         if (infra.length) this._infra(agent, infra);
-        for (const rb of runbooks) { try { const r = this.runbooks.propose(agent.name, this._pname(agent), rb); this._msg(agent, { role: 'system', text: `Saved the runbook "${r.title}" as a draft for you to review (Runbooks page).` }); } catch (e) { this._msg(agent, { role: 'system', text: `Runbook not saved: ${e.message}`, error: true }); } }
+        if (requestedRunbook) for (const rb of runbooks) { try { const r = this.runbooks.propose(agent.name, this._pname(agent), rb); this._msg(agent, { role: 'system', text: `Saved the runbook "${r.title}" as a draft for you to review (Runbooks page).` }); } catch (e) { this._msg(agent, { role: 'system', text: `Runbook not saved: ${e.message}`, error: true }); } }
         const planNotes = [];
         if (plans.length) {
           const proposed = plans.at(-1);
@@ -2542,6 +2588,20 @@ export class Engine extends EventEmitter {
   }
 
   // ----- @mentions: the person tags an agent in a chat to call it -----
+  async _shareLearnedSkill(agent, request, signal) {
+    const skill = this.learnedSkills.owned(agent.id, this._skillProject(agent)).find((item) => item.title === request.title);
+    if (!skill || typeof request.to !== 'string' || !request.to.trim()) return 'Choose a learned skill you own and an active teammate from your team.';
+    const { peer } = await this._findPeer(agent, request.to);
+    if (!peer || peer.retired || peer.id === agent.id || this._teamRoot(peer).id !== this._teamRoot(agent).id)
+      return 'Choose a learned skill you own and an active teammate from your team.';
+    this._setStatus(agent, 'waiting');
+    const title = `Share "${skill.title}" with ${peer.name}`;
+    const answer = await this._ask(agent, { kind: 'task-decision', title, detail: 'Allow this teammate to use this version of the procedure on matching tasks in the same scope.' }, { manual: true, signal });
+    if (answer.decision !== 'approve') return 'The learned skill was kept private.';
+    if (peer.retired || this.agents[peer.id] !== peer || this._teamRoot(peer).id !== this._teamRoot(agent).id ||
+        !this.learnedSkills.share(skill, peer.id)) return 'The skill or teammate changed. Request sharing again.';
+    return `Shared "${skill.title}" with ${peer.name}.`;
+  }
   // Who can be tagged from this chat: its own team, the CEO and the lead of every open project.
   mentionables(agentId) {
     const me = this.agents[agentId];

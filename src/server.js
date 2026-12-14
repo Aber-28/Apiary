@@ -114,6 +114,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       }
       const before=t.postgresStatus;
       engine.tasks.projectPostgres(t.id,state);
+      engine.learnedSkills.reconcile(t,state);
       if(before!==t.postgresStatus)engine.emit('event',{type:'task',taskId:t.id});
       return state;
     });
@@ -236,6 +237,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
               artifact=await realpath(contract.workspace).catch(()=>null)===contract.workspace?await verifyArtifact(contract):{accepted:false,reason:'Approved workspace identity changed'};
               evidence.push({kind:'independent-artifact',payload:{...artifact,contract}});
             }
+            engine.learnedSkills.stage(linked,ctx.id,agent,opts.learnedDraft);
             if(!await finish('succeeded',evidence))return leaseLost();
             if(artifact&&!proposals.length)await preview.dispatch('verify',{...linked.postgresLink,id:ctx.id,accepted:artifact.accepted,rationale:artifact.reason});
             const result=linked?await projectTask(linked):await preview.dispatch('status',ctx);
@@ -1348,7 +1350,7 @@ export async function main(links = []) {
   const engine = new Engine(store);
   for(const t of engine.tasks.list.filter(t=>t.postgresLink)){
     const state=await preview.dispatch('status',t.postgresLink);
-    if(state)engine.tasks.projectPostgres(t.id,state);
+    if(state){engine.tasks.projectPostgres(t.id,state);engine.learnedSkills.reconcile(t,state);}
     else if(t.postgresStatus!=='pending')throw new Error('Managed task database record missing; refusing legacy fallback');
   }
   if (!engine.available.length) console.warn('No AI connected yet. Open the web UI > Connections, or install the `claude` / `codex` CLI.');

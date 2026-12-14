@@ -4,7 +4,7 @@ A runbook is a short list of steps for a problem that was solved once, so it can
 
 ## How they are made
 
-- **By an agent.** When an agent solves something that could come back (a fix, a setup, a recovery) it saves the steps. The runbook appears as a **Draft** and the menu shows how many are waiting for your review.
+- **By an agent at your request.** Ask for a runbook when you want a procedure documented. It appears as a **Draft** for your review.
 - **By you.** Press **New runbook**, write the title, the problem it solves and one step per line. Runbooks you write are approved straight away.
 
 ## Approving
@@ -19,4 +19,4 @@ Runbooks are included in [global search](global-search.md).
 
 ## API
 
-`GET/POST /api/runbooks`, `PUT/DELETE /api/runbooks/{id}` (see the API reference). Agents save drafts with an `apiary-runbook` block containing `title`, `problem`, `steps` and `tags`.
+`GET/POST /api/runbooks`, `PUT/DELETE /api/runbooks/{id}` (see the API reference). Agents save requested drafts with an `apiary-runbook` block containing `title`, `problem`, `steps` and `tags`.

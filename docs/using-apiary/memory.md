@@ -37,3 +37,8 @@ An agent's own notes (things you told it to always remember) follow it everywher
 When an agent is asked about something that was worked on in another room, it is told only **who** worked on it and in which room. It can ask that agent directly, without needing your approval. It does not see the other room's chat or memory.
 
 The chat follows the same rule. When an agent works on a standalone task or a support ticket, the conversation is kept with that task (on its page) or in the ticket, not in the agent's own chat. The CEO's general chat only shows what you said to it there.
+## Learned skills
+
+When a PostgreSQL-managed task is independently verified, its agent can keep a short reusable procedure privately. Apiary recalls relevant procedures for that agent in the same project or organization scope. The Memory setting controls learning and recall. Tool approvals still apply.
+
+To share a skill, tell its agent in the same project chat which procedure and teammate you mean, then approve the request. Sharing applies to that version of the procedure.

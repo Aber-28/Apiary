@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.106.0-beta.17
+
+- Agents can learn private procedures from independently verified PostgreSQL tasks and recall them on related work. Share a skill with a teammate through an explicit approval.
+- Create runbooks yourself or ask an agent for a draft.
+
 ## 0.106.0-beta.16
 
 - Continue handoffs on their existing tasks. Record prerequisite checks in the assigned task's checklist and send specialist escalations to the task owner on the original task.

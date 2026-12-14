@@ -1,6 +1,6 @@
 # PostgreSQL-managed beta
 
-Apiary `0.106.0-beta.16` is available for a single-owner pilot. The CEO coordinates specialist work and relays the specific requests that need your input. Handoff follow-ups and prerequisite checks stay with the existing tasks. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
+Apiary `0.106.0-beta.17` is available for a single-owner pilot. Agents can learn private procedures from independently verified work and recall them on related tasks. Sharing a skill with a teammate takes owner approval. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
 
 ## Clean installation
 

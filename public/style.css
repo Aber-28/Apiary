@@ -831,6 +831,7 @@ kbd{display:inline-block;padding:1px 6px;border:1px solid var(--line);border-bot
 }
 @media (max-width:600px){.gsearch{flex:0 0 auto}.crumbs{flex:1 1 0}.gsearch input{padding:0!important;background-position:center!important}.gsearch input:focus{padding:0 14px!important;background-image:none!important}}
 @media (max-width:600px){.srv{display:none}.top{gap:6px}}
+@media (max-width:360px){.top{gap:4px}}
 
 /* ---- "⋯" menu ---- */
 .more-wrap{position:relative;display:inline-flex}

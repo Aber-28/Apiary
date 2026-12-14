@@ -48,6 +48,8 @@ Type your reply in the box directly under the conversation. Enter sends it, Shif
 
 On a finished task, **Reopen and send** moves the task back to **Working** before the agent picks up your follow-up. The task keeps its code and conversation history.
 
+Use **Attach** to add files to your reply. You can also drop them onto the conversation or paste a screenshot. [Attaching files and screenshots](chat-and-projects.md#attaching-files-and-screenshots)
+
 ## Dependencies (what waits for what)
 
 Open **Workspace → Dependencies** to see, on one screen, which tasks are held up and by what. Each task is a box (colour shows ready, working, waiting, blocked). An arrow goes from the task that must finish first to the task waiting for it. A task that holds up several others has a thick orange outline and says "holding up 3", and the longest chain of waiting is drawn in orange because it decides when everything is finished. Hover a task to light up everything connected to it; click it to open it. "Only blocked or waiting" hides the rest.

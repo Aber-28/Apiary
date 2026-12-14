@@ -2,15 +2,15 @@
 
 Honest numbers, so nothing surprises you. Every figure here was checked against the code for this version.
 
-## Pictures and screenshots
+## Attachments
 
 | | |
 |---|---|
 | Where they live | On the computer Apiary runs on, in its own folder (never inside your project) |
 | How long | **30 days** by default. Choose 90, 180 or 365 days, or **never delete**, under Access and safety |
-| Types | PNG, JPEG, GIF and WebP only (judged by the file contents, not its name). SVG is refused because it can carry scripts |
+| Previews | PNG, JPEG, GIF and WebP are shown inline. Other files are available as downloads |
 | Size | Up to **8 MB** each, **6** per message |
-| Privacy | Whatever is visible in a picture is sent to the AI you chose. Do not attach pictures of passwords or private data |
+| AI access | Terminal agents can open attached files. Web connections support pictures, text excerpts and model-supported PDFs |
 
 ## Handover notes
 

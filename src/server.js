@@ -575,6 +575,21 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         res.writeHead(200, { 'content-type': im.mime, 'content-length': im.buf.length, 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'", 'cache-control': 'private, max-age=86400' });
         return res.end(im.buf);
       }
+      if (url.pathname === '/api/attachments' && req.method === 'POST') return json(res, 201, engine.images.saveFile(await readBody(req, 12e6)));
+      if (req.method === 'GET' && (r = m(/^\/api\/attachments\/(file-[a-f0-9]{16})$/))) {
+        const file = engine.images.find(r[1]);
+        if (!file) return json(res, 404, { error: 'This attachment is no longer available.' });
+        const bytes = readFileSync(file.path);
+        res.writeHead(200, {
+          'content-type': 'application/octet-stream',
+          'content-disposition': `attachment; filename="${file.name.replace(/[^\w .()-]/g, '_')}"`,
+          'content-length': bytes.length,
+          'cache-control': 'no-store',
+          'content-security-policy': "default-src 'none'; sandbox",
+          'x-content-type-options': 'nosniff',
+        });
+        return res.end(bytes);
+      }
       if (url.pathname === '/api/refs' && req.method === 'GET') return json(res, 200, { refs: engine.refs(), ips: engine.infraIps() });
       if (url.pathname.startsWith('/api/preview/')) {
         if (!preview) return json(res,404,{error:'PostgreSQL preview disabled'});
@@ -1263,9 +1278,10 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
         if (req.method === 'GET') { const p = engine.messagePage(id, { before: Number(url.searchParams.get('before')) || 0, limit: Math.min(1000, Number(url.searchParams.get('limit')) || 300) }); return url.searchParams.get('page') ? json(res, 200, p) : json(res, 200, p.messages); }
         if (req.method === 'POST') {
           const b = await readBody(req);
-          if (!b.text?.trim() && !b.images?.length) throw Object.assign(new Error('Empty message'), { status: 400 });
-          if (!b.text?.trim()) b.text = 'Please look at the attached picture.';
-          return json(res, 202, { ok: true, ...engine.tag(id, b.text, engine.images.resolve(b.images), { taskId: typeof b.taskId === 'string' ? b.taskId : undefined }) });
+          const files = engine.images.resolve(b.images);
+          if (!b.text?.trim() && !files.length) throw Object.assign(new Error('Empty message'), { status: 400 });
+          const text = b.text?.trim() ? b.text : 'Please review the attachments.';
+          return json(res, 202, { ok: true, ...engine.tag(id, text, files, { taskId: typeof b.taskId === 'string' ? b.taskId : undefined }) });
         }
       }
       if ((r = m(/^\/api\/agents\/([\w-]+)\/(logs|resume|takeover|pr|diff)$/))) {

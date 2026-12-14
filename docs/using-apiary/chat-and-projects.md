@@ -30,19 +30,17 @@ Every project shows a **Responsible** agent, in the project's header and on its 
 
 The responsible agent is the one who answers for it: it can give the lead work or ask how it is going, and the lead can report back to it. Tasks work the same way, with **Responsible** on every card (see [Tasks](tasks.md)).
 
-## Attaching pictures and screenshots
+## Attaching files and screenshots
 
-You can show your agents what you mean instead of describing it.
+Click **Attach** next to the message box in Chat or a task conversation. You can also drop files onto the conversation or paste a screenshot with Ctrl+V or Cmd+V. Preview attachments before sending and use **×** to remove one. A message can consist entirely of attachments.
 
-- **In a chat:** click the paperclip next to the message box, or paste a screenshot straight into the box (Ctrl+V / Cmd+V), or drag a picture onto the chat. Small previews appear above the box; click the × on one to remove it. Then press Send.
-- **On a task:** the New task form and the Edit task dialog both have a paperclip. The pictures stay with the task, show on its card and page, and go to the agent when the task starts.
+Use **Attach** in **New task** or **Edit task** to add files to the task itself. They appear in its details and are available to the agent when it starts the task. Click a sent screenshot to enlarge it, or click a filename to download it.
 
-What happens next: the agent looks at the picture and acts on it, for example "the button overlaps the total, fix it". With Claude Code and Codex the AI opens the picture itself; with a web (API key) connection the picture is sent along with your message.
+You can attach up to six files at a time, at up to 8 MB each. PNG, JPEG, GIF, and WebP files preview in the conversation. The browser shrinks large screenshots before upload.
 
-Good to know:
-- PNG, JPEG, GIF and WebP only, up to 6 pictures per message and 8 MB each. Big screenshots are shrunk in your browser first.
-- Pictures are stored privately in Apiary's own folder (not inside your projects). By default each one is deleted 30 days after it was attached. Change this under **Settings → Security → Access and safety → Pictures and screenshots**: 30, 90, 180 or 365 days, or never delete.
-- Anything visible in a picture goes to the AI you chose, so avoid screenshots that show passwords or keys.
+Terminal agents can open attached files directly. Web connections send images, PDFs supported by the selected model, and excerpts from text files. Other binary formats are available for download.
+
+Apiary keeps attachments for 30 days by default. Change this in **Settings → Security → Access and safety → Attachments**.
 
 ## Code you can copy
 

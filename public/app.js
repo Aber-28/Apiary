@@ -3038,6 +3038,7 @@ function providerFailoverPanel(panel) {
   };
   const open = () => {
     if (!submitting) {
+      destination = queuedTarget = undefined;
       notice.textContent = '';
       content.replaceChildren(h('p', { class: 'hint', role: 'status' }, 'Checking providers…'));
     }

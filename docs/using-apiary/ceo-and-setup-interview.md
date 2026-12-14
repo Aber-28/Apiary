@@ -22,7 +22,7 @@ Each question offers suggested answers. You can **pick several**, and you can **
 
 ## The CEO leads every project
 
-From version 0.13 your CEO leads every new project and task by default. He does the work himself or hands it to the specialists he created, and the secrets you give him work in all his projects. You can pick someone else as **Responsible** for a project at any time, and projects made before this change keep whoever was responsible.
+The CEO coordinates new projects and tasks by default. The CEO assigns technical work to specialists, tracks their progress, and reports what they verified. If a specialist needs you to approve an action, grant access, or run a command they cannot run, the CEO relays that specific request on the task. You can choose someone else as **Responsible** for a project at any time.
 
 ## Naming your team after characters
 

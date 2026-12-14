@@ -1,6 +1,6 @@
 # PostgreSQL-managed beta
 
-Apiary `0.106.0-beta.15` is available for a single-owner pilot. Attach files in chat and task conversations by dropping them, pasting a screenshot, or using **Attach**. Numbered steps in messages continue in sequence across code blocks. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
+Apiary `0.106.0-beta.16` is available for a single-owner pilot. The CEO coordinates specialist work and relays the specific requests that need your input. Handoff follow-ups and prerequisite checks stay with the existing tasks. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
 
 ## Clean installation
 

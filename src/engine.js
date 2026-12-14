@@ -1224,9 +1224,9 @@ export class Engine extends EventEmitter {
     if (roster.length && !agent.parentId) {
       s += `\nYou lead the team "${this._teamRoot(agent).team?.name || 'your team'}". Its members stay on this project, remember past work and talk to each other:\n` + roster.map((m) => `- ${m.name}${m.title ? ` (${m.title})` : ''}: ${m.role}`).join('\n') +
         '\n\nDo not do the specialists\' work yourself. Decide which member is best placed and hand it over with:\n\n```apiary-assign\n{"to":"Member name","task":"Complete instructions that stand alone"}\n```\n\n' +
-        'Apiary then makes that member check with the other members first. If a teammate needs something done before the work can start, it is done first; if one blocks the work, you are told why and nothing is changed. You then get the member\'s report to summarise for the human. Hand independent jobs to different members in the same reply; otherwise one at a time. If no member fits, say so or do it yourself.\n';
+        'Apiary then makes that member check with the other members first. If a teammate needs something done before the work can start, it is tracked on the assigned task; if one blocks the work, you are told why. You then get the member\'s report to summarise for the human. Hand independent jobs to different members in the same reply; otherwise one at a time.\n';
     }
-    if (agent.org || (proj && who.kind === 'general')) s += '\nYou are the CEO of this person\'s organisation. Questions you can answer yourself; real jobs go to the right team member.\n' + (orgfiles.readCompany() ? `\nAbout the human\'s setup (written during setup; the human may edit it):\n${orgfiles.readCompany()}\n` : '');
+    if (agent.org || (proj && who.kind === 'general')) s += '\nYou are the CEO of this person\'s organisation. Coordinate the work: choose the responsible specialist, give them the task, track their progress and report their verified result. Delegate technical diagnosis, commands and changes. When the specialist is blocked, ask them first what they tried and what specific input, approval or access they need. Relay that request on the same task and name the specialist. Ask the human to run a command only when the specialist specifies it and explains why an agent cannot run it. If no specialist fits, propose an owner or ask about the missing capability. Answer ordinary questions yourself.\n' + (orgfiles.readCompany() ? `\nAbout the human\'s setup (written during setup; the human may edit it):\n${orgfiles.readCompany()}\n` : '');
     else if (agent.kind === 'general') s += '\nYou are the person\'s everyday assistant: answer questions, think things through and do quick tasks here. When something is a real piece of work with its own files and goals (a website, an app, a report series), suggest they create a project for it in Projects so it gets its own space, team and documents.\n';
     if (!agent.parentId) {
       s += '\nYou can propose permanent hires when this project needs a specialist that the team lacks. Apiary shows your proposal to the human with your reasons, writes each hire\'s profile and guardrails from its department, and adds approved people to the team (visible in the organisation chart). Propose like this:\n\n' +
@@ -1240,12 +1240,12 @@ export class Engine extends EventEmitter {
     { const ct = this.tasks.all[this.curTask.get(agent.id)];
       if (ct) {
         s += `\nCURRENT TASK: ${ct.code} "${ct.title}".\n`;
-        if (!managedExecution) s += 'Use apiary-assign, apiary-send or apiary-spawn to hand off work. A handoff is confirmed by Apiary and opens a linked subtask. Report actual handoffs with their task codes. Assignment in prose does not dispatch work.\n';
+        if (!managedExecution) s += 'Open a linked subtask with apiary-assign, apiary-send or apiary-spawn only for distinct delegated work. For a follow-up to a teammate, add "resume":"T-####" to apiary-assign or apiary-send with the code of their existing subtask. Keep status updates and requests for help on the existing task. Report actual handoffs with their task codes. Assignment in prose does not dispatch work.\n';
         if (ct.checklist?.length) s += 'Checklist for the current task:\n' + ct.checklist.slice(-20).map((step) =>
           `- ${step.title} (${STATUS_LABELS[step.status]})`).join('\n') + '\n';
         const children = this.tasks.children(ct);
         if (children.length) s += 'Linked subtasks:\n' + children.map((child) =>
-          `- ${child.code} (${child.assignee?.name || 'unassigned'}): ${child.status === 'inprogress' ? (this._hasTaskRun(child) ? 'queued or running' : 'no active run') : STATUS_LABELS[child.status]}`).join('\n') + '\n';
+          `- ${child.code} "${child.title}" (${child.assignee?.name || 'unassigned'}): ${child.status === 'inprogress' ? (this._hasTaskRun(child) ? 'queued or running' : 'no active run') : STATUS_LABELS[child.status]}`).join('\n') + '\n';
       }
     }
     if (agent.kind === 'general' || agent.org || !agent.parentId || agent.member) {
@@ -2310,7 +2310,7 @@ export class Engine extends EventEmitter {
       if (t.status === 'done') throw httpErr(409, 'This task was closed before the agent could start.');
       this.curTask.set(agent.id, t.id); opts.onTask?.(t);
       if (t.status === 'todo' || t.status === 'blocked') this.tasks.update(t.id, { status: 'inprogress' }, opts.evidenceRetry ? 'Apiary' : 'you');   // a follow-up carries the same task on; it never opens another
-      return { task: t, own: !!(opts.evidenceRetry || opts.automaticTask), startedAt: Date.now() };
+      return { task: t, own: !!(opts.evidenceRetry || opts.automaticTask || opts.continueHandoff), startedAt: Date.now() };
     }
     if (opts.noTask || (from && from.id === 'meeting')) return null;
     const sender = from && this.agents[from.id] ? this.agents[from.id] : null, root = this.rootOf(agent);
@@ -2366,7 +2366,7 @@ export class Engine extends EventEmitter {
     const room = opts.room || this._roomOfTask(w?.task) || (from && this.msgRoom.get(from.id)) || null;
     const prevRoom = this.msgRoom.get(agent.id); if (room) this.msgRoom.set(agent.id, room); else this.msgRoom.delete(agent.id);
     this.turnStatus.delete(agent.id); this.workCmds.delete(agent.id); if (w?.lazy) this.lazyWork.set(agent.id, w);
-    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true, opts.signal, opts.draftPlan === true); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
+    try { const r = await this._converseRun(agent, userText, from, opts.images, opts.via, opts.managedExecution === true, opts.signal, opts.draftPlan === true, opts.taskPrerequisite === true); opts.status = this.turnStatus.get(agent.id) || null; this._closeWork(w, agent, true, null, r); return r; }
     catch (e) { this._closeWork(w, agent, false, e); throw e; }
     finally {
       this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id);
@@ -2374,7 +2374,7 @@ export class Engine extends EventEmitter {
       if (w?.task && !opts.taskId && !managedTask) this._reviewIdleTask(w.task.id);
     }
   }
-  async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal, draftPlan = false) {
+  async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal, draftPlan = false, taskPrerequisite = false) {
     const createSeparate = !from && BOARD_TASK_REQUEST.test(userText);
     const requestedPlan = !from && PROJECT_PLAN_REQUEST.test(userText);
     this.stopped.delete(agent.id);
@@ -2401,6 +2401,11 @@ export class Engine extends EventEmitter {
         // approved task graph. Subtasks are declared and activated separately.
         if(managedExecution&&(spawns.length||sends.length||assigns.length||hires.length||retires.length||tasks.length||plans.length||progress.length))
           throw httpErr(409,'Managed execution cannot dispatch legacy work or change the task graph. Declare and activate subtasks separately.');
+        if (taskPrerequisite && (spawns.length || sends.length || assigns.length || hires.length || plans.length || progress.length)) {
+          final = ['FAILED: This prerequisite needs a separate action.', clean].filter(Boolean).join('\n\n');
+          this._msg(agent, { role: 'agent', text: final });
+          break;
+        }
         if (taskApprovals.length) {
           const task = this.tasks.all[this.curTask.get(agent.id)];
           if (managedExecution || !task || task.status === 'done' || decisionRequested || taskApprovals.length !== 1) {
@@ -2431,7 +2436,7 @@ export class Engine extends EventEmitter {
         if (status) this.turnStatus.set(agent.id, status);
         if (status?.job || (!createSeparate && tasks.length) || sends.length || assigns.length || spawns.length || hires.length || plans.length) this._materialize(agent);
         if (clean) this._msg(agent, { role: 'agent', text: clean, ...(status ? { status } : {}) });
-        if (tasks.length) this._agentTasks(agent, tasks, { createSeparate });
+        if (tasks.length && !taskPrerequisite) this._agentTasks(agent, tasks, { createSeparate });
         if (infra.length) this._infra(agent, infra);
         for (const rb of runbooks) { try { const r = this.runbooks.propose(agent.name, this._pname(agent), rb); this._msg(agent, { role: 'system', text: `Saved the runbook "${r.title}" as a draft for you to review (Runbooks page).` }); } catch (e) { this._msg(agent, { role: 'system', text: `Runbook not saved: ${e.message}`, error: true }); } }
         const planNotes = [];
@@ -2639,23 +2644,84 @@ export class Engine extends EventEmitter {
     if (!last || last.text !== text) this._msg(agent, { role: 'system', text });
     return text;
   }
+  _handoffDestination(agent, worker, { text, resume }, notes) {
+    const current = this.tasks.all[this.curTask.get(agent.id)];
+    const ancestors = new Set();
+    for (let task = current; task && !ancestors.has(task.id); task = this.tasks.all[task.parent]) ancestors.add(task.id);
+    const reference = /^\s*(?:(?:resume|continue|retry)\s+(?:task\s+)?(T-\d+)\b|(T-\d+)[.:]\s)/i.exec(text);
+    const code = resume || reference?.[1] || reference?.[2];
+    const related = (task) => {
+      const seen = new Set();
+      for (let t = task; t && !seen.has(t.id); t = this.tasks.all[t.parent]) {
+        if (ancestors.has(t.id)) return true;
+        seen.add(t.id);
+      }
+      return false;
+    };
+    const workerHandoff = (task) => task.assignee?.id === worker.id && task.labels?.includes('handover') &&
+      !['done', 'backburner'].includes(task.status) && !ancestors.has(task.id) && !task.postgresLink;
+    let parent = current?.id || null, prior;
+    if (code) {
+      const referenced = this.tasks.byCode(code);
+      if (referenced && workerHandoff(referenced) && related(referenced)) prior = referenced;
+      else if (!resume && referenced && ancestors.has(referenced.id)) {
+        parent = referenced.id;
+        const children = this.tasks.children(referenced);
+        const matches = children.filter(workerHandoff);
+        if (matches.length > 1) {
+          notes.push(`More than one open handoff for ${worker.name} under ${referenced.code}. Use its exact subtask code: ${matches.map((t) => t.code).join(', ')}.`);
+          return null;
+        }
+        prior = matches[0];
+        if (!prior) {
+          const previous = children.find((t) => t.assignee?.id === worker.id && t.labels?.includes('handover'));
+          if (previous) { notes.push(`${worker.name}'s previous handoff was ${previous.code}. Review it before starting more work.`); return null; }
+        }
+      } else {
+        notes.push(`Use the code of an open handoff to ${worker.name} from this task's conversation (${code} could not be resumed).`);
+        return null;
+      }
+    } else if (current) {
+      const detail = clean4000(this._redact(text));
+      prior = this.tasks.children(current).find((t) => workerHandoff(t) && t.notes === detail);
+    }
+    if (prior) {
+      if (this._hasTaskRun(prior)) { notes.push(`${prior.code} is already queued or running for ${worker.name}.`); return null; }
+      if (prior.reason === NO_ACTIVE_TASK_RUN) { notes.push(`${prior.code} needs human review. Ask what finished before trying it again.`); return null; }
+      if (this.tasks.waitsFor(prior).some((id) => this.tasks.all[id]?.status !== 'done')) {
+        notes.push(`${prior.code} is waiting on unfinished work. Resolve the blocker on that task before continuing.`);
+        return null;
+      }
+    }
+    return { parent, prior };
+  }
   async _peerJob(agent, m, notes) {
     const root = this.rootOf(agent).id;
     if (!this._peerAllowed(root)) { notes.push(`Message to "${m.to}" not sent. ${this._peerLimitNote(agent)}`); return null; }
     const { peer, error } = await this._findPeer(agent, m.to);
     if (error) { notes.push(error); return null; }
     if (peer.id === agent.id) { notes.push('You cannot message yourself.'); return null; }
+    // Escalations to the task owner belong to the existing task, even when the owner is waiting for this specialist.
+    const current = this.tasks.all[this.curTask.get(agent.id)];
+    let ownerTask = this.tasks.all[current?.parent];
+    while (ownerTask && ownerTask.assignee?.id !== peer.id) ownerTask = this.tasks.all[ownerTask.parent];
+    if (ownerTask?.status === 'done' || ownerTask?.postgresLink || (m.resume && ownerTask?.code !== m.resume.trim().toUpperCase())) ownerTask = null;
+    const destination = ownerTask ? {} : this._handoffDestination(agent, peer, m, notes);
+    if (!destination) return null;
     const proj = this._isProject(this.rootOf(agent)) && this.rootOf(peer).id !== this.rootOf(agent).id ? this.rootOf(agent) : null;
     // A reply cannot start another reply: a turn that began with a teammate's reply sends without waiting for an answer.
     const asked = this.curTask.get(agent.id) || null;
-    const wait = m.wait && !this.replyTurns.has(agent.id);
+    const wait = m.wait && !ownerTask && !this.replyTurns.has(agent.id);
     const finishTaskRun = this._beginTaskRun(asked);
     let delivery;
-    try { delivery = this._onProject(peer.id, proj, () => this.send(peer.id, m.text, agent, { parent: asked })); }
+    const opts = ownerTask ? { taskId: ownerTask.id, replyTo: true }
+      : destination.prior ? { taskId: destination.prior.id, continueHandoff: true } : { parent: destination.parent };
+    try { delivery = this._onProject(peer.id, proj, () => this.send(peer.id, m.text, agent, opts)); }
     catch (e) { finishTaskRun(); notes.push(`Message to ${peer.name} could not be sent: ${e.message}`); return null; }
     this._peerCounted(root);
     this._msg(agent, { role: 'system', text: `${m.wait ? 'Asked' : 'Told'} ${peer.name}: ${m.text.slice(0, 160)}${m.text.length > 160 ? '…' : ''}`, agentId: peer.id });
-    if (m.wait && !wait) notes.push(`Sent to ${peer.name} without waiting: a reply from a teammate cannot start another reply. Ask the person if you need an answer.`);
+    if (ownerTask) notes.push(`Sent the update to ${peer.name} on ${ownerTask.code}.`);
+    else if (m.wait && !wait) notes.push(`Sent to ${peer.name} without waiting: a reply from a teammate cannot start another reply. Ask the person if you need an answer.`);
     const sent = delivery.then((text) => text || '(no reply)', (e) => `(no reply: ${e.message})`);
     if (wait) {
       notes.push(`Sent to ${peer.name}. Their reply will come to you as a new message, so carry on with other work meanwhile.`);
@@ -2664,7 +2730,7 @@ export class Engine extends EventEmitter {
         finally { finishTaskRun(); }
       }).catch(() => {});
     } else {
-      notes.push(`Message delivered to ${peer.name} (no reply awaited).`);
+      if (!ownerTask) notes.push(`Message delivered to ${peer.name} (no reply awaited).`);
       sent.then(finishTaskRun);
     }
     return null;
@@ -2841,13 +2907,9 @@ export class Engine extends EventEmitter {
     if (this._wouldDeadlock(lead.id, worker.id)) { notes.push(`Cannot assign work to ${worker.name} while they are waiting for you.`); return null; }
     // The same job given again to the same person under the same task (a retry, a repeated delivery) carries on its task.
     // A finished task is not reused: asking again after it closed is a new job.
-    const parentId = this.curTask.get(lead.id) || null, sameText = String(a.task).trim();
-    const prior = this.tasks.list.find((x) => x.parent === parentId && x.assignee?.id === worker.id && x.project === this.rootOf(lead).id && x.status !== 'done' && x.status !== 'backburner' && x.notes === clean4000(sameText) && (x.labels || []).includes('handover'));
-    if (prior && this._hasTaskRun(prior)) { notes.push(`${prior.code} is already queued or running for ${worker.name}.`); return null; }
-    if (prior?.reason === NO_ACTIVE_TASK_RUN) {
-      notes.push(`${prior.code} needs human review. Ask what finished before trying it again.`);
-      return null;
-    }
+    const destination = this._handoffDestination(lead, worker, { text: a.task, resume: a.resume }, notes);
+    if (!destination) return null;
+    const { parent: parentId, prior } = destination;
     if (worker.adopted && !this.chains.has(worker.id)) this._freshJob(worker);
     let task = prior;
     if (prior) { if (prior.status !== 'inprogress') this.tasks.update(prior.id, { status: 'inprogress' }, 'Apiary'); this.audit.add('task', { actor: lead.name, project: this._pname(lead), action: `gave ${prior.code} to ${worker.name} again`, detail: 'same job, so the same task' }); }
@@ -2885,13 +2947,21 @@ export class Engine extends EventEmitter {
       const done = [];
       for (const c of checks.filter((x) => x.prerequisites.length)) {
         const adv = c.adviser;
+        const step = `Prerequisite check by ${adv.name}`;
+        const requirements = c.prerequisites.map((p) => '- ' + p).join('\n');
+        this._recordTaskChecklist(task, [{ title: step, status: 'inprogress', notes: this._redact(requirements) }]);
         this._edge(worker.id, adv.id);
         this._msg(worker, { role: 'system', text: `Waiting for ${adv.name} to finish prerequisites first`, agentId: adv.id });
         let r;
-        try { r = await this._onProject(adv.id, projRoot, () => this.send(adv.id, `Prerequisite for ${worker.name}'s task (do this now, before ${worker.name} starts):\n${c.prerequisites.map((p) => '- ' + p).join('\n')}\n\nThe task is:\n${a.task}\n\nWhen finished, begin your reply with DONE or FAILED.`, worker, { parent: task.id })); }
+        const checkOptions = { taskId: task.id, taskPrerequisite: true };
+        try { r = await this._onProject(adv.id, projRoot, () => this.send(adv.id, `Prerequisite for ${worker.name}'s task ${task.code} (do this now, before ${worker.name} starts):\n${requirements}\n\nThe task is:\n${a.task}\n\nIf you need another person or approval, describe exactly what you need on this task. When finished, begin your reply with DONE or FAILED.`, worker, checkOptions)); }
         catch (e) { r = `FAILED: ${e.message}`; }
         finally { this.waitingOn.get(worker.id)?.delete(adv.id); }
-        if (!/^\W*DONE/i.test(r || '')) return finish(`NOT STARTED. ${adv.name} could not complete a prerequisite: ${clipText(r, 300)}\nNothing further was done. Pre-check results:\n${summary.join('\n')}`);
+        if (!/^\W*DONE\b/i.test(r || '') || ['working', 'blocked', 'needs-you'].includes(checkOptions.status?.state)) {
+          this._recordTaskChecklist(task, [{ title: step, status: 'blocked', notes: this._redact(`${requirements}\n\n${clipText(r, 500)}`) }]);
+          return finish(`NOT STARTED. ${adv.name} could not complete a prerequisite: ${clipText(r, 300)}\nNothing further was done. Pre-check results:\n${summary.join('\n')}`);
+        }
+        this._recordTaskChecklist(task, [{ title: step, status: 'done' }]);
         const note = lead.git && adv.branch ? await this._mergeChild(lead, adv, true) : '';
         done.push(`- ${adv.name}: ${clipText(r.replace(/^\W*DONE:?\s*/i, ''), 300)}${note ? ' ' + note.trim() : ''}`);
       }
@@ -3123,7 +3193,7 @@ export function parseSpawns(reply) {
     try {
       for (const s of [].concat(JSON.parse(body.trim()))) {
         if (!s || !s.to || typeof s.task !== 'string' || !s.task.trim()) { errors.push('An apiary-assign block needs "to" and "task".'); continue; }
-        assigns.push({ to: String(s.to), task: s.task });
+        assigns.push({ to: String(s.to), task: s.task, ...(s.resume ? { resume: String(s.resume) } : {}) });
       }
     } catch (err) { errors.push(`An apiary-assign block was not valid JSON (${err.message}).`); }
     return '';
@@ -3133,7 +3203,7 @@ export function parseSpawns(reply) {
       for (const s of [].concat(JSON.parse(body.trim()))) {
         const text = s && (s.text ?? s.message ?? s.task);
         if (!s || !s.to || typeof text !== 'string' || !text.trim()) { errors.push('An apiary-send block needs "to" and "text".'); continue; }
-        sends.push({ to: String(s.to), text, wait: s.wait !== false });
+        sends.push({ to: String(s.to), text, wait: s.wait !== false, ...(s.resume ? { resume: String(s.resume) } : {}) });
       }
     } catch (err) { errors.push(`An apiary-send block was not valid JSON (${err.message}).`); }
     return '';

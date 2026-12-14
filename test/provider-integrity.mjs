@@ -11,18 +11,21 @@ test('provider adapters reject partial, failed and truncated turns',async()=>{
  const oldPath=process.env.PATH;
  const oldAnthropic=process.env.APIARY_ANTHROPIC_URL;
  const oldOpenAI=process.env.APIARY_OPENAI_URL;
- let response=[];
+ let response=[],requestBody;
  const server=http.createServer((req,res)=>{
-  req.resume();
+  let body='';
+  req.setEncoding('utf8');
+  req.on('data',chunk=>{body+=chunk;});
   req.on('end',()=>{
+   requestBody=JSON.parse(body);
    res.writeHead(200,{'content-type':'text/event-stream'});
    for(const event of response)res.write('data: '+(typeof event==='string'?event:JSON.stringify(event))+'\n\n');
    res.end();
   });
  });
- const run=(provider,method='cli')=>providers.pick({provider,method}).run({
+ const run=(provider,method='cli',images=[])=>providers.pick({provider,method}).run({
   agent:{provider,method,cwd:dir,access:'safe',model:'fixture'},prompt:'Reply OK',system:'Fixture',
-  conn:{apiKey:'fixture-only',model:'fixture'},signal:AbortSignal.timeout(5000),
+  conn:{apiKey:'fixture-only',model:'fixture'},signal:AbortSignal.timeout(5000),images,
   onText:()=>{},onLog:()=>{},onActivity:()=>{}
  });
  const cli=async(name,events,exit=0)=>{
@@ -58,8 +61,15 @@ test('provider adapters reject partial, failed and truncated turns',async()=>{
   assert.equal((await run('codex')).text,'OK');
   const anthropicText={type:'content_block_delta',delta:{type:'text_delta',text:'OK'}};
   const anthropicEnd={type:'message_delta',delta:{stop_reason:'end_turn'}};
+  const notes={path:path.join(dir,'notes.txt'),name:'notes.txt',mime:'application/octet-stream'};
+  const pdf={path:path.join(dir,'sample.pdf'),name:'sample.pdf',mime:'application/octet-stream'};
+  await writeFile(notes.path,'Review the example attachment.');
+  await writeFile(pdf.path,'%PDF-1.7 fixture');
   response=[anthropicText,anthropicEnd,{type:'message_stop'}];
-  assert.equal((await run('claude','api')).text,'OK');
+  assert.equal((await run('claude','api',[notes,pdf])).text,'OK');
+  let content=requestBody.messages.at(-1).content;
+  assert.match(content[1].text,/Review the example attachment/);
+  assert.equal(content[2].source.media_type,'application/pdf');
   response=[anthropicText];
   await assert.rejects(run('claude','api'),/did not complete normally/);
   response=[anthropicText,{type:'message_delta',delta:{stop_reason:'max_tokens'}},{type:'message_stop'}];
@@ -67,7 +77,10 @@ test('provider adapters reject partial, failed and truncated turns',async()=>{
   const openaiText={choices:[{delta:{content:'OK'},finish_reason:null}]};
   const openaiEnd={choices:[{delta:{},finish_reason:'stop'}]};
   response=[openaiText,openaiEnd,'[DONE]'];
-  assert.equal((await run('codex','api')).text,'OK');
+  assert.equal((await run('codex','api',[notes,pdf])).text,'OK');
+  content=requestBody.messages.at(-1).content;
+  assert.match(content[1].text,/Review the example attachment/);
+  assert.match(content[2].file.file_data,/^data:application\/pdf;base64,/);
   response=[openaiText,openaiEnd];
   await assert.rejects(run('codex','api'),/did not complete normally/);
   response=[openaiText,{choices:[{finish_reason:'length'}]},'[DONE]'];

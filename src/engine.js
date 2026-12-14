@@ -1497,7 +1497,7 @@ export class Engine extends EventEmitter {
       try {
         const run = cur.provider === agent.provider ? runner : providers.pick(cur);
         const res = await run.run({
-          agent: cur, prompt: cur.hint ? `${prompt}\n\n${cur.hint}` : prompt, system: cur.switchedFrom && this.handoverOn ? system + this.handover.switchNote(agent.id, label(cur.switchedFrom)) : system, images, dirs: [...this.repos.dirsFor(agent), ...this._projectDirs(agent), ...(this.handoverOn ? [this.handover.dir] : []), ...(images.length ? [this.images.dir] : [])], signal: rctl.signal, managedExecution, draftPlan, approval: bridge, connectors: draftPlan ? undefined : this._connectorsFor(agent),
+          agent: cur, prompt: cur.hint ? `${prompt}\n\n${cur.hint}` : prompt, system: cur.switchedFrom && this.handoverOn ? system + this.handover.switchNote(agent.id, label(cur.switchedFrom)) : system, images, dirs: [...this.repos.dirsFor(agent), ...this._projectDirs(agent), ...(this.handoverOn ? [this.handover.dir] : []), ...new Set(images.map((file) => path.dirname(file.path)))], signal: rctl.signal, managedExecution, draftPlan, approval: bridge, connectors: draftPlan ? undefined : this._connectorsFor(agent),
           history: agent.history || [], conn: cur.method === 'api' ? this.connections.get(cur.provider) : null,
           onText: (text) => { if (rctl.signal.aborted) return; ping(); const room = this.msgRoom.get(agent.id); this.emit('event', { type: 'delta', agentId: agent.id, text: this._redact(text), ...(room ? { room } : {}) }); },
           onActivity: (text) => { if (rctl.signal.aborted) return; ping(); this.emit('event', { type: 'activity', agentId: agent.id, text }); },
@@ -2174,7 +2174,7 @@ export class Engine extends EventEmitter {
       this.emit('event', { type: 'task', taskId: t.id });
     }
     const review = needsReview ? '\n\nStart by checking the history and verifying what changed. Carry on only with work that remains. If you cannot verify prior changes, ask the human before repeating any action.' : '';
-    const prompt = `Task from the board: ${t.title}\n\nTask code: ${t.code}\n\n${t.notes || '(no more detail given)'}\n\nDo it, or hand it to the right teammate. Keep ${t.code} up to date with an apiary-task block that includes \"code\":\"${t.code}\".${review}${t.images?.length ? `\n\n(${t.images.length === 1 ? 'A picture is' : `${t.images.length} pictures are`} attached to this task.)` : ''}`;
+    const prompt = `Task from the board: ${t.title}\n\nTask code: ${t.code}\n\n${t.notes || '(no more detail given)'}\n\nDo it, or hand it to the right teammate. Keep ${t.code} up to date with an apiary-task block that includes \"code\":\"${t.code}\".${review}${t.images?.length ? `\n\n(${t.images.length === 1 ? 'An attachment is' : `${t.images.length} attachments are`} attached to this task.)` : ''}`;
     try {
       const run = this.send(who.id, prompt, null, { taskId: t.id, automaticTask: automatic, ...(t.images?.length ? { images: t.images } : {}) });
       if (automatic) run.then(() => this.emit('event', { type: 'task', taskId: t.id }), () => this.emit('event', { type: 'task', taskId: t.id }));

@@ -16,6 +16,17 @@ const browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executab
 const page = await browser.newPage({ viewport: { width: 1300, height: 900 } });
 const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
 const open = async (hash, target = page) => { await target.goto(base + '/' + hash); await target.waitForTimeout(900); await target.keyboard.press('Escape'); await target.waitForTimeout(200); };
+const dropFile = async (target, name, content) => {
+  const transfer = await page.evaluateHandle(({ name, content }) => {
+    const data = new DataTransfer();
+    data.items.add(new File([content], name, { type: 'text/plain' }));
+    return data;
+  }, { name, content });
+  try {
+    await target.dispatchEvent('dragover', { dataTransfer: transfer });
+    await target.dispatchEvent('drop', { dataTransfer: transfer });
+  } finally { await transfer.dispose(); }
+};
 const overlaps = (v) => { const out = []; for (let i = 0; i < v.length; i++) for (let j = i + 1; j < v.length; j++) { const [a, b] = [v[i], v[j]]; if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) out.push([a.n, b.n]); } return out; };
 
 try {
@@ -60,6 +71,19 @@ try {
   // support tickets: a chat, newest at the bottom, line breaks kept, code on black, one ticket opens alone
   const tk = (await call('/api/tickets', 'POST', { title: 'Smoke ticket', description: 'SHA: abc123\n\n\nExpires Sunday\nsecond line\n\n```bash\nsystemctl restart nginx\n```', run: false })).body;
   for (let i = 0; i < 12; i++) await call(`/api/tickets/${tk.id}/comment`, 'POST', { text: `Reply ${i} with enough words to wrap a little in the bubble.`, run: false });
+  const numberedReply = [
+    '1. **Check the first result.**',
+    '```bash\necho first\n```',
+    'Save the result from this step.',
+    '1. Check the second result.',
+    '```bash\necho second\n```',
+    '7. Resume the checklist at step seven.',
+    '```bash\necho seventh\n```',
+    '## A separate checklist',
+    '1. Start the new list.\n1. Check the next item.',
+    '1. Finish the new list.',
+  ].join('\n\n');
+  await call(`/api/tickets/${tk.id}/comment`, 'POST', { text: numberedReply, run: false });
   await open(`#/tickets/${tk.id}`);
   const t = await page.evaluate(() => {
     const c = document.querySelector('.tk-chat'), first = document.querySelector('.tk-msg .rich');
@@ -69,6 +93,10 @@ try {
   assert.ok(t.atBottom, 'the chat shows the newest message');
   assert.match(t.html, /<p><b>SHA:<\/b> abc123<\/p><p>Expires Sunday<br>second line<\/p>/, 'paragraphs and line breaks are kept');
   assert.equal(t.code, 'rgb(13, 17, 23)', 'code is on black'); assert.ok(t.mineRight, 'your messages are on the right, the agents\' on the left');
+  const numberedMessage = page.locator('.tk-msg .rich').filter({ hasText: 'Check the first result.' });
+  const numbering = await numberedMessage.locator('ol').evaluateAll((lists) => lists.map((list) => [list.start, list.children.length]));
+  assert.deepEqual(numbering, [[1, 1], [2, 1], [7, 1], [1, 2], [3, 1]], 'step numbers continue across code or blank lines and headings begin a new list');
+  assert.equal(await numberedMessage.getByRole('button', { name: 'Copy this code' }).count(), 3);
 
   // dashboard and devices load without errors; a tested device shows its history strip and the automatic setting
   const alpha = (await call('/api/infra')).body.items.find((x) => x.name === 'Alpha'); await call(`/api/infra/${alpha.id}/test`, 'POST', {});
@@ -127,6 +155,24 @@ try {
     assert.equal(await page.getByText(blockedCommand, { exact: true }).count(), 1);
   };
   await checkApprovals();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Attach files' }).click();
+  await (await chooser).setFiles({
+    name: 'screenshot.png', mimeType: 'image/png',
+    buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1cAAAAASUVORK5CYII=', 'base64'),
+  });
+  await page.locator('.pics.pending').getByRole('img', { name: 'screenshot.png' }).waitFor();
+  await dropFile(page.locator('.msgs'), 'chat-notes.txt', 'A plain-text attachment from chat.');
+  await page.getByRole('button', { name: 'Remove chat-notes.txt' }).waitFor();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const downloadedFile = page.locator('.msgs').getByRole('link', { name: 'chat-notes.txt', exact: true });
+  await downloadedFile.waitFor();
+  const delivered = await page.request.get(base + await downloadedFile.getAttribute('href'));
+  assert.equal(delivered.status(), 200);
+  assert.match(delivered.headers()['content-disposition'], /^attachment;.*chat-notes\.txt/);
+  assert.equal(await delivered.text(), 'A plain-text attachment from chat.');
+  await page.locator('.msgs').getByRole('img', { name: 'screenshot.png', exact: true }).waitFor();
+  await page.getByText('saw 1 file(s)', { exact: false }).waitFor();
   await open('#/task/' + task.id);
   await checkApprovals();
   await page.getByRole('button', { name: 'Show newest on top' }).click();
@@ -355,10 +401,16 @@ try {
     await open(`#/task/${followupTask.id}`);
     await page.getByRole('region', { name: 'Checklist' }).getByText('Compare the report').waitFor();
     await page.getByRole('link', { name: `${internalHandoff.code} ${internalHandoff.title}`, exact: true }).waitFor();
+    const conversation = page.getByRole('log', { name: /Conversation/ });
+    await dropFile(conversation, 'review-notes.txt', 'A file to review on this task.');
+    await page.getByRole('button', { name: 'Remove review-notes.txt' }).waitFor();
     await page.getByRole('textbox', { name: 'What to tell the agent next' }).fill('Please check the result again.');
     await page.getByRole('button', { name: 'Reopen and send', exact: true }).click();
     const approval = page.getByRole('region', { name: 'Waiting for you' });
     await approval.getByText('Approve the report review', { exact: true }).waitFor();
+    await conversation.getByRole('link', { name: 'review-notes.txt', exact: true }).waitFor();
+    const savedThread = (await call(`/api/tasks/${followupTask.id}/messages`)).body;
+    assert.ok(savedThread.some((message) => message.role === 'user' && message.images?.[0]?.name === 'review-notes.txt'));
     assert.equal(new URL(page.url()).hash, `#/task/${followupTask.id}`);
     await approval.getByRole('button', { name: 'Approve', exact: true }).click();
     await approval.waitFor({ state: 'hidden' });

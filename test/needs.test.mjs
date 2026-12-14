@@ -44,7 +44,7 @@ await check('the task conversation reads like the chat: bubbles, events as lines
   const fn = ui.slice(ui.indexOf('async function pageTask(id)'), ui.indexOf('// ---------- repositories'));
   assert.ok(fn.includes("bubble('me'") && fn.includes("bubble('them'") && fn.includes("class: 'cb-line'"), 'bubbles and event lines');
   assert.ok(fn.includes('const order = { newest: false }'), 'newest at the bottom by default');
-  assert.ok(fn.includes('msgs.push({ role: \'user\'') && fn.includes('convo.scrollTop = convo.scrollHeight'), 'your message appears at once, scrolled to the bottom');
+  assert.ok(fn.includes("const draft = { role: 'user'") && fn.includes('msgs.push(draft); forceBottom = true; drawConvo()') && fn.includes('convo.scrollTop = convo.scrollHeight'), 'your message appears at once, scrolled to the bottom');
   assert.ok(fn.includes("e.key === 'Enter' && !e.shiftKey") && fn.includes("rich(clean(m.text), '', true)"), 'Enter sends, paragraphs stay');
   assert.ok(fn.includes('is working on this…') && fn.includes('needBar('), 'live line and approvals under the conversation');
   assert.ok(!fn.includes('slice(-14)') && !srv.includes('roomMessages(room).slice(-300)'), 'no fixed cut-off of the conversation');

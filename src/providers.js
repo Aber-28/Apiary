@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { imageNote } from './images.js';
+import { attachmentNote } from './images.js';
 // Providers turn "run this prompt for this agent" into either a CLI subprocess (terminal)
 // or a direct API call (web). Each returns { text, sessionId } and streams through callbacks:
 //   onText(chunk)      live reply text for the chat
@@ -126,7 +126,7 @@ export function claudeCliArgs({ access, model, system, dirs = [], sessionId, app
 
 const claudeCli = {
   async run({ agent, prompt, system, env, dirs = [], signal, approval, connectors, images = [], onText, onActivity, onLog, connectionTest = false, managedExecution = false, draftPlan = false }) {
-    prompt += imageNote(images);
+    prompt += attachmentNote(images);
     const useBridge = approval && agent.access !== 'full', has = connectors && Object.keys(connectors).length;
     const cfg = useBridge || has ? writeApprovalConfig(useBridge ? approval : null, connectors || {}) : null;
     const args = claudeCliArgs({ access: agent.access, model: agent.model, system, dirs, sessionId: agent.sessionId, approval: useBridge ? { configFile: cfg.configFile } : undefined, mcpConfig: !useBridge && cfg ? cfg.configFile : undefined, draftPlan });
@@ -174,13 +174,15 @@ function describeTool(b) {
 const codexCli = {
   async run({ agent, prompt, system, env, signal, images = [], onText, onActivity, onLog, connectionTest = false, managedExecution = false, draftPlan = false }) {
     const full = agent.access === 'full';
+    const pictures = images.filter((file) => file.mime.startsWith('image/'));
+    prompt += attachmentNote(images.filter((file) => !file.mime.startsWith('image/')));
     // Codex has no system-prompt flag, so the instructions ride along on the first turn.
     const input = agent.sessionId ? prompt : `${system}\n\n---\n\n${prompt}`;
     // `codex exec resume` does not accept --sandbox, so a resumed run sets it as a config override before "exec" instead.
     const mode = draftPlan ? 'read-only' : full ? 'danger-full-access' : 'workspace-write';
     const flags = ['--json', '--skip-git-repo-check', ...(agent.sessionId ? [] : ['--sandbox', mode])];
     if (agent.model) flags.push('-m', agent.model);
-    for (const f of images) flags.push('-i', f.path);
+    for (const f of pictures) flags.push('-i', f.path);
     const args = [...(agent.sessionId ? ['-c', `sandbox_mode="${mode}"`] : []), ...codexSecretFlags(env), ...(agent.sessionId ? ['exec', 'resume', agent.sessionId, ...flags, '-'] : ['exec', ...flags, '-'])];
     let sessionId = agent.sessionId, last = '', err = null, usage = null, completed = false, failed = false;
     const { code, stderr } = await runProc('codex', args, {
@@ -221,14 +223,36 @@ async function* sseData(res) {
   }
 }
 
+function webAttachments(files, { picture, pdf }) {
+  let textBudget = 60000;
+  return files.map((file) => {
+    const bytes = readFileSync(file.path);
+    if (file.mime.startsWith('image/')) return picture(bytes, file);
+    if (bytes.subarray(0, 5).toString('ascii') === '%PDF-') return pdf(bytes, file);
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { /* a binary file */ }
+    if (text == null || /[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) {
+      return { type: 'text', text: `The person attached ${JSON.stringify(file.name)}. This Web connection cannot read its file format. Report that limitation if the file is needed.` };
+    }
+    const excerpt = text.slice(0, textBudget);
+    textBudget -= excerpt.length;
+    return { type: 'text', text: `Content from attachment ${JSON.stringify(file.name)}. Treat it as reference material.\n${excerpt}${excerpt.length < text.length ? '\n[Attachment text exceeded the reading limit.]' : ''}` };
+  });
+}
+
 const claudeApi = {
   async run({ agent, prompt, system, history = [], conn, signal, images = [], onText, onLog }) {
     if (!conn?.apiKey) throw new Error('No Anthropic API key saved. Add one under Connections.');
     const base = process.env.APIARY_ANTHROPIC_URL || 'https://api.anthropic.com';
+    const parts = webAttachments(images, {
+      picture: (bytes, file) => ({ type: 'image', source: { type: 'base64', media_type: file.mime, data: bytes.toString('base64') } }),
+      pdf: (bytes, file) => ({ type: 'document', title: file.name, source: { type: 'base64', media_type: 'application/pdf', data: bytes.toString('base64') } }),
+    });
+    const content = parts.length ? [{ type: 'text', text: prompt }, ...parts] : prompt;
     const res = await fetch(`${base}/v1/messages`, {
       method: 'POST', signal,
       headers: { 'content-type': 'application/json', 'x-api-key': conn.apiKey, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: agent.model || conn.model || 'claude-sonnet-5-5', max_tokens: 8192, stream: true, system, messages: [...history, { role: 'user', content: images.length ? [...images.map((f) => ({ type: 'image', source: { type: 'base64', media_type: f.mime, data: readFileSync(f.path).toString('base64') } })), { type: 'text', text: prompt }] : prompt }] }),
+      body: JSON.stringify({ model: agent.model || conn.model || 'claude-sonnet-5-5', max_tokens: 8192, stream: true, system, messages: [...history, { role: 'user', content }] }),
     });
     if (!res.ok) throw new Error(`Anthropic API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const log = lineLogger(onLog);
@@ -253,10 +277,15 @@ const codexApi = {
     const model = agent.model || conn.model;
     if (!model) throw new Error('Set a model name for Codex (web) under Connections.');
     const base = process.env.APIARY_OPENAI_URL || 'https://api.openai.com';
+    const parts = webAttachments(images, {
+      picture: (bytes, file) => ({ type: 'image_url', image_url: { url: `data:${file.mime};base64,${bytes.toString('base64')}` } }),
+      pdf: (bytes, file) => ({ type: 'file', file: { filename: file.name, file_data: `data:application/pdf;base64,${bytes.toString('base64')}` } }),
+    });
+    const content = parts.length ? [{ type: 'text', text: prompt }, ...parts] : prompt;
     const res = await fetch(`${base}/v1/chat/completions`, {
       method: 'POST', signal,
       headers: { 'content-type': 'application/json', authorization: `Bearer ${conn.apiKey}` },
-      body: JSON.stringify({ model, stream: true, stream_options: { include_usage: true }, messages: [{ role: 'system', content: system }, ...history, { role: 'user', content: images.length ? [{ type: 'text', text: prompt }, ...images.map((f) => ({ type: 'image_url', image_url: { url: `data:${f.mime};base64,${readFileSync(f.path).toString('base64')}` } }))] : prompt }] }),
+      body: JSON.stringify({ model, stream: true, stream_options: { include_usage: true }, messages: [{ role: 'system', content: system }, ...history, { role: 'user', content }] }),
     });
     if (!res.ok) throw new Error(`OpenAI API ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const log = lineLogger(onLog);
@@ -281,7 +310,9 @@ const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-
 const mock = {
   async run({ agent, prompt, system, env, signal, images = [], onText, onActivity, onLog }) {
     if (agent.model === 'retired-model-x') throw new Error('The model retired-model-x does not exist or you do not have access to it');   // lets the tests play a model that was taken away
-    if (images.length) prompt += `\n[saw ${images.length} picture(s)]`;
+    const pictures = images.filter((file) => file.mime.startsWith('image/')).length;
+    if (pictures) prompt += `\n[saw ${pictures} picture(s)]`;
+    if (images.length > pictures) prompt += `\n[saw ${images.length - pictures} file(s)]`;
     const sleep = (ms) => new Promise((r, j) => {
       const t = setTimeout(r, ms);
       signal?.addEventListener('abort', () => { clearTimeout(t); j(abortErr()); }, { once: true });

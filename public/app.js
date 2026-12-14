@@ -13,7 +13,7 @@ const hireDrafts = new Map();
 const $ = (s) => document.querySelector(s);
 const view = $('#view');
 let page = null; // { update?() } for the current route
-let ACTIVE_ATTACH = null; // the picture attacher of the page on screen: a paste anywhere on the page goes to it
+let ACTIVE_ATTACH = null; // Files pasted outside the composer go to the visible attach control.
 
 const ICON = {
   home: 'M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
@@ -1090,14 +1090,15 @@ function pageProject(leadId, general = false) {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
     } });
     const send = guard(async () => {
+      if (att.uploading()) throw new Error('Wait for your attachments to finish uploading.');
       const text = input.value.trim(), images = att.items(); if (!text && !images.length) return;
       forceBottom = true; setTimeout(() => { forceBottom = false; }, 4000);
       const r = await api(`/api/agents/${sel().id}/messages`, 'POST', { text, images });
-      input.value = ''; att.clear(); closePop(); drawMsgs();
+      input.value = ''; att.clear(images); closePop(); drawMsgs();
       if (r.tagged?.length) toast(`Sent to ${r.tagged.join(' and ')}. The answer will appear here.`);
     });
     const composer = h('div', { class: 'composer' }, att.strip, pop, att.btn, att.file, input, h('button', { class: 'btn primary big', onclick: send }, 'Send'));
-    att.dropOn(el.body); att.dropOn(composer); ACTIVE_ATTACH = att;
+    att.dropOn(msgsEl); att.dropOn(composer); ACTIVE_ATTACH = att;
     el.body.replaceChildren(msgsEl, liveEl, needEl, composer);
     drawMsgs();
   };
@@ -1978,15 +1979,43 @@ function rich(text, cls = '', keep = false) {   // keep: the writer's own line b
   if (!src) return null;
   const root = h('div', { class: ('rich ' + cls).trim() });
   const para = (t) => { for (const x of (keep ? t.trim() : unwall(t.trim())).split(/\n{2,}/)) if (x.trim()) root.append(h('p', {}, ...(keep ? x.trim().split('\n').flatMap((ln, k) => [...(k ? [h('br')] : []), ...richInline(ln.trim())]) : richInline(x.trim())))); };
-  const list = (tag, items) => root.append(h(tag, {}, items.map((x) => h('li', {}, ...richInline(x.trim())))));
+  const list = (tag, items, props = {}) => root.append(h(tag, props, items.map((x) => h('li', {}, ...richInline(x.trim())))));
+  const bulletMarker = /^\s*[-*•]\s+/;
+  const orderedMarker = /^\s*(\d+)[.)]\s+/;
+  const heading = /^\s*#{1,4}\s+/;
+  let nextNumber = 1, continuingAfterCode = false;
   const blockOf = (blk) => {
     const lines = blk.split('\n').filter((l) => l.trim());
     let i = 0;
     while (i < lines.length) {
       const ln = lines[i];
-      if (/^\s*[-*•]\s+/.test(ln)) { const it = []; while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i])) it.push(lines[i++].replace(/^\s*[-*•]\s+/, '')); list('ul', it); continue; }
-      if (/^\s*\d+[.)]\s+/.test(ln)) { const it = []; while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) it.push(lines[i++].replace(/^\s*\d+[.)]\s+/, '')); list('ol', it); continue; }
-      if (/^#{1,4}\s+/.test(ln)) { root.append(h('h4', {}, ...richInline(ln.replace(/^#{1,4}\s+/, '')))); i++; continue; }
+      if (bulletMarker.test(ln)) {
+        const items = [];
+        while (i < lines.length && bulletMarker.test(lines[i])) items.push(lines[i++].replace(bulletMarker, ''));
+        list('ul', items);
+        nextNumber = 1;
+        continuingAfterCode = false;
+        continue;
+      }
+      const marker = orderedMarker.exec(ln);
+      if (marker) {
+        const first = Number(marker[1]);
+        const start = first === 1 ? nextNumber : first;
+        const items = [];
+        while (i < lines.length && orderedMarker.test(lines[i])) items.push(lines[i++].replace(orderedMarker, ''));
+        list('ol', items, start === 1 ? {} : { start });
+        nextNumber = start + items.length;
+        continuingAfterCode = false;
+        continue;
+      }
+      if (heading.test(ln)) {
+        root.append(h('h4', {}, ...richInline(ln.replace(heading, ''))));
+        nextNumber = 1;
+        continuingAfterCode = false;
+        i++;
+        continue;
+      }
+      if (!continuingAfterCode) nextNumber = 1;
       const buf = []; while (i < lines.length && !/^\s*([-*•]|\d+[.)]|#{1,4})\s+/.test(lines[i])) buf.push(lines[i++]);
       const t = buf.join(keep ? '\n' : ' ');
       const u = keep ? t : unwall(t);
@@ -1997,6 +2026,8 @@ function rich(text, cls = '', keep = false) {   // keep: the writer's own line b
   for (const m of src.matchAll(/```[ \t]*([\w+#.-]*)[ \t]*\n([\s\S]*?)(?:\n?```|$)/g)) {
     for (const blk of src.slice(last, m.index).split(/\n{2,}/)) blockOf(blk);
     root.append(codeBlock(m[2], m[1])); last = m.index + m[0].length;
+    // Code and its explanatory prose can sit between steps in the same list.
+    continuingAfterCode = nextNumber !== 1;
   }
   for (const blk of src.slice(last).split(/\n{2,}/)) blockOf(blk);
   return root;
@@ -2046,52 +2077,96 @@ function reportBubbles(text, time) {
   return out.length ? out : [bubble('them', 'Report', '#64748b', time, linkify(str))];
 }
 
-// ---------- pictures and screenshots ----------
+// ---------- attachments ----------
+const MAX_ATTACHMENTS = 6;
+const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
+const inlineImage = /^image\/(png|jpeg|gif|webp)$/;
+const readAttachment = (blob) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(new Error('Could not read that file.'));
+  reader.readAsDataURL(blob);
+});
 // Big pictures (phone screenshots especially) are shrunk in the browser first: smaller to send and cheaper for the AI to read.
 async function shrinkImage(file) {
-  if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error('Only PNG, JPEG, GIF and WebP pictures can be attached.');
-  const readAs = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('Could not read that picture')); r.readAsDataURL(blob); });
-  if (file.type === 'image/gif' || file.size < 1.2 * 1024 * 1024) { if (file.size > 8 * 1024 * 1024) throw new Error('That picture is too large (limit 8 MB).'); return readAs(file); }
+  if (file.type === 'image/gif' || file.size < 1.2 * 1024 * 1024) return file;
   try {
     const bmp = await createImageBitmap(file), k = Math.min(1, 1800 / Math.max(bmp.width, bmp.height));
     const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bmp, 0, 0, c.width, c.height);
-    const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.86));
-    return readAs(blob || file);
-  } catch { if (file.size > 8 * 1024 * 1024) throw new Error('That picture is too large (limit 8 MB).'); return readAs(file); }
+    bmp.close();
+    return await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.86)) || file;
+  } catch { return file; }
 }
-const MAX_PICS = 6;
 document.addEventListener('paste', (e) => {
-  if (!ACTIVE_ATTACH || e.defaultPrevented) return;
-  const fs = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
-  if (fs.length) { e.preventDefault(); ACTIVE_ATTACH.add(fs); }
+  if (!e.defaultPrevented) ACTIVE_ATTACH?.onPaste(e);
 });
-// A picture dropped anywhere else on the window must not make the browser open it and leave Apiary.
+// Keep dropped files from navigating the browser away from Apiary.
 for (const ev of ['dragover', 'drop']) window.addEventListener(ev, (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
 const picUrl = (id) => `/api/images/${encodeURIComponent(id)}`;
-// A row of small pictures that are in a message or task. Click to open full size.
-const picStrip = (list) => list?.length ? h('div', { class: 'pics' }, list.map((im) => h('a', { href: picUrl(im.id), target: '_blank', rel: 'noopener', title: im.name }, h('img', { class: 'pic', src: picUrl(im.id), alt: im.name || 'Attached picture', loading: 'lazy' })))) : null;
-// The attach control: a button, paste, and drag-and-drop. items() are the pictures ready to send.
+const attachmentPreview = ({ id, name }, sent = false) => {
+  if (id.startsWith('file-')) {
+    const label = name || 'Attached file';
+    const props = { class: 'file-attachment', title: label };
+    return sent
+      ? h('a', { ...props, href: `/api/attachments/${encodeURIComponent(id)}`, download: label }, label)
+      : h('span', props, label);
+  }
+  const pic = h('img', { class: 'pic', src: picUrl(id), alt: name || 'Attached picture', loading: 'lazy' });
+  return sent ? h('a', { href: picUrl(id), target: '_blank', rel: 'noopener', title: name }, pic) : pic;
+};
+const picStrip = (list) => list?.length ? h('div', { class: 'pics' }, list.map((item) => attachmentPreview(item, true))) : null;
+
 function attacher(initial = []) {
-  let items = [...initial]; const strip = h('div', { class: 'pics pending', hidden: !items.length });
-  const draw = () => { strip.hidden = !items.length; strip.replaceChildren(...items.map((im, i) => h('span', { class: 'pic-wrap' }, h('img', { class: 'pic', src: picUrl(im.id), alt: im.name }), h('button', { type: 'button', class: 'pic-x', 'aria-label': `Remove ${im.name}`, onclick: () => { items.splice(i, 1); draw(); } }, '×')))); };
+  let items = [...initial], uploading = 0;
+  const strip = h('div', { class: 'pics pending', hidden: !items.length });
+  const draw = () => {
+    strip.hidden = !items.length && !uploading;
+    strip.replaceChildren(...items.map((item, i) => h('span', { class: 'pic-wrap' },
+      attachmentPreview(item),
+      h('button', { type: 'button', class: 'pic-x', 'aria-label': `Remove ${item.name}`, onclick: () => { items.splice(i, 1); draw(); } }, '×'))));
+    if (uploading) strip.append(h('small', { class: 'hint', role: 'status' }, 'Uploading attachments…'));
+  };
+  const available = () => !btn.disabled && btn.getClientRects().length > 0;
   const add = async (files) => {
-    const imgs = [...files].filter((f) => f.type.startsWith('image/'));
-    for (const f of imgs) {
-      if (items.length >= MAX_PICS) { toast(`You can attach up to ${MAX_PICS} pictures.`, true); break; }
-      try { const data = await shrinkImage(f); const r = await api('/api/images', 'POST', { name: f.name || 'screenshot.png', data }); items.push(r); draw(); } catch (e) { toast(e.message, true); }
+    if (!available()) return;
+    const batch = [...files].slice(0, MAX_ATTACHMENTS - items.length - uploading);
+    if (batch.length < files.length) toast(`You can attach up to ${MAX_ATTACHMENTS} files.`, true);
+    uploading += batch.length;
+    draw();
+    for (const item of batch) {
+      try {
+        const picture = inlineImage.test(item.type);
+        const blob = picture ? await shrinkImage(item) : item;
+        if (blob.size > MAX_ATTACHMENT_BYTES) throw new Error(`${item.name || 'The attachment'} exceeds the 8 MB limit.`);
+        const data = await readAttachment(blob);
+        items.push(await api(picture ? '/api/images' : '/api/attachments', 'POST', { name: item.name || (picture ? 'screenshot.png' : 'attachment'), data }));
+      } catch (e) { toast(e.message, true); }
+      finally { uploading--; draw(); }
     }
   };
-  const file = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: true, hidden: true, onchange: async (e) => { await add(e.target.files); e.target.value = ''; } });
-  const btn = h('button', { type: 'button', class: 'btn attach', title: 'Attach a picture or screenshot (you can also paste or drop one)', 'aria-label': 'Attach a picture', onclick: () => file.click() }, '📎');
-  const onPaste = (e) => { const fs = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/')); if (fs.length) { e.preventDefault(); add(fs); } };
+  const file = h('input', { type: 'file', multiple: true, hidden: true, onchange: (e) => { add(e.target.files); e.target.value = ''; } });
+  const btn = h('button', { type: 'button', class: 'btn attach', title: 'Attach files, or drop files or paste a screenshot here', 'aria-label': 'Attach files', onclick: () => file.click() }, 'Attach');
+  const onPaste = (e) => { if (available() && e.clipboardData?.files.length) { e.preventDefault(); add(e.clipboardData.files); } };
   const dropOn = (node) => {
-    node.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); node.classList.add('dropping'); } });
-    node.addEventListener('dragleave', () => node.classList.remove('dropping'));
-    node.addEventListener('drop', (e) => { node.classList.remove('dropping'); if (e.dataTransfer?.files?.length) { e.preventDefault(); if (e.attachHandled) return; e.attachHandled = true; add(e.dataTransfer.files); } }); // the chat body and the composer inside it both listen: take the drop once
+    node.addEventListener('dragover', (e) => { if (available() && [...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); node.classList.add('dropping'); } });
+    node.addEventListener('dragleave', (e) => { if (!node.contains(e.relatedTarget)) node.classList.remove('dropping'); });
+    node.addEventListener('drop', (e) => {
+      node.classList.remove('dropping');
+      if (!available() || !e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      if (e.attachHandled) return;
+      e.attachHandled = true;
+      add(e.dataTransfer.files);
+    });
   };
   draw();
-  return { btn, file, strip, onPaste, dropOn, add, items: () => items.map((i) => ({ id: i.id, name: i.name })), clear: () => { items = []; draw(); } };
+  return {
+    btn, file, strip, onPaste, dropOn,
+    uploading: () => uploading > 0,
+    items: () => items.map(({ id, name }) => ({ id, name })),
+    clear: (sent = items) => { items = items.filter((item) => !sent.some(({ id }) => id === item.id)); draw(); },
+  };
 }
 
 function bubble(side, who, colour, time, body) {
@@ -2365,10 +2440,10 @@ function pageTasks() {
     st.onchange = updateAutoStartRow;
     updateAutoStartRow();
     const att = attacher(t.images || []); notes.onpaste = att.onPaste;
-    const d = dlgOpen('Edit task', h('label', { class: 'f' }, 'Title', title), h('label', { class: 'f' }, 'Details', notes), h('div', { class: 'f' }, h('span', {}, 'Pictures'), h('div', { class: 'kv' }, att.btn, att.file, h('small', { class: 'hint' }, 'Screenshots help the AI see what you mean.')), att.strip), h('label', { class: 'f' }, 'Labels (comma separated)', labels), h('label', { class: 'f' }, 'Status', st), h('label', { class: 'f' }, 'Who does it', who),
+    const d = dlgOpen('Edit task', h('label', { class: 'f' }, 'Title', title), h('label', { class: 'f' }, 'Details', notes), h('div', { class: 'f' }, h('span', {}, 'Attachments'), h('div', { class: 'kv' }, att.btn, att.file), att.strip), h('label', { class: 'f' }, 'Labels (comma separated)', labels), h('label', { class: 'f' }, 'Status', st), h('label', { class: 'f' }, 'Who does it', who),
       autoStartRow, t.log?.length ? h('details', {}, h('summary', {}, 'History'), h('ul', { class: 'hint' }, t.log.slice().reverse().map((l) => h('li', {}, `${new Date(l.at).toLocaleString()}: ${l.text}`)))) : null,
       h('div', { class: 'dlg-actions' }, h('button', { class: 'btn danger', value: 'x', onclick: (e) => { e.preventDefault(); guard(async () => { await api('/api/tasks/' + t.id, 'DELETE'); d.close(); load(); })(); } }, 'Delete'), h('span', { style: 'flex:1' }), h('button', { class: 'btn', value: 'c' }, 'Cancel'),
-        h('button', { class: 'btn primary', value: 's', onclick: (e) => { e.preventDefault(); guard(async () => { await api('/api/tasks/' + t.id, 'PUT', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items(), autoStart: !autoStartRow.hidden && autoStart.checked }); d.close(); load(); })(); } }, 'Save')));
+        h('button', { class: 'btn primary', value: 's', onclick: (e) => { e.preventDefault(); guard(async () => { if (att.uploading()) throw new Error('Wait for your attachments to finish uploading.'); await api('/api/tasks/' + t.id, 'PUT', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, images: att.items(), autoStart: !autoStartRow.hidden && autoStart.checked }); d.close(); load(); })(); } }, 'Save')));
     att.dropOn(d); const prevActive = ACTIVE_ATTACH; ACTIVE_ATTACH = att; d.addEventListener('close', () => { ACTIVE_ATTACH = prevActive; });
   };
   const card = (t) => {
@@ -2413,8 +2488,8 @@ function pageTasks() {
     };
     const att = attacher(); notes.onpaste = att.onPaste; title.onpaste = att.onPaste; ACTIVE_ATTACH = att;
     const clearForm = () => { title.value = ''; notes.value = ''; labels.value = ''; autoStart.checked = false; att.clear(); title.focus(); };
-    const add = h('button', { class: 'btn primary', onclick: guard(async () => { await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, ...(proj.value ? { project: proj.value } : {}), images: att.items(), autoStart: !autoStartRow.hidden && autoStart.checked }); clearForm(); load(); }) }, 'Submit');
-      form = (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), autoStartRow, h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, proj, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Tip: paste or drop a screenshot here to attach it.')); att.dropOn(c); return c; })();
+    const add = h('button', { class: 'btn primary', onclick: guard(async () => { if (att.uploading()) throw new Error('Wait for your attachments to finish uploading.'); await api('/api/tasks', 'POST', { title: title.value, notes: notes.value, labels: labels.value, status: st.value, assignee: who.value, ...(proj.value ? { project: proj.value } : {}), images: att.items(), autoStart: !autoStartRow.hidden && autoStart.checked }); clearForm(); load(); }) }, 'Submit');
+      form = (() => { const c = h('div', { class: 'card', style: 'margin-bottom:16px' }, h('div', { class: 'formrow' }, title, st), h('div', { class: 'formrow', style: 'margin-top:8px;flex-direction:column;align-items:stretch' }, h('label', { class: 'f' }, 'More details', notes)), autoStartRow, h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, labels, proj, who, att.btn, add), att.file, att.strip, h('small', { class: 'hint' }, 'Drop files or paste a screenshot here.')); att.dropOn(c); return c; })();
     }
     if (!board) { board = h('div', { class: 'board' }); const adder = h('details', { class: 'new-task', open: !tasks.length }, h('summary', { class: 'btn primary' }, svg(ICON.plus, 16, 2.2), 'New task'), form);
       view.replaceChildren(h('div', { class: 'head-row' }, h('div', {}, h('h1', {}, 'Tasks'), h('p', { class: 'sub-title' }, 'What your team is working on, and what needs you.')), adder), board); }
@@ -2495,7 +2570,8 @@ async function pageTask(id) {
   const info = h('div'), side = h('aside', { class: 'task-side', 'aria-label': 'About this task' });
   const convo = h('div', { class: 'tk-chat cb-convo', role: 'log', 'aria-live': 'polite', 'aria-label': 'Conversation, newest message at the bottom', tabindex: '0' });
   const live = h('div', { class: 'live-line', style: 'padding:0 2px 6px' }), needSlot = h('div', { class: 'need-slot' });
-  const text = h('textarea', { rows: '3', 'aria-label': 'What to tell the agent next', placeholder: 'Tell the agent what to do next, or answer a question…  (Enter sends, Shift+Enter adds a line)' });
+  const att = attacher();
+  const text = h('textarea', { rows: '3', onpaste: att.onPaste, 'aria-label': 'What to tell the agent next', placeholder: 'Tell the agent what to do next, or answer a question…  (Enter sends, Shift+Enter adds a line)' });
   let t = null, who = null, msgs = [], forceBottom = true;
   const managed = managedTaskPanel({h,api,onChange:()=>load()});
   // Reads top to bottom like every other conversation; the switch is only for anyone who prefers the newest on top.
@@ -2524,9 +2600,9 @@ async function pageTask(id) {
         if (d) return h('div', { class: 'cb-line' }, `${d[1]} ${d[2]}: ${d[3].slice(0, 200)}`);
         return h('div', { class: 'cb-line' + (m.error ? ' error' : '') }, m.text || '');
       }
-      if (m.role === 'user' && !m.from) return bubble('me', null, null, tm, [rich(clean(m.text), '', true)]);
+      if (m.role === 'user' && !m.from) return bubble('me', null, null, tm, [rich(clean(m.text), '', true), picStrip(m.images)]);
       const name = m.from?.name || m.by?.name || who?.name || 'Agent', cid = m.from?.id || m.by?.id || who?.id;
-      return bubble('them', name, colourOf(cid), tm, [rich((m.text || '').slice(0, 6000))]);
+      return bubble('them', name, colourOf(cid), tm, [rich((m.text || '').slice(0, 6000)), picStrip(m.images)]);
     });
     if (!nodes.length) nodes.push(h('p', { class: 'hint', style: 'text-align:center' }, who ? 'No conversation about this task yet. Write below to start.' : 'Assign someone to this task to see their conversation here.'));
     convo.replaceChildren(...(order.newest ? nodes.slice().reverse() : nodes));
@@ -2536,16 +2612,29 @@ async function pageTask(id) {
   };
   const sendMsg = guard(async () => {
     if (!who) { toast('Assign someone to this task first', true); return; }
-    const v = text.value.trim(); if (!v) { toast('Write a message first', true); return; }
-    text.value = ''; msgs.push({ role: 'user', text: v, ts: Date.now() }); forceBottom = true; drawConvo();   // it appears at once
-    try { await api(`/api/agents/${who.id}/messages`, 'POST', { taskId: t.id, text: `About task ${t.code} "${t.title}": ${v}` }); }
-    catch (e) { text.value = v; msgs.pop(); drawConvo(); throw e; }
+    if (att.uploading()) throw new Error('Wait for your attachments to finish uploading.');
+    const v = text.value.trim(), images = att.items();
+    if (!v && !images.length) { toast('Write a message or attach a file first', true); return; }
+    const draft = { role: 'user', text: v, images, ts: Date.now() };
+    text.value = ''; msgs.push(draft); forceBottom = true; drawConvo();
+    try {
+      await api(`/api/agents/${who.id}/messages`, 'POST', { taskId: t.id, text: v ? `About task ${t.code} "${t.title}": ${v}` : '', images });
+      att.clear(images);
+    } catch (e) {
+      if (!text.value) text.value = v;
+      msgs = msgs.filter((message) => message !== draft);
+      drawConvo();
+      throw e;
+    }
   });
   text.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendMsg(); } });
   const send = h('button', { class: 'btn primary', onclick: sendMsg }, 'Send');
   const start = h('button', { class: 'btn', onclick: guard(async () => { const r = await api(`/api/tasks/${t.id}/start`, 'POST'); toast(`${r.agent} is working on it`); load().catch(() => {}); }) }, 'Start work on this task');
-  const legacyPanel=h('div',{},h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;margin:0 0 8px' }, h('h3', { style: 'margin:0' }, 'Conversation'), orderBtn), convo, live, needSlot,
-    h('div', { class: 'card', style: 'margin:6px 0 12px' }, h('div', { class: 'formrow', style: 'flex-direction:column;align-items:stretch' }, text), h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, send, start)));
+  const composer = h('div', { class: 'card', style: 'margin:6px 0 12px' }, att.strip, att.file,
+    h('div', { class: 'formrow', style: 'flex-direction:column;align-items:stretch' }, text),
+    h('div', { class: 'formrow', style: 'margin-top:8px;flex-wrap:wrap' }, att.btn, send, start));
+  const legacyPanel=h('div',{},h('div', { class: 'kv', style: 'justify-content:space-between;gap:8px;margin:0 0 8px' }, h('h3', { style: 'margin:0' }, 'Conversation'), orderBtn), convo, live, needSlot, composer);
+  att.dropOn(convo); att.dropOn(composer); ACTIVE_ATTACH = att;
   view.replaceChildren(h('p', {}, h('a', { href: '#/tasks' }, '← Back to Tasks')), info,
     h('div', { class: 'task-grid' }, h('div', { class: 'task-main' }, managed.element, legacyPanel), side));
   // "Waiting for": which tasks must be finished before this one can continue
@@ -2594,6 +2683,7 @@ async function pageTask(id) {
     start.disabled = executionLocked || t.status === 'done';
     send.disabled = executionLocked;
     text.disabled = executionLocked;
+    att.btn.disabled = !who || executionLocked;
     legacyPanel.hidden=executionLocked;
     if (executionLocked && needSlot.parentNode === legacyPanel) managed.element.after(needSlot);
     else if (!executionLocked && needSlot.parentNode !== legacyPanel) live.after(needSlot);
@@ -3865,9 +3955,9 @@ async function pageAccess() {
       h('h2', { style: 'margin-top:20px' }, 'Safe and Full access'), h('p', {}, 'Safe lets an agent edit files in its own folder. Full access lets it run any command without asking. Choose per project when you create it.'),
       h('h2', { style: 'margin-top:20px' }, 'Git projects'), h('p', {}, 'In a git repository every agent works on its own branch and checkout, so your own working copy is never touched. Nothing is pushed until you open a pull request.')));
   view.append(await trustCard());
-  const keep = h('select', { 'aria-label': 'How long to keep pictures', onchange: guard(async (e) => { await api('/api/settings', 'PUT', { imageKeepDays: Number(e.target.value) }); S.imageKeepDays = Number(e.target.value); toast('Saved'); }) },
+  const keep = h('select', { 'aria-label': 'How long to keep attachments', onchange: guard(async (e) => { await api('/api/settings', 'PUT', { imageKeepDays: Number(e.target.value) }); S.imageKeepDays = Number(e.target.value); toast('Saved'); }) },
     [[30, '30 days (recommended)'], [90, '90 days'], [180, '180 days'], [365, '365 days'], [0, 'Never delete']].map(([v, n]) => h('option', { value: String(v), selected: v === S.imageKeepDays }, n)));
-  view.append(h('div', { class: 'card', style: 'max-width:720px;margin-top:16px' }, h('h2', {}, 'Pictures and screenshots'), h('p', {}, 'Pictures you attach to chats and tasks are stored on this computer, in Apiary\'s own folder. Choose how long they are kept. After that, each picture is deleted automatically, counted from the day it was attached.'), h('label', { class: 'f' }, 'Keep pictures for', keep), h('p', { class: 'hint' }, 'Deleting a picture does not delete the chat or task it was in; the picture just no longer shows there.')));
+  view.append(h('div', { class: 'card', style: 'max-width:720px;margin-top:16px' }, h('h2', {}, 'Attachments'), h('p', {}, 'Apiary stores chat and task attachments on this computer and deletes them after the time you choose. Chats and tasks stay in your history.'), h('label', { class: 'f' }, 'Keep attachments for', keep)));
 }
 // The six slider positions. Keep in step with TRUST_LEVELS in src/command-rules.js.
 const TRUST_LABELS = ['Ask me for every command', 'Read-only commands run; everything else asks', 'Simple commands run; chains, scripts and changes ask', 'Chains run too; scripts, changes and destructive commands ask', 'Everything runs except deleting, rebooting and destroying', 'Everything runs without asking'];

@@ -2946,6 +2946,15 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.equal(got.headers.get('content-type'), 'image/png'); assert.equal(got.headers.get('x-content-type-options'), 'nosniff'); assert.deepEqual(Buffer.from(await got.arrayBuffer()), png);
   assert.equal((await call('/api/images/img-0000000000000000')).status, 404);
   assert.equal((await call('/api/images/..%2F..%2Fetc%2Fpasswd')).status, 404, 'no path tricks');
+  const document = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+  const attachment = await call('/api/attachments', 'POST', { name: '../diagram.svg', data: Buffer.from(document).toString('base64') });
+  assert.equal(attachment.status, 201);
+  assert.match(attachment.body.id, /^file-[a-f0-9]{16}$/);
+  const download = await fetch(`${base}/api/attachments/${attachment.body.id}`);
+  assert.equal(download.headers.get('content-type'), 'application/octet-stream');
+  assert.match(download.headers.get('content-disposition'), /^attachment; filename="[^/]+"$/);
+  assert.equal(download.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(await download.text(), document);
   const chat = (await call('/api/chat')).body;
   assert.equal((await call(`/api/agents/${chat.id}/messages`, 'POST', { text: 'look', images: [{ id: 'img-ffffffffffffffff' }] })).status, 400, 'an unknown picture is refused');
   assert.equal((await call(`/api/agents/${chat.id}/messages`, 'POST', { text: 'what is wrong here?', images: [{ id: up.body.id, name: 'shot.png' }] })).status, 202);
@@ -2953,11 +2962,11 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.equal(engine.messages(chat.id).find((m) => m.role === 'user' && m.images)?.images[0].id, up.body.id, 'the message keeps its picture');
   assert.equal((await call(`/api/agents/${chat.id}/messages`, 'POST', { text: '', images: [] })).status, 400);
   // a task keeps its pictures and hands them over when it starts
-  const t = await call('/api/tasks', 'POST', { title: 'Fix the layout in the picture', status: 'todo', images: [{ id: up.body.id, name: 'shot.png' }] });
-  assert.equal(t.status, 201); assert.equal(t.body.images.length, 1);
+  const t = await call('/api/tasks', 'POST', { title: 'Fix the layout in the picture', status: 'todo', images: [{ id: up.body.id, name: 'shot.png' }, attachment.body] });
+  assert.equal(t.status, 201); assert.equal(t.body.images.length, 2);
   assert.equal((await call('/api/tasks', 'POST', { title: 'x', images: [{ id: 'nope' }] })).status, 400);
   assert.equal((await call('/api/tasks/' + t.body.id + '/start', 'POST', {})).status, 202);
-  await until(() => engine.messages(chat.id).some((m) => m.role === 'user' && /Fix the layout/.test(m.text) && m.images?.length === 1));
+  await until(() => engine.messages(chat.id).some((m) => m.role === 'user' && /Fix the layout/.test(m.text) && m.images?.[1]?.id === attachment.body.id));
   const a = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.match(a, /function attacher/); assert.match(a, /onpaste: att\.onPaste/);
 }
 { const a = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.match(a, /function codeBlock/); assert.match(a, /class: 'codeblock'/); assert.match(a, /clipboard\.writeText/); assert.match(a, /oncopy/); assert.match(a, /\.trim\(\);   \/\/ no stray/); }
@@ -2969,12 +2978,15 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   const { Images } = await import('../src/images.js'); const { mkdtempSync, utimesSync, existsSync } = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
   const im = new Images(mkdtempSync(path.join(os.tmpdir(), 'pics-'))), png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
   const old = im.save({ data: png.toString('base64') }), fresh = im.save({ data: png.toString('base64') });
+  const expiredFile = im.saveFile({ name: 'notes.txt', data: 'b2xkIG5vdGVz' });
   const ago = (d) => new Date(Date.now() - d * 864e5); utimesSync(im.find(old.id).path, ago(40), ago(40));
+  utimesSync(path.dirname(im.find(expiredFile.id).path), ago(40), ago(40));
   assert.equal(im.prune(0), 0, 'never delete keeps everything'); assert.ok(im.find(old.id));
   assert.equal(im.prune(90), 0, '40 days old is kept under a 90 day limit');
-  assert.equal(im.prune(30), 1); assert.equal(im.find(old.id), null, 'older than 30 days is deleted'); assert.ok(im.find(fresh.id), 'newer pictures stay');
+  assert.equal(im.prune(30), 2); assert.equal(im.find(old.id), null, 'older than 30 days is deleted'); assert.ok(im.find(fresh.id), 'newer pictures stay');
+  assert.equal(im.find(expiredFile.id), null);
   await call('/api/settings', 'PUT', { imageKeepDays: 30 });
-  const a = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.match(a, /Keep pictures for/); assert.match(a, /ACTIVE_ATTACH/);
+  const a = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.match(a, /Keep attachments for/); assert.match(a, /ACTIVE_ATTACH/);
 }
 {
   const d = (await call('/api/dashboard')).body;

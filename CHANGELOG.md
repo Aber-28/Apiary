@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.106.0-beta.15
+
+- Attach files and screenshots in chat, task conversations, and task forms. Drop files onto the conversation, paste a screenshot, or use **Attach**.
+- Keep numbered steps in sequence when code blocks appear between steps in a message.
+
 ## 0.106.0-beta.14
 
 - Projects inherit command approvals from their owner unless they have an override. Review moves to Maintenance and ownership handovers in Approvals. Manage project overrides in each project's details.

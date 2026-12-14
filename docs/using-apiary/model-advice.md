@@ -42,9 +42,9 @@ Every change is listed with the reason and a tick box. Untick any agent you want
 
 ## Switch the team to a backup provider
 
-Open **Settings → General → Agent behaviour → Team provider failover**. Choose **Claude → Codex** or **Codex → Claude**, then click **Fail over**. The backup provider must be connected. Each idle agent on the source provider moves immediately. Agents who are working or waiting for approval finish their current work on their existing provider, then switch automatically.
+Open **Switch AI** beside **Server** in the top bar from any page. On phones, tap the button with two arrows. Choose **Claude → Codex** or **Codex → Claude**, then click **Fail over**. The backup provider must be connected. Each idle agent on the source provider moves immediately. Agents who are working or waiting for approval finish their current work on their existing provider, then switch automatically.
 
-Click **Fail back** in the same card to switch all agents on the backup provider to the other provider, including agents that were already using the backup. Apiary restores a saved model where it has one and otherwise picks a model suited to the agent's role. The card lists agents waiting to switch. Choosing the other direction cancels any queued switches from the previous direction.
+Click **Fail back** in the same panel to switch all agents on the backup provider to the other provider, including agents that were already using the backup. Apiary restores a saved model where it has one and otherwise picks a model suited to the agent's role. The panel lists agents waiting to switch. Choosing the other direction cancels any queued switches from the previous direction.
 
 For a single agent, open **Agents → All agents**, choose the agent, and use **AI** in its chat header. On mobile, tap **Details** to reveal the dropdown.
 

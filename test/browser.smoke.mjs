@@ -346,6 +346,9 @@ try {
   engine._exec = () => runningFollowup;
   try {
     await open(`#/task/${followupTask.id}`);
+    const taskDetails = page.locator('.task-more');
+    await taskDetails.waitFor();
+    if (!await taskDetails.evaluate((details) => details.open)) await taskDetails.locator('summary').first().click();
     await page.getByRole('region', { name: 'Checklist' }).getByText('Compare the report').waitFor();
     await page.getByRole('link', { name: `${internalHandoff.code} ${internalHandoff.title}`, exact: true }).waitFor();
     await page.getByRole('textbox', { name: 'What to tell the agent next' }).fill('Please check the result again.');

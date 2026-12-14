@@ -202,7 +202,7 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
             const teammates=linked?.project?previewWorkers(linked).filter(a=>a.id!==agent.id).slice(0,20):[];
             const delegationPrompt=targets.length&&teammates.length?'\n\nControlled delegation: you may propose assigning ONE already-planned task to another listed teammate. Do not send legacy delegation directives. If needed, put exactly one standalone line APIARY_DELEGATE {"taskId":"<listed task UUID>","agentId":"<listed teammate ID>"} in your final report. The human must approve; Apiary asks them for you, so do not ask them yourself and end with an apiary-status of done, not needs-you. Your task cannot complete until the delegated task is independently verified. Existing task instructions are immutable. If no delegation is necessary, omit the line.\nTasks: '+JSON.stringify(targets.map(t=>({taskId:t.postgresLink.taskId,title:t.title})))+'\nTeammates: '+JSON.stringify(teammates):'';
             lease.check();
-            const opts={noQuick:true,noTask:true,managedExecution:true,signal:lease.signal};
+            const opts={noQuick:true,noTask:true,managedExecution:true,managedTaskId:linked?.id,signal:lease.signal};
             const reply=await engine.send(agent.id,state.task.title+delegationPrompt,null,opts);
             lease.check();
             // A single controlled-delegation line is itself the request for the human's approval.
@@ -815,12 +815,19 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       }
       if ((r = m(/^\/api\/tickets\/([\w-]+)\/status$/)) && req.method === 'POST') return json(res, 200, engine.tickets.setStatus(r[1], (await readBody(req)).status));
       // ----- project stages -----
-      if ((r = m(/^\/api\/projects\/([\w-]+)\/owner$/)) && req.method === 'PUT') { const b = await readBody(req); return json(res, 200, { ownerId: engine.setOwner(r[1], b.agent).ownerId }); }
+      if ((r = m(/^\/api\/projects\/([\w-]+)\/owner$/)) && req.method === 'PUT') {
+        const approval = engine.requestProjectChange(r[1], { agent: (await readBody(req)).agent });
+        return approval ? json(res, 202, { approval }) : json(res, 200, { ownerId: engine.ownerOf(engine.agents[r[1]])?.id });
+      }
       if ((r = m(/^\/api\/projects\/([\w-]+)\/stage$/)) && req.method === 'PUT') {
         const b=await readBody(req);
         if(['maintenance','closed'].includes(b.stage)&&engine.managedProjectCompletion(r[1])){
           const verified=await verifiedProject(r[1]);
           if(!verified.ready)return json(res,409,{error:verified.reason||'All project tasks and plan steps must be independently verified before completion',verification:verified});
+        }
+        if (b.stage === 'maintenance') {
+          const approval = engine.requestProjectChange(r[1], { maintenance: true, note: b.note });
+          if (approval) return json(res, 202, { approval, stage: engine.stageOf(engine.agents[r[1]]) });
         }
         const root=engine.setStage(r[1],b.stage,b.note);
         return json(res,200,{stage:engine.stageOf(root),stageLog:root.stageLog||[]});
@@ -876,7 +883,17 @@ export function createServer(engine, { updater = null, restart = () => {}, previ
       if ((r = m(/^\/api\/agents\/([\w-]+)\/model$/)) && req.method === 'PUT') return json(res, 200, engine.setModel(r[1], (await readBody(req)).model));
       if ((r = m(/^\/api\/agents\/([\w-]+)\/provider$/)) && req.method === 'PUT') return json(res, 200, engine.setProvider(r[1], String((await readBody(req)).provider || '')));
       if (req.method === 'GET' && url.pathname === '/api/approvals') return json(res, 200, engine.approvals());
-      if ((r = m(/^\/api\/approvals\/([\w-]+)\/decide$/)) && req.method === 'POST') return json(res, 200, engine.decide(r[1], await readBody(req)));
+      if ((r = m(/^\/api\/approvals\/([\w-]+)\/decide$/)) && req.method === 'POST') {
+        const body = await readBody(req);
+        const approval = engine.store.data.approvals[r[1]];
+        let managedVerified = false;
+        if (body.decision === 'approve' && approval?.status === 'pending' && approval.kind === 'project-change' && approval.change.maintenance && engine.managedProjectCompletion(approval.projectId)) {
+          const verified = await verifiedProject(approval.projectId);
+          if (!verified.ready) return json(res, 409, { error: verified.reason || 'All project tasks and plan steps must be independently verified before completion', verification: verified });
+          managedVerified = true;
+        }
+        return json(res, 200, engine.decide(r[1], body, { managedVerified }));
+      }
       if (req.method === 'GET' && url.pathname === '/api/connections') {
         return json(res, 200, await Promise.all(CONNECTION_IDS.map((id) => engine.connections.view(id))));
       }

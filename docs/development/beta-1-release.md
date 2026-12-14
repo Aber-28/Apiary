@@ -1,13 +1,13 @@
 # PostgreSQL-managed beta
 
-Apiary `0.106.0-beta.13` is available for a single-owner pilot. Use **Switch AI** in the top bar to switch the team between Claude and Codex from any page. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
+Apiary `0.106.0-beta.14` is available for a single-owner pilot. Projects can inherit their owner's command approvals. Review handovers and moves to Maintenance under **Approvals**, and answer task requests directly on the task. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
 
 ## Clean installation
 
 Run this in an interactive terminal on a clean Ubuntu VM as the user who will run Apiary.
 
 ```bash
-pin=2e7846e4c151cc1d32ef9db44e5d8a2c494e1333; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
+pin=1712cf3dee663868a8b460217e1ac61c89738bd7; file=$(mktemp) && curl -fsSL "https://raw.githubusercontent.com/Aber-28/Apiary/$pin/install-preview.sh" -o "$file" && APIARY_PREVIEW_COMMIT="$pin" bash "$file"
 ```
 
 1. Choose installer-managed Docker or provide an external PostgreSQL database for Apiary.

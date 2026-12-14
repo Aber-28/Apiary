@@ -16,6 +16,8 @@ for (const [actions, expected, asked] of [
   const engine = {
     approvalRuns: new Map([['token', {agent}]]), policy,
     rootOf: a => a, _redact: s => s, _recordAuto() {},
+    _commandTrust: a => ({ level: a.trust }),
+    _approvalScope: a => ({ projectId: a.id }),
     async _ask() { calls++; return {decision:'deny'}; }
   };
   const result = await Engine.prototype.requestCommandApproval.call(engine, 'token', {tool_name:'Bash', input:{command:'echo hello'}});

@@ -575,7 +575,7 @@ function approvalCard(ap) {
       return h('div', { class: 'kv', style: 'margin-top:12px;flex-wrap:wrap;gap:8px' }, pick, note, h('button', { class: 'btn primary', onclick: go('once') }, 'Allow once'), h('button', { class: 'btn', onclick: go('always') }, 'Always allow'), h('button', { class: 'btn danger', onclick: decide('deny') }, 'Deny'));
     })()
     : isPending && ap.kind === 'secret' ? h('div', { class: 'kv', style: 'margin-top:12px' }, note, h('button', { class: 'btn primary', onclick: decide('approve', 'once') }, 'Allow once'), h('button', { class: 'btn', onclick: decide('approve', 'always') }, 'Allow always'), h('button', { class: 'btn danger', onclick: decide('deny') }, 'Deny'))
-    : isPending ? h('div', { class: 'kv', style: 'margin-top:12px' }, note, h('button', { class: 'btn primary', onclick: decide('approve') }, ap.kind === 'merge' ? 'Approve merge' : ap.kind === 'plan' ? 'Approve plan' : ap.kind === 'hire' ? 'Approve hiring' : ap.kind === 'stuck' ? 'Try again' : ap.kind === 'complete' ? 'Yes, close it out' : 'Approve'), h('button', { class: ap.kind === 'complete' ? 'btn' : 'btn danger', onclick: decide('deny') }, ap.kind === 'stuck' ? 'Give up' : ap.kind === 'complete' ? 'No, there is more to do' : 'Deny'))
+    : isPending ? h('div', { class: 'kv', style: 'margin-top:12px' }, note, h('button', { class: 'btn primary', onclick: decide('approve') }, ap.kind === 'plan' ? 'Approve plan' : ap.kind === 'hire' ? 'Approve hiring' : quickFor(ap).buttons[0].label), h('button', { class: 'btn danger', onclick: decide('deny') }, ap.kind === 'stuck' ? 'Give up' : 'Deny'))
       : ap.note ? h('p', { class: 'hint', style: 'margin-top:8px' }, `Your note: ${ap.note}`) : null);
 }
 // The pinned "Waiting for you" bar: big visible buttons, outside the scrolling conversation, so nothing required can be missed.
@@ -725,7 +725,11 @@ function stagePicker(a) {
     const to = e.target.value;
     if (to === 'closed' && !confirm('Close "'+a.name+'"? Nothing is deleted and you can reopen it any time.')) { e.target.value = stageOf(a); return; }
     e.target.disabled=true;
-    try{await api('/api/projects/'+a.id+'/stage', 'PUT', { stage: to });toast('Moved to '+STAGES[to][0]);}
+    try {
+      const { stage, approval } = await api('/api/projects/'+a.id+'/stage', 'PUT', { stage: to });
+      e.target.value = stage;
+      toast(approval ? 'Maintenance is waiting for your approval.' : 'Moved to '+STAGES[stage][0]);
+    }
     catch(error){e.target.value=stageOf(a);throw error;}
     finally{e.target.disabled=false;refresh();}
   }) }, Object.entries(STAGES).map(([k, [label]]) => h('option', { value: k, selected: stageOf(a) === k }, label)));
@@ -733,14 +737,37 @@ function stagePicker(a) {
   return h('label', { class: 'model-box' }, h('small', {}, 'Stage'), sel,hint);
 }
 // Who is responsible for a project: the CEO unless you choose someone else.
-function ownerOf(a) { return S.agents.find((x) => x.id === a.ownerId) || S.agents.find((x) => x.kind === 'general'); }
+const isProjectLead = (a) => !a.parentId && !a.kind && !a.member;
+function ownerOf(a) { return S.agents.find((x) => !x.retired && (a.ownerId ? x.id === a.ownerId : S.orgDone && x.kind === 'general')); }
 function ownerPicker(a) {
   const sel = h('select', { 'aria-label': 'Responsible agent', class: 'model-pick', onchange: guard(async (e) => {
-    await api(`/api/projects/${a.id}/owner`, 'PUT', { agent: e.target.value });
-    toast(`${e.target.selectedOptions[0].textContent.replace(' (default)', '')} is now responsible.`);
-  }) }, h('option', {}, ownerOf(a)?.name || 'CEO'));
-  api('/api/tasks/agents').then((list) => { const cur = ownerOf(a)?.id; sel.replaceChildren(...list.filter((x) => x.id !== a.id).map((x) => h('option', { value: x.id, selected: x.id === cur }, x.label + (x.ceo ? ' (default)' : '')))); }).catch(() => {});
+    const agent = e.target.value;
+    sel.value = ownerOf(a)?.id || '';
+    const result = await api(`/api/projects/${a.id}/owner`, 'PUT', { agent });
+    if (result.approval) toast('The project handover is waiting for your approval.');
+  }) }, h('option', {}, ownerOf(a)?.name || 'Choose a responsible agent'));
+  api('/api/tasks/agents').then((list) => {
+    const cur = ownerOf(a)?.id;
+    sel.replaceChildren(
+      cur ? null : h('option', { value: '', disabled: true, selected: true }, 'Choose a responsible agent'),
+      ...list.filter((x) => x.id !== a.id && !S.agents.find((agent) => agent.id === x.id)?.retired).map((x) => h('option', { value: x.id, selected: x.id === cur }, x.label + (x.ceo ? ' (default)' : ''))));
+  }).catch(() => {});
   return h('label', { class: 'model-box' }, h('small', {}, 'Responsible'), sel);
+}
+function projectTrustPicker(a) {
+  const owner = ownerOf(a);
+  const select = h('select', { 'aria-label': 'Project command approvals', class: 'model-pick', onchange: guard(async (e) => {
+    const value = e.target.value;
+    try {
+      const settings = value === '' ? { inherit: true } : { level: Number(value) };
+      const result = await api(`/api/agents/${a.id}/trust`, 'POST', settings);
+      a.trust = result.trust;
+      toast(result.text);
+    } finally { e.target.value = a.trust ?? ''; }
+  }) },
+  h('option', { value: '', selected: a.trust == null }, owner ? `Inherit from ${owner.name}` : 'Inherit from owner'),
+  TRUST_LABELS.map((label, level) => h('option', { value: level, selected: a.trust != null && Number(a.trust) === level }, label)));
+  return h('label', { class: 'model-box' }, h('small', {}, 'Command approvals'), select);
 }
 function pageProjects() {
   crumbs('Workspace', 'Projects');
@@ -828,17 +855,22 @@ function pageProject(leadId, general = false) {
   const sel = () => S.agents.find((a) => a.id === S.sel) || lead;
   const drawHead = () => {
     const a = sel(), l = S.agents.find((x) => x.id === leadId) || lead;
+    const owner = isProjectLead(a) ? ownerOf(a) : null;
+    let role = a.role || '';
+    if (owner) role = `Led by ${owner.name}`;
+    else if (isProjectLead(a) && a.ownerId) role = 'Owner approval needed';
     el.head.replaceChildren(...[
       h('a', { class: 'btn only-small chat-back', href: '#/projects', 'aria-label': 'Back to all projects' }, '‹ All chats'),
-      h('div', { class: 't' }, h('h1', {}, a.name), h('div', { class: 'hint' }, `${!a.parentId && !a.kind && !a.member ? `Led by ${ownerOf(a)?.name || 'your CEO'}` : a.role || ''} · ${PNAME[a.provider] || a.provider} · ${modelOf(a)}`, a.git ? h('span', { class: 'mono' }, ` · ${a.git.branch}`) : '')),
+      h('div', { class: 't' }, h('h1', {}, a.name), h('div', { class: 'hint' }, `${role} · ${PNAME[a.provider] || a.provider} · ${modelOf(a)}`, a.git ? h('span', { class: 'mono' }, ` · ${a.git.branch}`) : '')),
       !a.parentId && a.plan ? (() => { const st = planStats(a.plan); return h('a', { class: 'chip s-inprogress', href: '#', onclick: (e) => { e.preventDefault(); S.tab = 'plan'; drawTabs(); drawBody(); }, 'aria-label': `Project ${st.pct} percent done. Open the plan` }, `${st.pct}% done`); })() : null,
       pill(a.retired ? 'retired' : a.status),
       h('button', { class: 'btn only-small ch-toggle', 'aria-expanded': String(el.head.classList.contains('more')), onclick: () => { el.head.classList.toggle('more'); drawHead(); } }, el.head.classList.contains('more') ? 'Hide details' : 'Details'),
       h('div', { class: 'ch-more' }, ...[
       providerPicker(a),
       modelPicker(a),
-      !a.parentId && !a.kind ? stagePicker(a) : null,
-      !a.parentId && !a.kind ? ownerPicker(a) : null,
+      isProjectLead(a) ? stagePicker(a) : null,
+      isProjectLead(a) ? ownerPicker(a) : null,
+      isProjectLead(a) ? projectTrustPicker(a) : null,
       a.kind === 'general' || a.title || a.mdFile ? h('button', { class: 'btn', onclick: () => openProfile(a) }, 'Edit profile') : null,
       a.status !== 'idle' ? h('button', { class: 'btn', onclick: guard(() => api(`/api/agents/${a.id}/stop`, 'POST', {})) }, 'Stop') : null,
       a.parentId && !a.kind && !a.retired ? h('button', { class: 'btn', title: 'Hide from routing. Their record and history are kept', onclick: guard(async () => { const why = prompt(`Retire ${a.name}? They stop getting work, and their record is kept. Reason (optional):`); if (why === null) return; await api(`/api/agents/${a.id}/retire`, 'POST', { reason: why }); toast(`${a.name} retired`); }) }, 'Retire') : null,
@@ -2470,6 +2502,19 @@ async function pageTask(id) {
   const order = { newest: false };
   const orderBtn = h('button', { class: 'btn', onclick: () => { order.newest = !order.newest; orderBtn.textContent = order.newest ? 'Show newest at the bottom' : 'Show newest on top'; forceBottom = true; drawConvo(); } }, 'Show newest on top');
   const clean = (x) => String(x || '').replace(/^About task \S+ "[^"]*": /, '');
+  const drawApprovals = () => {
+    const approvals = pending().filter((ap) => ap.taskId === id);
+    if (!approvals.length) { needSlot.replaceChildren(); return; }
+    const details = h('details', { open: needSlot.querySelector('details')?.open, class: 'task-approvals' },
+      h('summary', {}, 'Approval details'), approvals.map(approvalCard));
+    const review = (ap) => {
+      details.open = true;
+      const card = [...details.querySelectorAll('[data-ap]')].find((item) => item.dataset.ap === ap.id);
+      card?.scrollIntoView({ block: 'nearest' });
+      return card;
+    };
+    needSlot.replaceChildren(needBar(approvals.map((ap) => ({ ap })), { scrollTo: review }), details);
+  };
   const drawConvo = () => {
     const near = convo.scrollHeight - convo.scrollTop - convo.clientHeight < 80;
     const nodes = groupCommandApprovals(msgs).flatMap((m) => {
@@ -2488,8 +2533,6 @@ async function pageTask(id) {
     if (order.newest) { if (forceBottom) convo.scrollTop = 0; } else if (forceBottom || near) convo.scrollTop = convo.scrollHeight;
     forceBottom = false;
     live.replaceChildren(...(who && (who.status === 'working' || who.status === 'waiting') ? [h('span', { class: 'dot work pulse' }), `${who.name} is working on this…`] : []));
-    const root = who && rootOf(who);
-    needSlot.replaceChildren(...[needBar(pending().filter((ap) => root && ap.projectId === root.id).map((ap) => ({ ap })), { scrollTo: () => { location.hash = '#/approvals'; return null; } })].filter(Boolean));
   };
   const sendMsg = guard(async () => {
     if (!who) { toast('Assign someone to this task first', true); return; }
@@ -2552,6 +2595,8 @@ async function pageTask(id) {
     send.disabled = executionLocked;
     text.disabled = executionLocked;
     legacyPanel.hidden=executionLocked;
+    if (executionLocked && needSlot.parentNode === legacyPanel) managed.element.after(needSlot);
+    else if (!executionLocked && needSlot.parentNode !== legacyPanel) live.after(needSlot);
     const eligible=S.previewEnabled&&!t.autoStart&&t.source==='human'&&!t.ref&&['todo','backburner'].includes(t.status)&&!t.images?.length;
     await managed.show(t.postgresLink||eligible?t:null);
     const cancelBtn = !executionLocked && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;
@@ -2583,8 +2628,17 @@ async function pageTask(id) {
     msgs = (await api(`/api/tasks/${t.id}/messages`).catch(() => [])) || [];
     drawConvo();
   };
+  drawApprovals();
+  const reload = debounce(() => load().catch(() => {}), 300);
+  page = {
+    keepsInput: true,
+    shows: (ap) => ap.taskId === id,
+    update: (ev) => {
+      if (ev.type === 'approval' && ev.approval.taskId === id) drawApprovals();
+      if (['message', 'agent', 'activity', 'task'].includes(ev.type) || (ev.type === 'approval' && ev.approval.taskId === id)) reload();
+    },
+  };
   await load();
-  page = { keepsInput: true, shows: () => true, update: debounce((ev) => { if (['message', 'agent', 'activity', 'approval', 'task'].includes(ev.type)) load().catch(() => {}); }, 300) };
 }
 
 // ---------- repositories ----------
@@ -3818,9 +3872,10 @@ async function pageAccess() {
 // The six slider positions. Keep in step with TRUST_LEVELS in src/command-rules.js.
 const TRUST_LABELS = ['Ask me for every command', 'Read-only commands run; everything else asks', 'Simple commands run; chains, scripts and changes ask', 'Chains run too; scripts, changes and destructive commands ask', 'Everything runs except deleting, rebooting and destroying', 'Everything runs without asking'];
 async function trustCard() {
+  const agents = S.agents.filter((agent) => !isProjectLead(agent));
   const pol = await api('/api/policy').catch(() => ({ rules: [] }));
   const rulesFor = (id) => (pol.rules || []).filter((r) => r.agent === id);
-  const levels = S.agents.map((a) => Math.trunc(Number(a.trust)) || 0);
+  const levels = agents.map((a) => Math.trunc(Number(a.trust)) || 0);
   const common = levels.length && levels.every((l) => l === levels[0]) ? levels[0] : null;
   const rows = [];   // one per agent, so the master slider can move them all
   const paint = (label, level) => { label.textContent = `${level}: ${TRUST_LABELS[level]}`; };
@@ -3836,14 +3891,15 @@ async function trustCard() {
       const level = Number(e.target.value);
       const r = await api('/api/agents/trust-all', 'POST', { level });
       for (const x of rows) { x.slider.value = String(level); paint(x.label, level); }
-      for (const a of S.agents) a.trust = level;
+      for (const a of agents) a.trust = level;
       masterLabel.textContent = `All agents: ${level}: ${TRUST_LABELS[level]}`;
       toast(`All ${r.count} agents: ${r.text}`);
     }) });
   const card = h('div', { class: 'card', style: 'max-width:720px;margin-top:16px' }, h('h2', { style: 'margin-top:0' }, 'How much may each agent do without asking?'),
     h('p', { class: 'hint' }, 'Move the slider all the way left and every command asks you. Move it all the way right and everything runs. Deny rules on Approval rules always win. An agent on Full access runs everything, whatever its slider says.'),
-    h('div', { style: 'margin:14px 0;padding-bottom:12px;border-bottom:1px solid var(--line, #ddd)' }, h('b', {}, 'All agents at once'), master, masterLabel));
-  for (const a of S.agents) {
+    h('p', { class: 'hint' }, 'Projects inherit their owner’s command approvals by default. You can set an override in the project’s details.'),
+    agents.length ? h('div', { style: 'margin:14px 0;padding-bottom:12px;border-bottom:1px solid var(--line, #ddd)' }, h('b', {}, 'All agents at once'), master, masterLabel) : null);
+  for (const a of agents) {
     const level = Math.trunc(Number(a.trust)) || 0;
     const label = h('small', { class: 'hint', 'aria-live': 'polite' }, `${level}: ${TRUST_LABELS[level]}`);
     const slider = h('input', { type: 'range', min: '0', max: '5', step: '1', value: String(level), 'aria-label': `How much ${a.name} may do without asking`, style: 'width:100%',

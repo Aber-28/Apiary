@@ -103,9 +103,10 @@ export class Telegram {
     const seen = (this.engine.store.data.telegramSent ||= {}), tk = 'ap:' + a.id;   // one message per approval, even across restarts
     if (seen[tk]) return; seen[tk] = { n: 3, t: Date.now() };
     // A new secret's value is typed in Apiary, never in a chat, so that request can only be denied here.
-    const secret = a.kind === 'newsecret' || a.kind === 'pickSecret';
-    const row = secret ? [{ text: '⛔ Deny', callback_data: `ap:${a.id}:d` }] : [{ text: '✅ Approve', callback_data: `ap:${a.id}:a` }, { text: '⛔ Deny', callback_data: `ap:${a.id}:d` }];
-    const extra = secret ? (a.kind === 'pickSecret' ? '\nChoose the secret in Apiary (Approvals page), not here.' : '\nThe value is typed in Apiary (Approvals page), not here.') : '';
+    const needsReview = ['newsecret', 'pickSecret', 'project-change', 'task-decision'].includes(a.kind);
+    const deny = { text: '⛔ Deny', callback_data: `ap:${a.id}:d` };
+    const row = needsReview ? [deny] : [{ text: '✅ Approve', callback_data: `ap:${a.id}:a` }, deny];
+    const extra = needsReview ? '\nOpen Approvals in Apiary to review and approve.' : '';
     this.alert(`🔔 Approval waiting${p ? ` (${this.engine._pname(p) || 'CEO'})` : ''}: ${a.title}${extra}`, { markup: { inline_keyboard: [row] }, onSent: (r, text) => { const id = r?.message_id ?? r?.result?.message_id; if (id) { ((this.engine.store.data.telegramMsgs ||= {})[a.id] = { id, text }); this.engine.store.save(); } } });
   }
   // Approvals that ended while Telegram could not be reached (for example expired at a restart, with the vault still locked):
@@ -181,7 +182,7 @@ export class Telegram {
     try {
       const rec = this.engine.store.data.approvals[id];
       if (!rec) throw new Error('This request no longer exists.');
-      if ((rec.kind === 'newsecret' || rec.kind === 'pickSecret') && act === 'a') throw new Error('Do this one in Apiary (Approvals page), not here.');
+      if (['newsecret', 'pickSecret', 'project-change', 'task-decision'].includes(rec.kind) && act === 'a') throw new Error('Open Approvals in Apiary to review and approve.');
       this.engine.decide(id, { decision: act === 'a' ? 'approve' : 'deny', note: act === 'a' ? '' : 'Denied from Telegram' });
       result = act === 'a' ? `✅ Approved: ${rec.title}` : `⛔ Denied: ${rec.title}`;
       this.engine.audit?.add('system', { actor: 'You', action: `${act === 'a' ? 'approved' : 'denied'} from Telegram`, detail: rec.title });

@@ -1117,7 +1117,11 @@ let orgIds;
   const proj = (await call('/api/agents', 'POST', { provider: 'mock', name: 'Stage site', approvals: false })).body;
   assert.equal(engine.stageOf(engine.agents[proj.id]), 'building', 'new projects are being built');
   assert.equal((await call(`/api/projects/${proj.id}/stage`, 'PUT', { stage: 'nonsense' })).status, 400);
-  assert.equal((await call(`/api/projects/${proj.id}/stage`, 'PUT', { stage: 'maintenance', note: 'live now' })).body.stage, 'maintenance');
+  const maintenance = await call(`/api/projects/${proj.id}/stage`, 'PUT', { stage: 'maintenance', note: 'live now' });
+  assert.equal(maintenance.status, 202);
+  assert.equal(maintenance.body.stage, 'building');
+  assert.equal((await call(`/api/approvals/${maintenance.body.approval.id}/decide`, 'POST', { decision: 'approve' })).status, 200);
+  assert.equal(engine.stageOf(engine.agents[proj.id]), 'maintenance');
   assert.match(engine._system(engine.agents[proj.id]) + engine._planContext(engine.agents[proj.id]), /Maintenance/);
   assert.equal((await call(`/api/projects/${proj.id}/stage`, 'PUT', { stage: 'closed' })).body.stage, 'closed');
   const closedSend = await call(`/api/agents/${proj.id}/messages`, 'POST', { text: 'hello' });
@@ -1443,14 +1447,49 @@ let orgIds;
   assert.equal((await call(`/api/projects/${proj.id}/owner`, 'PUT', { agent: 'nobody' })).status, 400);
   assert.equal((await call(`/api/projects/${proj.id}/owner`, 'PUT', { agent: proj.id })).status, 400, 'not its own owner');
   assert.equal((await call(`/api/projects/${ceo.id}/owner`, 'PUT', { agent: ne.id })).status, 404, 'the main chat is not a project');
-  assert.equal((await call(`/api/projects/${proj.id}/owner`, 'PUT', { agent: ne.id })).status, 200);
+  await call(`/api/agents/${ceo.id}/trust`, 'POST', { level: 2 });
+  await call(`/api/agents/${ne.id}/trust`, 'POST', { level: 1 });
+  const bridge = engine.beginApprovalBridge(root);
+  const command = () => engine.requestCommandApproval(bridge.token, { tool_name: 'Bash', input: { command: 'git status' } });
+  try {
+    assert.equal((await command()).behavior, 'allow', 'the project inherits command trust from the owner');
+    const block = engine.policy.add({ agent: ceo.id, project: root.id, kind: 'command', action: 'deny', scope: 'program', command: 'git' });
+    assert.equal((await command()).behavior, 'deny', 'the owner’s scoped deny rule beats inherited trust');
+    engine.policy.remove(block.id);
+  } finally { engine.endApprovalBridge(bridge); }
+  await call(`/api/agents/${proj.id}/trust`, 'POST', { level: 0 });
+  assert.equal(engine._commandTrust(root).level, 0, 'the project can override trust');
+  await call(`/api/agents/${proj.id}/trust`, 'POST', { inherit: true });
+  assert.equal(engine._commandTrust(root).level, 2, 'the project can return to inheritance');
+  const takeover = () => call(`/api/projects/${proj.id}/owner`, 'PUT', { agent: ne.id });
+  const request = await takeover();
+  assert.equal(request.status, 202);
+  assert.equal(engine.ownerOf(root).id, ceo.id);
+  assert.equal((await takeover()).body.approval.id, request.body.approval.id, 'retrying keeps the existing approval');
+  await call(`/api/approvals/${request.body.approval.id}/decide`, 'POST', { decision: 'deny' });
+  assert.equal(engine.ownerOf(root).id, ceo.id);
+  const fresh = await takeover();
+  const approve = () => call(`/api/approvals/${fresh.body.approval.id}/decide`, 'POST', { decision: 'approve' });
+  root.status = 'waiting';
+  assert.equal((await approve()).status, 409, 'an active project keeps its current owner');
+  root.status = 'idle';
+  assert.equal((await approve()).status, 200);
   assert.equal(engine.ownerOf(root).id, ne.id); assert.ok(engine.projectsOwnedBy(ne).some((r) => r.id === proj.id)); assert.ok(!engine.projectsOwnedBy(ceo).some((r) => r.id === proj.id));
+  assert.equal(engine._commandTrust(root).level, 1, 'approved takeover switches the inheritance source');
   assert.match(engine._system(ne), /You lead these projects: Owner test site/);
   assert.ok(engine.messages(proj.id).some((m) => /is now responsible for this project/.test(m.text)));
   // the project is led by its responsible agent: the CEO's identity, team and secrets, and the CEO's specialists can be reached
   assert.equal((await engine._findPeer(ne, 'Owner test site')).peer?.id, proj.id, 'the owner can still reach the project');
-  // a vanished owner falls back to the CEO
-  root.ownerId = 'gone'; assert.equal(engine.ownerOf(root).id, ceo.id);
+  // A vanished owner needs a new approval before the CEO takes over.
+  root.ownerId = 'gone';
+  assert.equal(engine.ownerOf(root), null);
+  assert.equal((await call(`/api/agents/${proj.id}/messages`, 'POST', { text: 'continue work' })).status, 409);
+  const fallback = engine._pendingProjectChange(root.id);
+  assert.equal(fallback.change.nextOwner, ceo.id);
+  engine.decide(fallback.id, { decision: 'deny' });
+  root.ownerId = ne.id;
+  delete ceo.trust;
+  delete ne.trust;
   assert.ok((await call('/api/state')).body.agents.find((a) => a.id === proj.id));
   assert.match(fsRead(new URL('../public/app.js', import.meta.url), 'utf8'), /Responsible: \$\{ownerOf\(a\)/);
 }
@@ -1571,7 +1610,7 @@ let orgIds;
     assert.throws(() => engine.policy.add({ kind: 'command', action: 'allow', scope: 'program', command: 'curl; rm', agent: ag.id }), /program name/);
   }
   { // a hire that cannot go ahead says why, and a hire waiting for approval is announced in the chat
-    const lead = Object.values(engine.agents).find((a) => !a.parentId && a.kind !== 'general') || Object.values(engine.agents).find((a) => !a.parentId);
+    const lead = orgIds.ceo;
     const tick = () => new Promise((r) => setImmediate(r));
     const said = (agent) => (engine.messages(agent.id) || []).filter((m) => m.role === 'system').map((m) => m.text);
     const before = said(lead).length;
@@ -2130,11 +2169,16 @@ let orgIds;
   }
   { // the master trust slider sets every agent at once; single agents can still be moved afterwards
     assert.throws(() => engine.setTrustAll({ level: 9 }), /0 to 5/);
-    assert.equal(engine.setTrustAll({ level: 2 }).count, Object.keys(engine.agents).length);
-    assert.ok(Object.values(engine.agents).every((a) => a.trust === 2), 'every agent is at position 2');
-    engine.setTrust(Object.keys(engine.agents)[0], { level: 4 });
-    assert.equal(Object.values(engine.agents)[0].trust, 4, 'one agent moved on its own');
-    assert.equal(Object.values(engine.agents)[1].trust, 2, 'the others stay where the master put them');
+    const all = Object.values(engine.agents);
+    const agents = all.filter((a) => !engine._isProject(a));
+    const projects = all.filter((a) => engine._isProject(a));
+    const overrides = projects.map((a) => a.trust);
+    assert.equal(engine.setTrustAll({ level: 2 }).count, agents.length);
+    assert.ok(agents.every((a) => a.trust === 2), 'every listed agent is at position 2');
+    assert.deepEqual(projects.map((a) => a.trust), overrides, 'the master setting preserves project overrides');
+    engine.setTrust(agents[0].id, { level: 4 });
+    assert.equal(agents[0].trust, 4, 'one agent moved on its own');
+    assert.equal(agents[1].trust, 2, 'the others stay where the master put them');
   }
   assert.ok(fsStat(helper).mode & 0o111, 'the helper is executable');
   await call('/api/vault/lock', 'POST', {});
@@ -2174,9 +2218,10 @@ let orgIds;
   // peers: a project can message the CEO's specialists by name
   assert.equal((await engine._findPeer(root, ne.name)).peer?.id, ne.id);
   // the responsible agent can be someone else, and then they are the one acting
-  assert.equal((await call(`/api/projects/${proj.id}/owner`, 'PUT', { agent: se.id })).status, 200);
+  const handover = await call(`/api/projects/${proj.id}/owner`, 'PUT', { agent: se.id });
+  assert.equal(handover.status, 202);
+  assert.equal((await call(`/api/approvals/${handover.body.approval.id}/decide`, 'POST', { decision: 'approve' })).status, 200);
   assert.equal(engine._persona(root).id, se.id); assert.ok(engine._system(root).includes(`You are "${se.name}"`));
-  assert.match(fsRead(new URL('../public/app.js', import.meta.url), 'utf8'), /Led by \$\{ownerOf\(a\)/);
 }
 
 // ---- sign-in with a username and password ----
@@ -3358,8 +3403,13 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.match(help(mk('Stopped')).why, /stopped/);
   assert.match(help(mk('something odd happened')).why, /something odd happened/); assert.ok(help(mk('x')).steps.length >= 2, 'always steps to follow');
   assert.match(help(mk('whatever', { assignee: null })).why, /Nobody is assigned/);
-  const holder = mk('Needs an answer'); const aq = engine._ask(ceo2, { kind: 'plan', title: 'Needs the stuck-help check' }).catch(() => {});
-  assert.match(help(holder).why, /waiting for your answer: "Needs the stuck-help check"/); engine.stop(ceo2.id); await aq;
+  const holder = mk('Needs an answer');
+  engine.curTask.set(ceo2.id, holder.id);
+  const aq = engine._ask(ceo2, { kind: 'plan', title: 'Needs the stuck-help check' }).catch(() => {});
+  assert.match(help(holder).why, /waiting for your answer to "Needs the stuck-help check"/);
+  assert.doesNotMatch(help(mk('Needs a different answer')).why, /Needs the stuck-help check/);
+  engine.curTask.delete(ceo2.id);
+  engine.stop(ceo2.id); await aq;
   const src = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(src.includes('What happened') && src.includes('stuckBox(t.help)'), 'the task page and tab show it');
 }
 

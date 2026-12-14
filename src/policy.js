@@ -62,7 +62,7 @@ export class Policy {
       // Creating, hiring or retiring an agent is never covered by a broad "allow anything" rule. Only a rule written for that kind of request can allow it.
       if (r.kind === 'any' && r.action === 'allow' && AGENT_KINDS.has(ctx.kind)) continue;
       if (r.project && r.project !== ctx.project) continue;
-      if (r.agent && r.agent !== ctx.agent) continue;
+      if (r.agent && r.agent !== ctx.agent && r.agent !== ctx.owner) continue;
       if (r.kind === 'command') {
         if (!commandRuleCovers(r, ctx.command)) continue;
         // A broad rule (any program, or read-only) never covers a command on the safety list. Only an exact rule or "allow everything for this agent" can.

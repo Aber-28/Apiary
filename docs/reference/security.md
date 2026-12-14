@@ -17,6 +17,10 @@ Agents can run commands on your computer, so Apiary is strict by default.
 * **You decide.** By default agents must ask before creating sub-agents or merging their work, and nothing is pushed until you open a pull request. See [Approvals and review](../using-apiary/approvals.md).
 * **Limits.** Team depth, size, delegation rounds and agent-to-agent messages are capped, and agents cannot wait on each other in a circle.
 
+## Project command approvals
+
+**Settings → Access and safety** shows the command approval settings for people on your agent team. In a project's **Details**, use **Command approvals** to inherit its owner's command trust and approval rules or set a project override. Existing project trust levels count as overrides until you select **Inherit from owner**. The setting applies to commands routed through Apiary's approval bridge for Claude Code. Codex uses its own sandbox, and the project keeps its configured Safe or Full access.
+
 ## Using it beyond your own computer
 
 Start it with `apiary start --lan`. This enables an access token and accepts requests addressed to an IP address (which cannot be used for DNS rebinding). Host names must be listed in `APIARY_ALLOWED_HOSTS`. Put it behind HTTPS or a VPN if it leaves a network you trust. Turn on a username and password (Security > Sign-in) so you do not need the long link. Plain http sends the password unencrypted, so outside a network you trust use an SSH tunnel, Tailscale or an https reverse proxy. Do **not** expose it directly to the internet: anyone who can sign in can run commands as your user.

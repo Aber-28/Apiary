@@ -345,18 +345,29 @@ try {
   const originalExec = engine._exec;
   let releaseFollowup;
   const runningFollowup = new Promise((resolve) => { releaseFollowup = resolve; });
-  engine._exec = () => runningFollowup;
+  let followupTurns = 0;
+  engine._exec = (agent, ...args) => {
+    if (engine.curTask.get(agent.id) !== followupTask.id) return originalExec.call(engine, agent, ...args);
+    if (++followupTurns > 1) return runningFollowup;
+    return '```apiary-approval\n{"title":"Approve the report review","detail":"Review the existing report and record its result."}\n```';
+  };
   try {
     await open(`#/task/${followupTask.id}`);
     await page.getByRole('region', { name: 'Checklist' }).getByText('Compare the report').waitFor();
     await page.getByRole('link', { name: `${internalHandoff.code} ${internalHandoff.title}`, exact: true }).waitFor();
     await page.getByRole('textbox', { name: 'What to tell the agent next' }).fill('Please check the result again.');
     await page.getByRole('button', { name: 'Reopen and send', exact: true }).click();
+    const approval = page.getByRole('region', { name: 'Waiting for you' });
+    await approval.getByText('Approve the report review', { exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, `#/task/${followupTask.id}`);
+    await approval.getByRole('button', { name: 'Approve', exact: true }).click();
+    await approval.waitFor({ state: 'hidden' });
     await page.locator('.st-working').getByText('Working', { exact: true }).waitFor({ timeout: 5000 });
     const reopened = (await call(`/api/tasks/${followupTask.id}`)).body;
     assert.equal(reopened.code, followupTask.code);
     assert.equal(reopened.status, 'inprogress');
   } finally {
+    if (engine.approvals().some((a) => a.taskId === followupTask.id && a.status === 'pending')) engine.stop(projectId);
     releaseFollowup('Verified the browser fixture.');
     await engine.chains.get(projectId);
     engine._exec = originalExec;
@@ -365,8 +376,27 @@ try {
 
   // Maintenance setup and a saved Proxmox request are available from the UI.
   await call('/api/infra', 'POST', { name: 'Demo website', type: 'website', url: 'https://shop.example.test' });
-  await call('/api/projects/' + projectId + '/stage', 'PUT', { stage: 'maintenance' });
+  const projectLead = engine.agents[projectId];
+  const nextOwner = await engine.general();
+  await open('#/access');
+  await page.getByRole('heading', { name: 'How much may each agent do without asking?' }).waitFor();
+  assert.equal(await page.getByRole('slider', { name: `How much ${projectLead.name} may do without asking`, exact: true }).count(), 0);
   await open('#/project/' + projectId);
+  const projectStage = page.getByRole('combobox', { name: 'Project stage' });
+  await projectStage.selectOption('maintenance');
+  const maintenanceApproval = page.getByRole('region', { name: 'Waiting for you' }).getByRole('button', { name: 'Approve maintenance' });
+  await maintenanceApproval.waitFor();
+  assert.equal(await projectStage.inputValue(), 'building');
+  await maintenanceApproval.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Project stage"]')?.value === 'maintenance');
+  const responsible = page.getByRole('combobox', { name: 'Responsible agent' });
+  await responsible.selectOption(nextOwner.id);
+  const handoverApproval = page.getByRole('region', { name: 'Waiting for you' }).getByRole('button', { name: 'Approve handover' });
+  await handoverApproval.waitFor();
+  assert.equal(engine.ownerOf(projectLead), null);
+  await handoverApproval.click();
+  await page.waitForFunction((id) => document.querySelector('[aria-label="Responsible agent"]')?.value === id, nextOwner.id);
+  assert.equal(engine.ownerOf(projectLead).id, nextOwner.id);
   await page.getByRole('tab', { name: 'Maintenance', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Demo website · Page title and meta description' }).check();
   await page.getByRole('button', { name: 'Approve and enable checks' }).click();

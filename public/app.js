@@ -186,18 +186,21 @@ function moreMenu(label, items) {
   return wrap;
 }
 document.addEventListener('click', (e) => { for (const w of document.querySelectorAll('.more-wrap.open')) if (!w.contains(e.target)) { w.classList.remove('open'); w.querySelector('button').setAttribute('aria-expanded', 'false'); } });
-// Small pop-up panels in the top bar (Help, Server): click to open, click outside or press Escape to close.
-function popover(boxSel, btnSel, menuSel) {
+// Small pop-up panels in the top bar: click to open, click outside or press Escape to close.
+function popover(boxSel, btnSel, menuSel, onOpen) {
   const box = $(boxSel), btn = $(btnSel), menu = $(menuSel); if (!box) return () => {};
   const set = (open) => { menu.hidden = !open; btn.setAttribute('aria-expanded', String(open)); };
-  btn.addEventListener('click', () => set(menu.hidden));
+  btn.addEventListener('click', () => { set(menu.hidden); if (!menu.hidden) onOpen?.(); });
   document.addEventListener('click', (e) => { if (!menu.hidden && !box.contains(e.target)) set(false); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { set(false); btn.focus(); } });
   menu.addEventListener('click', (e) => { if (e.target.closest('a')) set(false); });
   return () => set(false);
 }
 const closeHelp = popover('#helpbox', '#help', '#helpmenu'), closeSrv = popover('#srvbox', '#srv', '#srvmenu');
-addEventListener('hashchange', () => { closeHelp(); closeSrv(); if (wip.open) { wip.open = false; wip.pinned = false; drawWip(); } });
+const providerSwitchPanel = $('#provider-switch-panel');
+const providerSwitch = providerFailoverPanel(providerSwitchPanel);
+const closeProviderSwitch = popover('#provider-switch', '#provider-switch-button', '#provider-switch-panel', providerSwitch.open);
+addEventListener('hashchange', () => { closeHelp(); closeSrv(); closeProviderSwitch(); if (wip.open) { wip.open = false; wip.pinned = false; drawWip(); } });
 $('#menu').onclick = () => $('#side').classList.toggle('open');
 // tapping outside the open menu (or pressing Escape) closes it
 // A tap inside the menu never closes it. The path is read from the event itself, because tapping a folder redraws the menu and the tapped button is no longer in the page by the time this runs.
@@ -466,6 +469,7 @@ function connectEvents() {
     if (['agent', 'removed', 'activity', 'task'].includes(ev.type)) wipSoon();
     if (['agent', 'removed'].includes(ev.type)) renderSide(); else if (ev.type === 'activity') wipSoon();
     if (ev.type === 'approval') toastIfPending(ev.approval);
+    if (ev.type === 'provider-failover' && !providerSwitchPanel.hidden) providerSwitch.load();
     deliverToPage(ev);
   };
 }
@@ -2964,9 +2968,9 @@ function matchCard() {
   };
   intro(); return box;
 }
-function providerFailoverCard() {
+function providerFailoverPanel(panel) {
   const endpoint = '/api/provider-failover';
-  const content = h('div', {}, h('p', { class: 'hint' }, 'Checking providers…'));
+  const content = h('div');
   const notice = h('div', { role: 'status' });
   const name = (id) => PNAME[id] || id;
   const opposite = (id) => id === 'claude' ? 'codex' : 'claude';
@@ -3032,10 +3036,18 @@ function providerFailoverCard() {
       if (request === revision) content.replaceChildren(h('p', { class: 'hint' }, e.message), h('button', { type: 'button', class: 'btn', onclick: load }, 'Retry'));
     }
   };
-  load();
-  return { load, element: h('div', { class: 'card', style: 'max-width:760px;margin-top:16px' }, h('h2', {}, 'Team provider failover'),
+  const open = () => {
+    if (!submitting) {
+      destination = queuedTarget = undefined;
+      notice.textContent = '';
+      content.replaceChildren(h('p', { class: 'hint', role: 'status' }, 'Checking providers…'));
+    }
+    load();
+  };
+  panel.append(h('h2', { id: 'provider-switch-heading' }, 'Team provider failover'),
     h('p', { class: 'hint' }, 'Idle agents switch immediately. Agents who are working or waiting for approval switch when their current work finishes.'),
-    content, notice) };
+    content, notice);
+  return { load, open };
 }
 // ---------- settings ----------
 function pageAppearance() {
@@ -3050,7 +3062,6 @@ function pageAppearance() {
 // How agents work: writing style, model suggestions, matching models to jobs and handover notes (moved here from Appearance).
 function pageBehaviour() {
   crumbs('Settings', 'Agent behaviour');
-  const failover = providerFailoverCard();
   const draw = () => view.replaceChildren(h('h1', {}, 'Agent behaviour'), h('p', { class: 'sub-title' }, 'How your agents write, which models they use, and what they leave for each other.'),
     h('div', { class: 'card', style: 'max-width:560px' }, h('h2', {}, 'Writing style'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.plainEnglish, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { plainEnglish: e.target.checked }); S.plainEnglish = e.target.checked; }) }), ' Agents write in plain, simple English'), h('p', { class: 'hint' }, 'On by default: short sentences and everyday words. Turn it off if you prefer technical language.')),
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Model suggestions'),
@@ -3062,10 +3073,8 @@ function pageBehaviour() {
       }) }), ' Let Apiary change models automatically, without asking'),
       S.modelAuto ? h('p', { class: 'warnbox' }, 'On. Apiary may use a more capable model without asking, which uses more tokens, and may move an agent to a cheaper model when the work is easy. There is no guarantee an agent keeps the same model. Every change is shown in the chat and the audit log.') : h('p', { class: 'hint' }, 'Off (recommended). You approve each suggestion yourself.')),
     matchCard(),
-    failover.element,
     h('div', { class: 'card', style: 'max-width:560px;margin-top:16px' }, h('h2', {}, 'Handover notes'), h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.handover, onchange: guard(async (e) => { await api('/api/settings', 'PUT', { handover: e.target.checked }); S.handover = e.target.checked; toast('Saved'); }) }), ' Agents keep a short handover note for multi-step work'), h('p', { class: 'hint' }, 'One small file per task, overwritten each time. If Claude and Codex swap because one hit its limit, the other reads it and carries on. Notes are deleted 7 days after their last update. Turn it off to save a little usage.')));
   draw();
-  page = { update: (ev) => { if (ev.type === 'provider-failover') failover.load(); } };
 }
 
 // ---------- who is working right now ----------

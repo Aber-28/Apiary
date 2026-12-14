@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.106.0-beta.13
+
+- Switch the team between Claude and Codex from **Switch AI** beside **Server** on any page.
+
 ## 0.106.0-beta.12
 
 - Keep ordinary requests on one board task. Proposed steps go on its checklist and delegated work appears under Subtasks.

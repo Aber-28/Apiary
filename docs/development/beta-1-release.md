@@ -1,6 +1,6 @@
 # PostgreSQL-managed beta
 
-Apiary `0.106.0-beta.13` is available for a single-owner pilot. Use **Switch AI** in the top bar to switch the team between Claude and Codex from any page. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
+Apiary `0.106.0-beta.14` is available for a single-owner pilot. Projects can inherit their owner's command approvals. Review ownership handovers and moves to Maintenance under **Approvals**. [Changelog](https://github.com/Aber-28/Apiary/blob/main/CHANGELOG.md)
 
 ## Clean installation
 

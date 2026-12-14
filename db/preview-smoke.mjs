@@ -257,6 +257,13 @@ try {
  assert.equal((await call(projectStatus)).ready,false);
  await call(projectStage,{stage:'maintenance'},409,'PUT');
  await call('/api/tasks/'+legacyExtra.id,{},200,'DELETE');
+ const moveToMaintenance=await call(projectStage,{stage:'maintenance'},202,'PUT');
+ assert.equal(moveToMaintenance.stage,'building');
+ const decideMaintenance='/api/approvals/'+moveToMaintenance.approval.id+'/decide';
+ const lateWork=await call('/api/tasks',{title:'Work added before approving Maintenance',project:project.id,assignee:project.id},201);
+ await call(decideMaintenance,{decision:'approve'},409);
+ await call('/api/tasks/'+lateWork.id,{},200,'DELETE');
+ await call(decideMaintenance,{decision:'approve'});
  assert.equal((await call(projectStage,{stage:'maintenance'},200,'PUT')).stage,'maintenance');
  assert.equal((await call(projectStage,{stage:'closed'},200,'PUT')).stage,'closed');
  console.log('Project-level stage transitions require fresh independently verified task evidence');

@@ -60,7 +60,9 @@ The web interface uses a small JSON API. It is the same API the `apiary` command
 | GET | `/api/provider-usage` | Usage as reported by Claude and Codex themselves (cached, refreshed hourly) |
 | POST | `/api/provider-usage/refresh` | Refresh now (`{id}` for one AI) |
 | PUT | `/api/settings` | includes `updateCheck`: `daily`, `weekly`, `monthly` or `manual` |
-| PUT | `/api/projects/:id/stage` | Set `{stage: building\|maintenance\|closed, note}` |
+| PUT | `/api/projects/:id/stage` | Set `{stage: building\|maintenance\|closed, note}`. Requests to enter Maintenance return `202` and an `approval`. |
+| PUT | `/api/projects/:id/owner` | Request a handover with `{agent}`. Returns `202` and an `approval` when the owner would change. |
+| POST | `/api/agents/:id/trust` | Set `{level}` from 0 to 5 or send `{inherit: true}` for a project lead to inherit from the owner. |
 | GET | `/api/export?vault=0\|1&files=0\|1` | Download everything as a .tar.gz (`&info=1` shows what is included) |
 | POST | `/api/import` | Upload an export (`content-type: application/gzip`, header `x-apiary-import: 1`, header `x-vault-passphrase` URL-encoded); Apiary then restarts |
 | GET/PUT/DELETE | `/api/projects/:id/plan` | Read, edit or clear a project's phased plan |

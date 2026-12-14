@@ -260,7 +260,7 @@ export class Engine extends EventEmitter {
     const id = id8();
     const tkt = fields.ticketId ? null : this._ticketOfWork(agent);
     const rec = this._approvalNo({ id, agentId: agent.id, agentName: agent.name, projectId: this.rootOf(agent).id, status: 'pending', createdAt: Date.now(), ...(tkt ? { ticketId: tkt } : {}), ...fields });
-    const rule = manual ? null : this.policy.match({ kind: fields.kind, title: fields.title, secret: fields.secret, project: rec.projectId, agent: agent.id, command: ctx.command });
+    const rule = manual ? null : this.policy.match({ kind: fields.kind, title: fields.title, secret: fields.secret, project: rec.projectId, agent: agent.id, owner: ctx.owner, command: ctx.command });
     if (rule) {   // one of your rules decides, so nobody is asked
       const allow = rule.action === 'allow';
       Object.assign(rec, { status: allow ? 'approved' : 'denied', decidedAt: Date.now(), auto: true, rule: rule.id, note: allow ? `Allowed automatically by your rule. ${this.policy.describe(rule)}` : `Blocked by your rule. ${this.policy.describe(rule)}`, ...(allow && fields.kind === 'secret' ? { mode: 'once' } : {}) });
@@ -293,7 +293,7 @@ export class Engine extends EventEmitter {
       if (signal?.aborted) cancel();
     }).finally(() => signal?.removeEventListener('abort', cancel));
   }
-  decide(id, { decision, note, only, names, mode, models, secret, phases, pick } = {}) {
+  decide(id, { decision, note, only, names, mode, models, secret, phases, pick } = {}, { managedVerified = false } = {}) {
     const rec = this.store.data.approvals[id];
     if (!rec) throw httpErr(404, 'No such approval');
     if (rec.status !== 'pending' || !this.pending.has(id)) throw httpErr(409, 'This request was already answered or has expired');
@@ -329,6 +329,18 @@ export class Engine extends EventEmitter {
       rec.secretName = name;
       note = `Saved to the vault as "${name}".`;
     }
+    if (decision === 'approve' && rec.kind === 'project-change') {
+      if (rec.change.maintenance && this.managedProjectCompletion(rec.projectId) && !managedVerified) {
+        throw httpErr(400, 'Approve in Apiary after PostgreSQL verification.');
+      }
+      this._applyProjectChange(rec);
+    }
+    if (decision === 'approve' && rec.kind === 'complete') {
+      const root = this.agents[rec.projectId];
+      if (!root || this.stageOf(root) !== 'building' || (this.ownerOf(root)?.id || null) !== rec.finishOwner || this.managedProjectCompletion(root.id)) {
+        throw httpErr(409, 'The project changed. Deny this request and review its current stage and owner.');
+      }
+    }
     rec.status = decision === 'approve' ? 'approved' : 'denied';
     rec.note = String(note || '').slice(0, 1000);
     if (decision === 'approve' && only) rec.only = only;
@@ -345,7 +357,7 @@ export class Engine extends EventEmitter {
     const p = this.pending.get(id); this.pending.delete(id);
     this.audit.add('approval', { actor: 'You', project: this.agents[rec.agentId] ? this._pname(this.agents[rec.agentId]) : '', action: `${rec.status}: ${rec.title}`, detail: `${rec.agentName || ''}${rec.mode === 'always' ? ' (always)' : ''}`.trim() });
     this.emit('event', { type: 'approval', approval: rec });
-    this.store.save();
+    if (rec.kind === 'project-change') this.store.flush(); else this.store.save();
     if (decision === 'deny' && ['plan', 'merge', 'spawn', 'hire'].includes(rec.kind) && this.agents[rec.agentId]) this.noteRun(this.agents[rec.agentId], false);
     p.resolve({ decision, pick: rec.pick, note: rec.note, only: rec.only, names: rec.names, mode: rec.mode, models: rec.models, phases: rec.kind === 'plan' ? rec.phases : undefined, edited: rec.edited });
     return rec;
@@ -1025,6 +1037,12 @@ export class Engine extends EventEmitter {
     if (!from && !opts.noQuick) { const q = this._quick(agent, text, opts); if (q !== null) return Promise.resolve(q); }
     const rt = this.rootOf(agent);
     if (rt.kind !== 'general' && this.stageOf(rt) === 'closed') throw httpErr(409, 'This project is closed. Reopen it (Projects page) to continue. Nothing has been deleted.');
+    const project = this.agents[task?.project || this.projectFor.get(agent.id)] || rt;
+    if (this._isProject(project) && project.ownerId && !this.ownerOf(project)) {
+      const replacement = this._ceo();
+      if (replacement && !this._pendingProjectChange(project.id)) this.requestProjectChange(project.id, { agent: replacement.id });
+      throw httpErr(409, 'The project owner is unavailable. Approve a new owner before starting work.');
+    }
     if (task?.status === 'done' && opts.reopenTask) {
       this.tasks.update(task.id, { status: 'inprogress', reason: 'Reopened by a follow-up message' });
       this.emit('event', { type: 'task', taskId: task.id });
@@ -1302,16 +1320,21 @@ export class Engine extends EventEmitter {
   setTrust(id, b = {}) {
     const agent = this.agents[id];
     if (!agent) throw httpErr(404, 'No such agent');
-    const level = this._trustLevel(b);
-    this._applyTrust(agent, level);
-    this.audit.add('system', { actor: 'You', project: this._pname(agent), action: `set how much ${agent.name} may do without asking`, detail: TRUST_LEVELS[level] });
+    const inherit = b.inherit === true;
+    if (inherit && (!this._isProject(agent) || b.level !== undefined)) throw httpErr(400, 'Choose owner inheritance for a project or specify a trust level from 0 to 5.');
+    if (inherit) {
+      delete agent.trust;
+      this.emit('event', { type: 'agent', agent });
+    } else this._applyTrust(agent, this._trustLevel(b));
+    const { level } = this._commandTrust(agent);
+    this.audit.add('system', { actor: 'You', project: this._pname(agent), action: `set how much ${agent.name} may do without asking`, detail: inherit ? 'Inherit from owner' : TRUST_LEVELS[level] });
     this.store.save();
-    return { id, trust: level, text: TRUST_LEVELS[level] };
+    return { id, trust: inherit ? null : level, text: inherit ? 'Inherit from owner' : TRUST_LEVELS[level] };
   }
   // The master slider: sets every agent to the same position. Each agent can then be moved on its own.
   setTrustAll(b = {}) {
     const level = this._trustLevel(b);
-    const agents = Object.values(this.agents);
+    const agents = Object.values(this.agents).filter((a) => !this._isProject(a));
     for (const a of agents) this._applyTrust(a, level);
     this.audit.add('system', { actor: 'You', action: `set how much all ${agents.length} agents may do without asking`, detail: TRUST_LEVELS[level] });
     this.store.save();
@@ -1326,6 +1349,10 @@ export class Engine extends EventEmitter {
   _applyTrust(agent, level) {
     agent.trust = level;
     this.emit('event', { type: 'agent', agent });
+  }
+  _commandTrust(agent) {
+    const owner = this._isProject(agent) && agent.trust == null ? this.ownerOf(agent) : null;
+    return { owner: owner?.id, level: Math.trunc(Number(owner?.trust ?? agent.trust)) || 0 };
   }
   async requestCommandApproval(token, body = {}) {
     const run = this.approvalRuns.get(token);
@@ -1342,8 +1369,8 @@ export class Engine extends EventEmitter {
     const canExact = !!parsed && shown === command && command.length <= 500;
     try {
       // Explicit deny and ask rules take precedence over automatic trust.
-      const action = this.policy.match({ kind: 'command', title, project: this.rootOf(agent).id, agent: agent.id, command: isShell ? command : '' }, { includeAsk: true })?.action;
-      const level = Math.trunc(Number(agent.trust)) || 0;
+      const { owner, level } = this._commandTrust(agent);
+      const action = this.policy.match({ kind: 'command', title, project: this.rootOf(agent).id, agent: agent.id, owner, command: isShell ? command : '' }, { includeAsk: true })?.action;
       if (action !== 'deny' && action !== 'ask' && (isShell ? levelAllows(level, command) : level >= 5)) {
         this._recordAuto(agent, { title, detail: shown, status: 'approved', note: `Allowed automatically by the trust setting: ${TRUST_LEVELS[level]}.` });
         return { behavior: 'allow', updatedInput: input };
@@ -1353,7 +1380,7 @@ export class Engine extends EventEmitter {
       const waitMs = Number(process.env.APIARY_APPROVAL_WAIT_MS) || 4 * 60 * 1000;
       const timer = AbortSignal.timeout(waitMs);
       let ans;
-      try { ans = await this._ask(agent, fields, { command: isShell ? command : '', signal: signal ? AbortSignal.any([signal, timer]) : timer }); }
+      try { ans = await this._ask(agent, fields, { owner, command: isShell ? command : '', signal: signal ? AbortSignal.any([signal, timer]) : timer }); }
       catch (e) {
         if (timer.aborted && !signal?.aborted) {
           const mins = Math.round(waitMs / 60000) || 1;
@@ -1547,18 +1574,64 @@ export class Engine extends EventEmitter {
   // ----- project stages: Building, then Maintenance, finally Closed (nothing is ever deleted) -----
   stageOf(root) { return root.stage || 'building'; }
   // The agent responsible for a project (its lead does the work). The CEO unless you choose someone else.
-  ownerOf(root) { return (root.ownerId && this.agents[root.ownerId]) || (this.orgDone ? this._ceo() : null); }
+  ownerOf(root) {
+    const owner = root.ownerId ? this.agents[root.ownerId] : this.orgDone ? this._ceo() : null;
+    return owner && !owner.retired ? owner : null;
+  }
   projectsOwnedBy(agent) { return Object.values(this.agents).filter((r) => !r.parentId && r.kind !== 'general' && r.id !== agent.id && this.ownerOf(r)?.id === agent.id); }
-  setOwner(rootId, agentId) {
+  _pendingProjectChange(rootId) {
+    return Object.values(this.store.data.approvals).find((r) => r.status === 'pending' && r.projectId === rootId && r.kind === 'project-change');
+  }
+  _projectOwnerCandidate(root, id) {
+    const agent = this.agents[id];
+    if (!agent || agent.retired || agent.id === root.id || !this.assignable().some((a) => a.id === id)) throw httpErr(400, 'Choose an active agent from the list');
+    return agent;
+  }
+  requestProjectChange(rootId, { agent, maintenance = false, note = '' }) {
     const root = this.agents[rootId];
-    if (!root || root.parentId || root.kind === 'general') throw httpErr(404, 'No such project');
-    const who = this.agents[agentId];
-    if (!who || !this.assignable().some((a) => a.id === agentId) || who.id === root.id) throw httpErr(400, 'Choose an agent from the list');
-    if (this.ownerOf(root)?.id === who.id && root.ownerId) return root;
-    root.ownerId = who.id;
-    this._msg(root, { role: 'system', text: `${who.name} is now responsible for this project` });
-    this.emit('event', { type: 'agent', agent: root }); this.store.save();
-    return root;
+    if (!root || !this._isProject(root)) throw httpErr(404, 'No such project');
+    const current = this.ownerOf(root), stage = this.stageOf(root);
+    const next = maintenance ? current : this._projectOwnerCandidate(root, agent);
+    if (maintenance ? stage === 'maintenance' : next.id === current?.id) return null;
+    if (maintenance && root.ownerId && !next) throw httpErr(409, 'Approve a new project owner before moving it to Maintenance.');
+    if (maintenance) this.assertManagedProjectComplete(rootId);
+    const pending = this._pendingProjectChange(rootId);
+    if (pending) {
+      if (pending.change.maintenance === maintenance && pending.change.nextOwner === (next?.id || null)) return pending;
+      throw httpErr(409, 'Answer the pending project approval first.');
+    }
+    const trust = Math.trunc(Number(root.trust ?? next?.trust)) || 0;
+    const change = { maintenance, stage, previousOwner: root.ownerId || current?.id || null, nextOwner: next?.id || null, trust, inherits: root.trust == null, access: root.access, note: String(note || '').slice(0, 300) };
+    const responsibility = maintenance ? `${next?.name || 'The project lead'} will remain responsible for this project.`
+      : `${next.name} will take over from ${current?.name || 'the project lead'}.`;
+    const permission = root.access === 'full' ? 'The project uses Full access.' : `Command approvals ${change.inherits && next ? `inherit from ${next.name}` : 'use the project setting'} (${TRUST_LEVELS[trust]}).`;
+    this._ask(root, {
+      kind: 'project-change', change,
+      title: maintenance ? `Move ${root.name} to Maintenance?` : `Let ${next.name} take over ${root.name}?`,
+      detail: `${responsibility} ${permission} The project keeps its files, tasks and settings.`,
+    }, { manual: true }).catch(() => {});
+    return this._pendingProjectChange(rootId);
+  }
+  _applyProjectChange({ projectId, change }) {
+    const root = this.agents[projectId];
+    if (!root || !this._isProject(root)) throw httpErr(404, 'No such project');
+    const current = this.ownerOf(root);
+    if ((root.ownerId || current?.id || null) !== change.previousOwner || this.stageOf(root) !== change.stage) {
+      throw httpErr(409, 'The project changed. Deny this request and request the change again.');
+    }
+    const next = change.maintenance ? current : this._projectOwnerCandidate(root, change.nextOwner);
+    const trust = Math.trunc(Number(root.trust ?? next?.trust)) || 0;
+    if ((next?.id || null) !== change.nextOwner || trust !== change.trust || (root.trust == null) !== change.inherits || root.access !== change.access) {
+      throw httpErr(409, 'The owner or command settings changed. Deny this request and request the change again.');
+    }
+    if (change.maintenance) { this.setStage(root.id, 'maintenance', change.note); return; }
+    const workers = this.tree(root.id).concat([...this.projectFor].filter(([, project]) => project === root.id).map(([id]) => id));
+    if (workers.some((id) => this.agents[id] && this._providerChangeBusy(this.agents[id]))) throw httpErr(409, 'Let the project’s active work finish before approving the handover.');
+    root.ownerId = next.id;
+    root.sessionId = null;
+    delete root.history;
+    this._msg(root, { role: 'system', text: `${next.name} is now responsible for this project` });
+    this.emit('event', { type: 'agent', agent: root });
   }
   _ownerNote(agent) {
     const owned = this.projectsOwnedBy(agent);
@@ -1610,9 +1683,11 @@ export class Engine extends EventEmitter {
   _finishAsk(root, { said = false } = {}) {
     if (!root || root.kind === 'general' || root.parentId || this.stageOf(root) !== 'building' || this.finishAsking.has(root.id)) return null;
     if(this.managedProjectCompletion(root.id))return null; // managed projects use explicit verified stage transitions
+    const owner = this.ownerOf(root);
+    if (this._pendingProjectChange(root.id) || (root.ownerId && !owner)) return null;
     if (Object.values(this.store.data.approvals).some((r) => r.status === 'pending' && r.kind === 'complete' && r.projectId === root.id)) return null;
     this.finishAsking.add(root.id);
-    return this._ask(root, { kind: 'complete', title: `${root.name} looks finished. Close it out?`, detail: `${said ? 'You said it is done. ' : 'Everything in the plan is done and no tasks are waiting. '}**Yes:** it goes to 100% and moves to Maintenance (fixes, security updates and small changes). **No:** it stays in progress and you tell the team what to do next.` }).then((r) => {
+    return this._ask(root, { kind: 'complete', finishOwner: owner?.id || null, title: `Move ${root.name} to Maintenance?`, detail: `${said ? 'You said it is done. ' : 'Everything in the plan is done and no tasks are waiting. '}Approval completes the plan and moves the project to Maintenance under ${owner?.name || 'its project lead'}. The project keeps its settings.` }, { manual: true }).then((r) => {
       if (r.decision === 'approve') { if(this.managedProjectCompletion(root.id))return; this._completePlan(root); this.setStage(root.id, 'maintenance', 'You confirmed it is finished.', 'you'); }
       else { root.finishDeclined = true; this._msg(root, { role: 'system', text: 'Okay, it stays in progress. What does the team need to do now? Tell the lead below.' }); this.store.save(); }
     }).catch(() => {}).finally(() => this.finishAsking.delete(root.id));

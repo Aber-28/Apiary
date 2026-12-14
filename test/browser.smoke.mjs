@@ -365,8 +365,27 @@ try {
 
   // Maintenance setup and a saved Proxmox request are available from the UI.
   await call('/api/infra', 'POST', { name: 'Demo website', type: 'website', url: 'https://shop.example.test' });
-  await call('/api/projects/' + projectId + '/stage', 'PUT', { stage: 'maintenance' });
+  const projectLead = engine.agents[projectId];
+  const nextOwner = await engine.general();
+  await open('#/access');
+  await page.getByRole('heading', { name: 'How much may each agent do without asking?' }).waitFor();
+  assert.equal(await page.getByRole('slider', { name: `How much ${projectLead.name} may do without asking`, exact: true }).count(), 0);
   await open('#/project/' + projectId);
+  const projectStage = page.getByRole('combobox', { name: 'Project stage' });
+  await projectStage.selectOption('maintenance');
+  const maintenanceApproval = page.getByRole('region', { name: 'Waiting for you' }).getByRole('button', { name: 'Approve maintenance' });
+  await maintenanceApproval.waitFor();
+  assert.equal(await projectStage.inputValue(), 'building');
+  await maintenanceApproval.click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Project stage"]')?.value === 'maintenance');
+  const responsible = page.getByRole('combobox', { name: 'Responsible agent' });
+  await responsible.selectOption(nextOwner.id);
+  const handoverApproval = page.getByRole('region', { name: 'Waiting for you' }).getByRole('button', { name: 'Approve handover' });
+  await handoverApproval.waitFor();
+  assert.equal(engine.ownerOf(projectLead), null);
+  await handoverApproval.click();
+  await page.waitForFunction((id) => document.querySelector('[aria-label="Responsible agent"]')?.value === id, nextOwner.id);
+  assert.equal(engine.ownerOf(projectLead).id, nextOwner.id);
   await page.getByRole('tab', { name: 'Maintenance', exact: true }).click();
   await page.getByRole('checkbox', { name: 'Demo website · Page title and meta description' }).check();
   await page.getByRole('button', { name: 'Approve and enable checks' }).click();

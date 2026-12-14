@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.106.0-beta.14
+
+- Projects inherit command approvals from their owner unless they have an override. Review moves to Maintenance and ownership handovers in Approvals. Manage project overrides in each project's details.
+
 ## 0.106.0-beta.13
 
 - Switch the team between Claude and Codex from **Switch AI** beside **Server** on any page.

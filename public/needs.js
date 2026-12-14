@@ -8,7 +8,10 @@ export function quickFor(ap) {
   if (k === 'plan' || k === 'hire') return { review: true, label: k === 'plan' ? 'Review and approve the plan…' : 'Review and approve hiring…', buttons: [] };
   if (k === 'command' || k === 'secret') return { buttons: [{ label: 'Allow once', primary: true, body: { decision: 'approve', mode: 'once' } }, { label: 'Deny', danger: true, body: { decision: 'deny' } }], more: 'More options…' };
   if (k === 'stuck') return { buttons: [{ label: 'Try again', primary: true, body: { decision: 'approve' } }, { label: 'Give up', danger: true, body: { decision: 'deny' } }] };
-  if (k === 'complete') return { buttons: [{ label: 'Yes, close it out', primary: true, body: { decision: 'approve' } }, { label: 'No, there is more to do', body: { decision: 'deny' } }] };
+  if (k === 'project-change' || k === 'complete') return { buttons: [
+    { label: k === 'complete' || ap.change.maintenance ? 'Approve maintenance' : 'Approve handover', primary: true, body: { decision: 'approve' } },
+    { label: 'Deny', danger: true, body: { decision: 'deny' } },
+  ] };
   return { buttons: [{ label: k === 'merge' ? 'Approve merge' : 'Approve', primary: true, body: { decision: 'approve' } }, { label: 'Deny', danger: true, body: { decision: 'deny' } }] };
 }
 

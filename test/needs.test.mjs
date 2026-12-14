@@ -8,7 +8,8 @@ await check('each approval kind gets the same answers as its card, and typing ki
   const b = (k) => quickFor({ kind: k }).buttons.map((x) => x.label);
   assert.deepEqual(b('merge'), ['Approve merge', 'Deny']);
   assert.deepEqual(b('stuck'), ['Try again', 'Give up']);
-  assert.deepEqual(b('complete'), ['Yes, close it out', 'No, there is more to do']);
+  assert.deepEqual(b('complete'), ['Approve maintenance', 'Deny']);
+  assert.equal(quickFor({ kind: 'project-change', change: { maintenance: false } }).buttons[0].label, 'Approve handover');
   assert.deepEqual(b('command'), ['Allow once', 'Deny']);
   assert.deepEqual(b('secret'), ['Allow once', 'Deny']);
   assert.deepEqual(b('troubleshoot'), ['Approve', 'Deny']);

@@ -8,6 +8,7 @@ const earlier = engine.createTask({ title: 'Earlier report', assignee: agent.id,
 const task = engine.createTask({ title: `Resume ${earlier.code} and read the report`, assignee: agent.id, project: agent.id });
 Object.assign(agent, { provider: 'codex', method: 'cli' });
 agent.sessionId = 'previous-session';
+engine.store.data.settings.limits = { maxRounds: 0 };
 const prompts = [];
 engine._runRecovering = async (_agent, _controller, { prompt, approval, system }) => {
   prompts.push(prompt);

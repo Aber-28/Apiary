@@ -3403,8 +3403,13 @@ node -e 'const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   assert.match(help(mk('Stopped')).why, /stopped/);
   assert.match(help(mk('something odd happened')).why, /something odd happened/); assert.ok(help(mk('x')).steps.length >= 2, 'always steps to follow');
   assert.match(help(mk('whatever', { assignee: null })).why, /Nobody is assigned/);
-  const holder = mk('Needs an answer'); const aq = engine._ask(ceo2, { kind: 'plan', title: 'Needs the stuck-help check' }).catch(() => {});
-  assert.match(help(holder).why, /waiting for your answer: "Needs the stuck-help check"/); engine.stop(ceo2.id); await aq;
+  const holder = mk('Needs an answer');
+  engine.curTask.set(ceo2.id, holder.id);
+  const aq = engine._ask(ceo2, { kind: 'plan', title: 'Needs the stuck-help check' }).catch(() => {});
+  assert.match(help(holder).why, /waiting for your answer to "Needs the stuck-help check"/);
+  assert.doesNotMatch(help(mk('Needs a different answer')).why, /Needs the stuck-help check/);
+  engine.curTask.delete(ceo2.id);
+  engine.stop(ceo2.id); await aq;
   const src = fsRead(new URL('../public/app.js', import.meta.url), 'utf8'); assert.ok(src.includes('What happened') && src.includes('stuckBox(t.help)'), 'the task page and tab show it');
 }
 

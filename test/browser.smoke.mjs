@@ -346,9 +346,11 @@ try {
   let releaseFollowup;
   const runningFollowup = new Promise((resolve) => { releaseFollowup = resolve; });
   let followupTurns = 0;
-  engine._exec = () => ++followupTurns === 1
-    ? '```apiary-approval\n{"title":"Approve the report review","detail":"Review the existing report and record its result."}\n```'
-    : runningFollowup;
+  engine._exec = (agent, ...args) => {
+    if (engine.curTask.get(agent.id) !== followupTask.id) return originalExec.call(engine, agent, ...args);
+    if (++followupTurns > 1) return runningFollowup;
+    return '```apiary-approval\n{"title":"Approve the report review","detail":"Review the existing report and record its result."}\n```';
+  };
   try {
     await open(`#/task/${followupTask.id}`);
     await page.getByRole('region', { name: 'Checklist' }).getByText('Compare the report').waitFor();

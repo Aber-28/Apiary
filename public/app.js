@@ -2502,6 +2502,19 @@ async function pageTask(id) {
   const order = { newest: false };
   const orderBtn = h('button', { class: 'btn', onclick: () => { order.newest = !order.newest; orderBtn.textContent = order.newest ? 'Show newest at the bottom' : 'Show newest on top'; forceBottom = true; drawConvo(); } }, 'Show newest on top');
   const clean = (x) => String(x || '').replace(/^About task \S+ "[^"]*": /, '');
+  const drawApprovals = () => {
+    const approvals = pending().filter((ap) => ap.taskId === id);
+    if (!approvals.length) { needSlot.replaceChildren(); return; }
+    const details = h('details', { open: needSlot.querySelector('details')?.open, class: 'task-approvals' },
+      h('summary', {}, 'Approval details'), approvals.map(approvalCard));
+    const review = (ap) => {
+      details.open = true;
+      const card = [...details.querySelectorAll('[data-ap]')].find((item) => item.dataset.ap === ap.id);
+      card?.scrollIntoView({ block: 'nearest' });
+      return card;
+    };
+    needSlot.replaceChildren(needBar(approvals.map((ap) => ({ ap })), { scrollTo: review }), details);
+  };
   const drawConvo = () => {
     const near = convo.scrollHeight - convo.scrollTop - convo.clientHeight < 80;
     const nodes = groupCommandApprovals(msgs).flatMap((m) => {
@@ -2520,17 +2533,6 @@ async function pageTask(id) {
     if (order.newest) { if (forceBottom) convo.scrollTop = 0; } else if (forceBottom || near) convo.scrollTop = convo.scrollHeight;
     forceBottom = false;
     live.replaceChildren(...(who && (who.status === 'working' || who.status === 'waiting') ? [h('span', { class: 'dot work pulse' }), `${who.name} is working on this…`] : []));
-    const approvals = pending().filter((ap) => ap.taskId === id);
-    if (!approvals.length) { needSlot.replaceChildren(); return; }
-    const details = h('details', { open: needSlot.querySelector('details')?.open, class: 'task-approvals' },
-      h('summary', {}, 'Approval details'), approvals.map(approvalCard));
-    const review = (ap) => {
-      details.open = true;
-      const card = [...details.querySelectorAll('[data-ap]')].find((item) => item.dataset.ap === ap.id);
-      card?.scrollIntoView({ block: 'nearest' });
-      return card;
-    };
-    needSlot.replaceChildren(needBar(approvals.map((ap) => ({ ap })), { scrollTo: review }), details);
   };
   const sendMsg = guard(async () => {
     if (!who) { toast('Assign someone to this task first', true); return; }
@@ -2626,8 +2628,17 @@ async function pageTask(id) {
     msgs = (await api(`/api/tasks/${t.id}/messages`).catch(() => [])) || [];
     drawConvo();
   };
+  drawApprovals();
+  const reload = debounce(() => load().catch(() => {}), 300);
+  page = {
+    keepsInput: true,
+    shows: (ap) => ap.taskId === id,
+    update: (ev) => {
+      if (ev.type === 'approval' && ev.approval.taskId === id) drawApprovals();
+      if (['message', 'agent', 'activity', 'task'].includes(ev.type) || (ev.type === 'approval' && ev.approval.taskId === id)) reload();
+    },
+  };
   await load();
-  page = { keepsInput: true, shows: () => true, update: debounce((ev) => { if (['message', 'agent', 'activity', 'approval', 'task'].includes(ev.type)) load().catch(() => {}); }, 300) };
 }
 
 // ---------- repositories ----------

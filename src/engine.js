@@ -1200,7 +1200,7 @@ export class Engine extends EventEmitter {
     return agent.depth < L.maxDepth && this.tree(this.rootOf(agent).id).length < L.maxAgents;
   }
 
-  _system(agent) {
+  _system(agent, { managedExecution = false } = {}) {
     const names = this.available.filter((p) => p.id !== 'mock').map((p) => p.id).join(', ') || agent.provider;
     const who = this._persona(agent), proj = this._isProject(agent) ? agent : null;
     let s = `You are "${who.name}" (${who.role}), one agent in a small team coordinated by Apiary. Work in your current directory unless told otherwise.\n`;
@@ -1239,7 +1239,8 @@ export class Engine extends EventEmitter {
     }
     { const ct = this.tasks.all[this.curTask.get(agent.id)];
       if (ct) {
-        s += `\nCURRENT TASK: ${ct.code} "${ct.title}". Use apiary-assign, apiary-send or apiary-spawn to hand off work. A handoff is confirmed by Apiary and opens a linked subtask. Report actual handoffs with their task codes. Assignment in prose does not dispatch work.\n`;
+        s += `\nCURRENT TASK: ${ct.code} "${ct.title}".\n`;
+        if (!managedExecution) s += 'Use apiary-assign, apiary-send or apiary-spawn to hand off work. A handoff is confirmed by Apiary and opens a linked subtask. Report actual handoffs with their task codes. Assignment in prose does not dispatch work.\n';
         if (ct.checklist?.length) s += 'Checklist for the current task:\n' + ct.checklist.slice(-20).map((step) =>
           `- ${step.title} (${STATUS_LABELS[step.status]})`).join('\n') + '\n';
         const children = this.tasks.children(ct);
@@ -1443,7 +1444,7 @@ export class Engine extends EventEmitter {
     const approval = !draftPlan && agent.provider === 'claude' && agent.method !== 'api' && agent.access !== 'full' ? this.beginApprovalBridge(agent, ctl.signal) : undefined;
     try {
       const runner = providers.pick(agent);
-      const system = this._system(agent) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '') + netContext(this, prompt);   // the gateway's security log, when the work is about the network
+      const system = this._system(agent, { managedExecution }) + this._projectNote(agent) + this.repos.contextFor(agent) + (this.memoryEnabled ? this.memory.context(this._mkey(agent), this._room(agent), prompt) + this._whoKnows(agent, prompt) : '') + netContext(this, prompt);   // the gateway's security log, when the work is about the network
       const res = await this._runRecovering(agent, ctl, { prompt, system, approval, runner, images: this.images.files(images), managedExecution, draftPlan });
       executionSignal?.throwIfAborted();
       this._usage(agent, res, system, prompt);
@@ -2270,7 +2271,7 @@ export class Engine extends EventEmitter {
       [/model.*(?:not found|not available|does not exist)|unknown model/i, 'The AI model this helper uses is not available any more.', [`Open ${name}'s page and pick another model (or "Default").`, carry]],
       [/timed? ?out|no sign of life|stopped responding/i, `${name} stopped responding for a long time.`, ['Open this task and press "Ask the agent to carry on".', 'If it happens again, ask in chat for a smaller first step.']],
       [/without evidence|not there/i, `${name} said it was finished, but there was nothing to show for it (no changed file, no command, or a file it named is missing), even after being asked once.`, ['Open the task and read the last reply and the Evidence line in the history.', `If it is really done, move it to Done yourself. If not, tell ${name} what is missing in the box on the task page.`, carry]],
-      [/needs you/i, `${name} needs something from you.`, ['Read the agent’s last message below.', 'Reply here with the information it asked for.']],
+      [/needs you/i, `${name} needs something only you can give.`, ['Read the agent’s last message below.', 'Reply here with the information it asked for.']],
     ];
     for (const [re, why, steps] of KNOWN) if (re.test(reason)) return ask(why, steps);
     if (kids.length) return ask(`It is waiting for ${kids.map((k) => k.code).join(', ')} to finish first.`, ['Open the waiting task(s) and see what they need.', 'This task continues by itself when they are done.']);
@@ -2381,8 +2382,9 @@ export class Engine extends EventEmitter {
     // A message from a teammate (not the parent handing over a task) is labelled so the agent knows who is asking.
     let prompt = from && from.id !== agent.parentId && from.id !== 'meeting' ? `Message from teammate ${from.name}:\n\n${userText}` : userText, final = '';
     let decisionRequested = false;
+    let lastRound = this.limits.maxRounds;
     try {
-      for (let round = 0; round <= this.limits.maxRounds; round++) {
+      for (let round = 0; round <= lastRound; round++) {
         const raw = await this._exec(agent, prompt, round === 0 ? images : [], managedExecution, signal, draftPlan);
         signal?.throwIfAborted();
         const mem = parseRemember(raw);
@@ -2420,11 +2422,7 @@ export class Engine extends EventEmitter {
           const subject = this._redact(title);
           const resolution = `Decision for ${task.code}: the user ${approved ? 'approved' : 'denied'} "${subject}".`;
           this._msg(agent, { role: 'system', text: resolution });
-          if (round === this.limits.maxRounds) {
-            final = resolution;
-            this.turnStatus.set(agent.id, { state: 'working', reason: 'The decision is recorded. Continue the task.' });
-            break;
-          }
+          if (round === lastRound) lastRound++;
           prompt = `${resolution}\nAction reviewed: ${this._redact(detail)}\n${answer.note ? `User note: ${answer.note}\n` : ''}${approved ? 'Continue with the approved action within existing permissions.' : 'Leave the declined action alone and continue with any other work you can do.'}`;
           continue;
         }
@@ -2447,7 +2445,7 @@ export class Engine extends EventEmitter {
           }
         }
         if (progress.length) this._progress(agent, progress, planNotes);
-        if ((!spawns.length && !sends.length && !assigns.length && !hires.length && !secrets.length && !newSecrets.length && !errors.length && !plans.length) || round === this.limits.maxRounds) break;
+        if ((!spawns.length && !sends.length && !assigns.length && !hires.length && !secrets.length && !newSecrets.length && !errors.length && !plans.length) || round === lastRound) break;
 
         const notes = [...errors, ...planNotes];
         let runnable = [];

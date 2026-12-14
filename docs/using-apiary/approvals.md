@@ -53,6 +53,7 @@ Whenever an agent needs an answer from you, a highlighted bar with the count app
 - Each question has the same answers as its full card. Project changes offer **Approve handover** or **Approve maintenance**, and **Deny**.
 - For a chat question, the bar shows what the agent is asking and any specific answers it offered. Use **Reply** or **Other** to write your own answer or ask the agent to clarify.
 - Things that need typing or choosing (a new secret, which secret, a plan to edit, a hiring list) get a single button that jumps to the full card and highlights it.
+- A request from task work appears under **Waiting for you** on that task. Use **Approval details** to inspect the full request. Agents can request a decision about a specific action from a regular task. Approving that decision lets the agent continue within its existing tool and workspace permissions.
 - The same bar appears inside a support ticket and at the top of a task.
 - When nothing is waiting, the bar disappears.
 

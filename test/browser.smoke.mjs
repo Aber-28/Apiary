@@ -345,18 +345,27 @@ try {
   const originalExec = engine._exec;
   let releaseFollowup;
   const runningFollowup = new Promise((resolve) => { releaseFollowup = resolve; });
-  engine._exec = () => runningFollowup;
+  let followupTurns = 0;
+  engine._exec = () => ++followupTurns === 1
+    ? '```apiary-approval\n{"title":"Approve the report review","detail":"Review the existing report and record its result."}\n```'
+    : runningFollowup;
   try {
     await open(`#/task/${followupTask.id}`);
     await page.getByRole('region', { name: 'Checklist' }).getByText('Compare the report').waitFor();
     await page.getByRole('link', { name: `${internalHandoff.code} ${internalHandoff.title}`, exact: true }).waitFor();
     await page.getByRole('textbox', { name: 'What to tell the agent next' }).fill('Please check the result again.');
     await page.getByRole('button', { name: 'Reopen and send', exact: true }).click();
+    const approval = page.getByRole('region', { name: 'Waiting for you' });
+    await approval.getByText('Approve the report review', { exact: true }).waitFor();
+    assert.equal(new URL(page.url()).hash, `#/task/${followupTask.id}`);
+    await approval.getByRole('button', { name: 'Approve', exact: true }).click();
+    await approval.waitFor({ state: 'hidden' });
     await page.locator('.st-working').getByText('Working', { exact: true }).waitFor({ timeout: 5000 });
     const reopened = (await call(`/api/tasks/${followupTask.id}`)).body;
     assert.equal(reopened.code, followupTask.code);
     assert.equal(reopened.status, 'inprogress');
   } finally {
+    if (engine.approvals().some((a) => a.taskId === followupTask.id && a.status === 'pending')) engine.stop(projectId);
     releaseFollowup('Verified the browser fixture.');
     await engine.chains.get(projectId);
     engine._exec = originalExec;

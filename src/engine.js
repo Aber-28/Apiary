@@ -81,6 +81,7 @@ const PLAN_RE = /```apiary-plan\s*([\s\S]*?)```/g;
 const PROGRESS_RE = /```apiary-progress\s*([\s\S]*?)```/g;
 const INFRA_RE = /```apiary-infra\s*([\s\S]*?)```/g;
 const RUNBOOK_RE = /```apiary-runbook\s*([\s\S]*?)```/g;
+const TASK_APPROVAL_RE = /```apiary-approval\s*([\s\S]*?)```/g;
 const STATUS_RE = /```apiary-status\s*([\s\S]*?)```/g;
 export const STATUS_STATES = ['done', 'working', 'blocked', 'needs-you'];
 // The AI telling us the model itself is unknown, retired or not allowed for this account.
@@ -254,12 +255,19 @@ export class Engine extends EventEmitter {
     for (let n = 0; t && n < 8; n++) { if (String(t.ref || '').startsWith('ticket:')) return t.ref.slice(7); t = t.parent ? this.tasks.list.find((x) => x.id === t.parent) : null; }
     return null;
   }
+  _approvalScope(agent) {
+    const task = this.tasks.all[this.curTask.get(agent.id)];
+    return {
+      projectId: task?.project || this.projectFor.get(agent.id) || this.rootOf(agent).id,
+      ...(task ? { taskId: task.id, taskCode: task.code } : {}),
+    };
+  }
   _ask(agent, fields, ctx = {}) {
     const { signal, manual } = ctx;
     signal?.throwIfAborted();
     const id = id8();
     const tkt = fields.ticketId ? null : this._ticketOfWork(agent);
-    const rec = this._approvalNo({ id, agentId: agent.id, agentName: agent.name, projectId: this.rootOf(agent).id, status: 'pending', createdAt: Date.now(), ...(tkt ? { ticketId: tkt } : {}), ...fields });
+    const rec = this._approvalNo({ id, agentId: agent.id, agentName: agent.name, ...this._approvalScope(agent), status: 'pending', createdAt: Date.now(), ...(tkt ? { ticketId: tkt } : {}), ...fields });
     const rule = manual ? null : this.policy.match({ kind: fields.kind, title: fields.title, secret: fields.secret, project: rec.projectId, agent: agent.id, owner: ctx.owner, command: ctx.command });
     if (rule) {   // one of your rules decides, so nobody is asked
       const allow = rule.action === 'allow';
@@ -1037,7 +1045,7 @@ export class Engine extends EventEmitter {
     if (!from && !opts.noQuick) { const q = this._quick(agent, text, opts); if (q !== null) return Promise.resolve(q); }
     const rt = this.rootOf(agent);
     if (rt.kind !== 'general' && this.stageOf(rt) === 'closed') throw httpErr(409, 'This project is closed. Reopen it (Projects page) to continue. Nothing has been deleted.');
-    const project = this.agents[task?.project || this.projectFor.get(agent.id)] || rt;
+    const project = this.agents[task?.project || this.tasks.all[opts.managedTaskId]?.project || this.projectFor.get(agent.id)] || rt;
     if (this._isProject(project) && project.ownerId && !this.ownerOf(project)) {
       const replacement = this._ceo();
       if (replacement && !this._pendingProjectChange(project.id)) this.requestProjectChange(project.id, { agent: replacement.id });
@@ -1370,7 +1378,7 @@ export class Engine extends EventEmitter {
     try {
       // Explicit deny and ask rules take precedence over automatic trust.
       const { owner, level } = this._commandTrust(agent);
-      const action = this.policy.match({ kind: 'command', title, project: this.rootOf(agent).id, agent: agent.id, owner, command: isShell ? command : '' }, { includeAsk: true })?.action;
+      const action = this.policy.match({ kind: 'command', title, project: this._approvalScope(agent).projectId, agent: agent.id, owner, command: isShell ? command : '' }, { includeAsk: true })?.action;
       if (action !== 'deny' && action !== 'ask' && (isShell ? levelAllows(level, command) : level >= 5)) {
         this._recordAuto(agent, { title, detail: shown, status: 'approved', note: `Allowed automatically by the trust setting: ${TRUST_LEVELS[level]}.` });
         return { behavior: 'allow', updatedInput: input };
@@ -1400,7 +1408,7 @@ export class Engine extends EventEmitter {
   // A decision made without asking (trust setting or rule) is kept on the Approvals page and shown in the chat.
   _recordAuto(agent, { title, detail, status, note }) {
     const id = id8(), now = Date.now();
-    this.store.data.approvals[id] = this._approvalNo({ id, agentId: agent.id, agentName: agent.name, projectId: this.rootOf(agent).id, status, kind: 'command', title, detail, auto: true, note, createdAt: now, decidedAt: now });
+    this.store.data.approvals[id] = this._approvalNo({ id, agentId: agent.id, agentName: agent.name, ...this._approvalScope(agent), status, kind: 'command', title, detail, auto: true, note, createdAt: now, decidedAt: now });
     const decided = Object.values(this.store.data.approvals).filter((r) => r.status !== 'pending').sort((a, b) => b.createdAt - a.createdAt);
     for (const r of decided.slice(500)) delete this.store.data.approvals[r.id];
     this.emit('event', { type: 'approval', approval: this.store.data.approvals[id] });
@@ -1421,6 +1429,11 @@ export class Engine extends EventEmitter {
   }
   async _exec(agent, prompt, images = [], managedExecution = false, executionSignal, draftPlan = false) {
     executionSignal?.throwIfAborted();
+    const task = this.tasks.all[this.curTask.get(agent.id)];
+    if (task && agent.provider !== 'mock') {
+      const approvalHint = managedExecution ? '' : ' For a human decision about a specific next action, return one apiary-approval block describing what approval means. This creates a real task approval.\n```apiary-approval\n{"title":"Approve the proposed change","detail":"Describe the action, its target, and its effect."}\n```';
+      prompt = `Current task in Apiary: ${task.code}. The user reading the task conversation is already on this task. Other task numbers in the title or conversation are references only. Use ${task.code} for updates to this task. A tool permission error does not mean an approval exists. Report the exact blocker if the tool could not request approval. Use the actual tool approval mechanism for command permissions.${approvalHint}\n\n${prompt}`;
+    }
     const ctl = new AbortController();
     const abort = () => ctl.abort(executionSignal.reason);
     executionSignal?.addEventListener('abort', abort, { once: true });
@@ -1625,8 +1638,10 @@ export class Engine extends EventEmitter {
       throw httpErr(409, 'The owner or command settings changed. Deny this request and request the change again.');
     }
     if (change.maintenance) { this.setStage(root.id, 'maintenance', change.note); return; }
-    const workers = this.tree(root.id).concat([...this.projectFor].filter(([, project]) => project === root.id).map(([id]) => id));
-    if (workers.some((id) => this.agents[id] && this._providerChangeBusy(this.agents[id]))) throw httpErr(409, 'Let the project’s active work finish before approving the handover.');
+    const workers = new Set(this.tree(root.id));
+    for (const [id, project] of this.projectFor) if (project === root.id) workers.add(id);
+    for (const [id, task] of this.curTask) if (this.tasks.all[task]?.project === root.id) workers.add(id);
+    if ([...workers].some((id) => this.agents[id] && this._providerChangeBusy(this.agents[id]))) throw httpErr(409, 'Let the project’s active work finish before approving the handover.');
     root.ownerId = next.id;
     root.sessionId = null;
     delete root.history;
@@ -2227,21 +2242,22 @@ export class Engine extends EventEmitter {
     const who = t.assignee && this.agents[t.assignee.id], name = who?.name || t.assignee?.name || 'Nobody';
     const last = (t.log || []).at(-1)?.text || '', reason = (/to Blocked:\s*([\s\S]*)$/.exec(last)?.[1] || t.reason || '').trim();
     const kids = this.tasks.children(t).filter((k) => k.status !== 'done');
-    const asks = Object.values(this.store.data.approvals).filter((r) => r.status === 'pending' && (r.agentId === who?.id || (t.project && r.projectId === t.project)));
+    const approval = Object.values(this.store.data.approvals).find((r) => r.status === 'pending' && r.taskId === t.id);
     // what Apiary already tried on its own, from the task's own history
     const tried = (t.log || []).map((l) => l.text).filter((x) => /Trying again|different way|takes over|carrying on|restarted|Went ahead despite/i.test(x)).slice(-4);
-    const carry = 'Then open this task and press "Ask the agent to carry on".';
+    const carry = 'Then press "Start work on this task" to retry.';
     const ask = (why, steps, known = true) => ({ why, steps, tried, known });
     if (t.reason === NO_ACTIVE_TASK_RUN) return ask(NO_ACTIVE_TASK_RUN, [
       'Read the conversation and check what changes were already made before doing more work.',
       kids.length ? `Review ${kids.map((k) => k.code).join(', ')} first.` : 'If work remains, open this task and press "Start work on this task".',
     ]);
     if (!who) return ask('Nobody is assigned to this task, so nobody can work on it.', ['Open the task and choose who does it (the "Responsible" list).', 'Press "Start work on this task".']);
-    if (asks.length) return ask(`${name} is waiting for your answer: "${asks[0].title}".`, ['Open Approvals (or the project chat, where the question also appears).', 'Read the request.', 'Press Approve, or Deny if you do not want it. The work carries on right after.']);
+    if (approval) return ask(`${name} is waiting for your answer to "${approval.title}".`, ['Review the request in Waiting for you on this task.', 'Choose an answer to continue.']);
     const KNOWN = [
       [/usage limit|credit|quota|rate.?limit|too many requests/i, `The AI behind ${name} has run out of credits or reached its limit.`, [`Use the "AI" dropdown in ${name}'s chat header to switch to the other AI (Claude or Codex).`, 'Or wait until the limit clears, or add credits with your AI provider.', carry]],
       [/not signed in|log ?in|unauthori[sz]ed|authenticat|401\b/i, `The AI behind ${name} is signed out.`, ['Open Connections and sign in to that AI again.', carry]],
       [/vault.*locked|locked.*vault/i, 'The secrets vault is locked, and this task needs a secret.', ['Open Secrets and unlock the vault.', carry]],
+      [/approval request failed|could not reach.*approval|approval queue in time/i, 'The command approval request failed. There is no pending approval for this task.', ['Check the agent’s last reply for the exact error.', 'Retry from this task once the approval service is available.']],
       [/update is waiting|new messages are held/i, 'An Apiary update was waiting for work to finish, so the request was held.', ['Let the update install (Settings, Updates).', 'Then open this task and press "Start work on this task".']],
       [/^stopped$/i, 'The work was stopped (by you, an update or a restart).', ['Open this task and press "Ask the agent to carry on" to continue it.']],
       [/restarted/i, 'Apiary was restarted while this was being worked on, and carrying on by itself did not finish it.', ['Open this task and read the history to see how far it got.', carry]],
@@ -2254,7 +2270,7 @@ export class Engine extends EventEmitter {
       [/model.*(?:not found|not available|does not exist)|unknown model/i, 'The AI model this helper uses is not available any more.', [`Open ${name}'s page and pick another model (or "Default").`, carry]],
       [/timed? ?out|no sign of life|stopped responding/i, `${name} stopped responding for a long time.`, ['Open this task and press "Ask the agent to carry on".', 'If it happens again, ask in chat for a smaller first step.']],
       [/without evidence|not there/i, `${name} said it was finished, but there was nothing to show for it (no changed file, no command, or a file it named is missing), even after being asked once.`, ['Open the task and read the last reply and the Evidence line in the history.', `If it is really done, move it to Done yourself. If not, tell ${name} what is missing in the box on the task page.`, carry]],
-      [/needs you/i, `${name} needs something only you can give.`, ['Open this task and read the last message from the helper: it says what it needs.', 'Reply in the box on the task page, then press "Ask the agent to carry on".']],
+      [/needs you/i, `${name} needs something from you.`, ['Read the agent’s last message below.', 'Reply here with the information it asked for.']],
     ];
     for (const [re, why, steps] of KNOWN) if (re.test(reason)) return ask(why, steps);
     if (kids.length) return ask(`It is waiting for ${kids.map((k) => k.code).join(', ')} to finish first.`, ['Open the waiting task(s) and see what they need.', 'This task continues by itself when they are done.']);
@@ -2340,7 +2356,9 @@ export class Engine extends EventEmitter {
   }
   async _converse(agent, userText, from, opts = {}) {
     opts.signal?.throwIfAborted();
-    const w = this._openWork(agent, userText, from, opts);
+    const managedTask = this.tasks.all[opts.managedTaskId];
+    const w = managedTask ? { task: managedTask, own: false } : this._openWork(agent, userText, from, opts);
+    if (managedTask) this.curTask.set(agent.id, managedTask.id);
     if (w) w.tracked = !!opts.taskId;
     if (opts.replyTo) this.replyTurns.add(agent.id);
     // Work for a standalone task or a ticket is kept in that room: it does not show in the agent's chat (the general chat for the CEO).
@@ -2352,7 +2370,7 @@ export class Engine extends EventEmitter {
     finally {
       this.lazyWork.delete(agent.id); this.replyTurns.delete(agent.id);
       if (prevRoom) this.msgRoom.set(agent.id, prevRoom); else this.msgRoom.delete(agent.id);
-      if (w?.task && !opts.taskId) this._reviewIdleTask(w.task.id);
+      if (w?.task && !opts.taskId && !managedTask) this._reviewIdleTask(w.task.id);
     }
   }
   async _converseRun(agent, userText, from, images = [], via = '', managedExecution = false, signal, draftPlan = false) {
@@ -2362,12 +2380,13 @@ export class Engine extends EventEmitter {
     this._msg(agent, { role: 'user', text: userText, from: from ? { id: from.id, name: from.name } : null, ...(images?.length ? { images } : {}), ...(via ? { via } : {}) });
     // A message from a teammate (not the parent handing over a task) is labelled so the agent knows who is asking.
     let prompt = from && from.id !== agent.parentId && from.id !== 'meeting' ? `Message from teammate ${from.name}:\n\n${userText}` : userText, final = '';
+    let decisionRequested = false;
     try {
       for (let round = 0; round <= this.limits.maxRounds; round++) {
         const raw = await this._exec(agent, prompt, round === 0 ? images : [], managedExecution, signal, draftPlan);
         signal?.throwIfAborted();
         const mem = parseRemember(raw);
-        const { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status } = parseSpawns(mem.clean);
+        const { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, taskApprovals, errors, status } = parseSpawns(mem.clean);
         if (draftPlan) {
           final = clean;
           if (clean) this._msg(agent, { role: 'agent', text: clean });
@@ -2380,6 +2399,35 @@ export class Engine extends EventEmitter {
         // approved task graph. Subtasks are declared and activated separately.
         if(managedExecution&&(spawns.length||sends.length||assigns.length||hires.length||retires.length||tasks.length||plans.length||progress.length))
           throw httpErr(409,'Managed execution cannot dispatch legacy work or change the task graph. Declare and activate subtasks separately.');
+        if (taskApprovals.length) {
+          const task = this.tasks.all[this.curTask.get(agent.id)];
+          if (managedExecution || !task || task.status === 'done' || decisionRequested || taskApprovals.length !== 1) {
+            const reason = managedExecution ? 'Use the managed review controls for this task.' : 'Request one decision at a time from an open task.';
+            this.turnStatus.set(agent.id, { state: 'needs-you', reason });
+            final = reason;
+            this._msg(agent, { role: 'agent', text: reason, status: this.turnStatus.get(agent.id) });
+            break;
+          }
+          decisionRequested = true;
+          const { title, detail } = taskApprovals[0];
+          this._setStatus(agent, 'waiting');
+          const answer = await this._ask(agent, { kind: 'task-decision', title: this._redact(title), detail: this._redact(detail) }, { signal, manual: true });
+          if (this.stopped.has(agent.id)) throw abortError();
+          signal?.throwIfAborted();
+          final = '';
+          this.turnStatus.delete(agent.id);
+          const approved = answer.decision === 'approve';
+          const subject = this._redact(title);
+          const resolution = `Decision for ${task.code}: the user ${approved ? 'approved' : 'denied'} "${subject}".`;
+          this._msg(agent, { role: 'system', text: resolution });
+          if (round === this.limits.maxRounds) {
+            final = resolution;
+            this.turnStatus.set(agent.id, { state: 'working', reason: 'The decision is recorded. Continue the task.' });
+            break;
+          }
+          prompt = `${resolution}\nAction reviewed: ${this._redact(detail)}\n${answer.note ? `User note: ${answer.note}\n` : ''}${approved ? 'Continue with the approved action within existing permissions.' : 'Leave the declined action alone and continue with any other work you can do.'}`;
+          continue;
+        }
         if (this.memoryEnabled) for (const n of mem.notes) this.memory.add({ kind: 'note', text: this._redact(n.text), who: agent.name, agent: n.scope === 'agent' ? this._mkey(agent) : null, project: n.scope === 'project' ? this._room(agent) : null });
         final = clean || final;
         if (status) this.turnStatus.set(agent.id, status);
@@ -2996,7 +3044,16 @@ export function cleanPhases(list) {
   return out;
 }
 export function parseSpawns(reply) {
-  const newSecrets = [], spawns = [], sends = [], assigns = [], hires = [], retires = [], secrets = [], tasks = [], plans = [], progress = [], infra = [], runbooks = [], errors = [], statuses = [];
+  const newSecrets = [], spawns = [], sends = [], assigns = [], hires = [], retires = [], secrets = [], tasks = [], plans = [], progress = [], infra = [], runbooks = [], taskApprovals = [], errors = [], statuses = [];
+  reply = reply.replace(TASK_APPROVAL_RE, (_, body) => {
+    try {
+      const request = JSON.parse(body);
+      if (typeof request?.title !== 'string' || typeof request.detail !== 'string' || !request.title.trim() || !request.detail.trim()) {
+        errors.push('An apiary-approval needs a title and a description of the specific action to be approved.');
+      } else taskApprovals.push({ title: request.title.trim().slice(0, 120), detail: request.detail.trim().slice(0, 1000) });
+    } catch { errors.push('An apiary-approval block must contain a valid JSON object.'); }
+    return '';
+  });
   // How the work stands, said plainly instead of guessed from the wording: {"state":"done|working|blocked|needs-you","reason":"...","choices":["..."]}
   reply = reply.replace(STATUS_RE, (_, body) => {
     try { const o = JSON.parse(body.trim()); const state = String(o.state || o.status || '').toLowerCase(); if (!STATUS_STATES.includes(state)) errors.push(`An apiary-status block needs "state": one of ${STATUS_STATES.join(', ')}.`); else statuses.push({ state, ...(o.job === true ? { job: true } : {}), reason: String(o.reason || '').slice(0, 300), choices: [].concat(o.choices || []).map((c) => String(c).slice(0, 60)).filter(Boolean).slice(0, 5) }); }
@@ -3102,7 +3159,7 @@ export function parseSpawns(reply) {
     }
     return '';
   }).replace(/\n{3,}/g, '\n\n').trim();
-  return { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, errors, status: statuses.at(-1) || null };
+  return { clean, spawns, sends, assigns, hires, retires, secrets, newSecrets, tasks, plans, progress, infra, runbooks, taskApprovals, errors, status: statuses.at(-1) || null };
 }
 
 const clipText = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };

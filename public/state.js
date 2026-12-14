@@ -27,7 +27,9 @@ export function boardTasks(tasks) {
 // taskState(task, { approvals }) -> { key, label, line }
 // approvals: pending approvals (each may carry agentId) so a task whose agent is waiting for you counts as "Needs you".
 export function taskState(t, { approvals = [] } = {}) {
+  const approval = approvals.find((a) => a.status === 'pending' && (a.taskId ? a.taskId === t.id : t.assignee && a.agentId === t.assignee.id));
   if(t.postgresLink){
+    if (t.postgresStatus === 'running' && approval?.taskId) return { key: 'needs', label: GROUP_LABEL.needs, line: `Approve: ${approval.title}` };
     const labels={
       pending:['needs','Preparing the PostgreSQL task; reopen to retry'],
       todo:t.postgresWaiting?['waiting','Waiting for '+t.postgresWaiting+' independently verified prerequisite(s)']:['todo','Ready for PostgreSQL execution'],
@@ -43,8 +45,7 @@ export function taskState(t, { approvals = [] } = {}) {
   if (t.status === 'done') return { key: 'done', label: GROUP_LABEL.done, line: t.closure || 'Finished' };
   if (t.status === 'blocked') return { key: 'needs', label: GROUP_LABEL.needs, line: t.help?.why ? firstSentence(t.help.why) : 'Stuck. It needs a decision from you' };
   if (t.status === 'review') return { key: 'needs', label: GROUP_LABEL.needs, line: 'Finished, ready for you to check' };
-  const ap = t.assignee && approvals.find((a) => a.status === 'pending' && a.agentId === t.assignee.id);
-  if (ap) return { key: 'needs', label: GROUP_LABEL.needs, line: `Approve: ${ap.title || 'a request'}` };
+  if (approval) return { key: 'needs', label: GROUP_LABEL.needs, line: `Approve: ${approval.title || 'a request'}` };
   if (wait.length || kids.length) return { key: 'waiting', label: GROUP_LABEL.waiting, line: `Waiting on ${[...wait.map((x) => x.code), ...kids].join(', ')}` };
   if (t.status === 'inprogress') return { key: 'working', label: GROUP_LABEL.working, line: t.assignee?.name ? `${t.assignee.name} is working on it` : 'Working' };
   return { key: 'todo', label: GROUP_LABEL.todo, line: t.status === 'backburner' ? 'An idea for later' : t.autoStart ? 'Queued to start automatically' : 'Ready to start' };

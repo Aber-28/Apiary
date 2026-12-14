@@ -2520,8 +2520,17 @@ async function pageTask(id) {
     if (order.newest) { if (forceBottom) convo.scrollTop = 0; } else if (forceBottom || near) convo.scrollTop = convo.scrollHeight;
     forceBottom = false;
     live.replaceChildren(...(who && (who.status === 'working' || who.status === 'waiting') ? [h('span', { class: 'dot work pulse' }), `${who.name} is working on this…`] : []));
-    const root = who && rootOf(who);
-    needSlot.replaceChildren(...[needBar(pending().filter((ap) => root && ap.projectId === root.id).map((ap) => ({ ap })), { scrollTo: () => { location.hash = '#/approvals'; return null; } })].filter(Boolean));
+    const approvals = pending().filter((ap) => ap.taskId === id);
+    if (!approvals.length) { needSlot.replaceChildren(); return; }
+    const details = h('details', { open: needSlot.querySelector('details')?.open, class: 'task-approvals' },
+      h('summary', {}, 'Approval details'), approvals.map(approvalCard));
+    const review = (ap) => {
+      details.open = true;
+      const card = [...details.querySelectorAll('[data-ap]')].find((item) => item.dataset.ap === ap.id);
+      card?.scrollIntoView({ block: 'nearest' });
+      return card;
+    };
+    needSlot.replaceChildren(needBar(approvals.map((ap) => ({ ap })), { scrollTo: review }), details);
   };
   const sendMsg = guard(async () => {
     if (!who) { toast('Assign someone to this task first', true); return; }
@@ -2584,6 +2593,8 @@ async function pageTask(id) {
     send.disabled = executionLocked;
     text.disabled = executionLocked;
     legacyPanel.hidden=executionLocked;
+    if (executionLocked && needSlot.parentNode === legacyPanel) managed.element.after(needSlot);
+    else if (!executionLocked && needSlot.parentNode !== legacyPanel) live.after(needSlot);
     const eligible=S.previewEnabled&&!t.autoStart&&t.source==='human'&&!t.ref&&['todo','backburner'].includes(t.status)&&!t.images?.length;
     await managed.show(t.postgresLink||eligible?t:null);
     const cancelBtn = !executionLocked && t.status !== 'done' ? h('button', { class: 'btn', title: 'Stop the work and close this task as cancelled', onclick: guard(async () => { if (!confirm('Cancel this task? Whoever is working on it is stopped.')) return; await api(`/api/tasks/${t.id}/cancel`, 'POST', {}); toast('Cancelled'); load().catch(() => {}); }) }, 'Cancel task') : null;

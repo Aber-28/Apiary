@@ -103,7 +103,7 @@ export class Telegram {
     const seen = (this.engine.store.data.telegramSent ||= {}), tk = 'ap:' + a.id;   // one message per approval, even across restarts
     if (seen[tk]) return; seen[tk] = { n: 3, t: Date.now() };
     // A new secret's value is typed in Apiary, never in a chat, so that request can only be denied here.
-    const needsReview = ['newsecret', 'pickSecret', 'project-change'].includes(a.kind);
+    const needsReview = ['newsecret', 'pickSecret', 'project-change', 'task-decision'].includes(a.kind);
     const deny = { text: '⛔ Deny', callback_data: `ap:${a.id}:d` };
     const row = needsReview ? [deny] : [{ text: '✅ Approve', callback_data: `ap:${a.id}:a` }, deny];
     const extra = needsReview ? '\nOpen Approvals in Apiary to review and approve.' : '';
@@ -182,7 +182,7 @@ export class Telegram {
     try {
       const rec = this.engine.store.data.approvals[id];
       if (!rec) throw new Error('This request no longer exists.');
-      if (['newsecret', 'pickSecret', 'project-change'].includes(rec.kind) && act === 'a') throw new Error('Open Approvals in Apiary to review and approve.');
+      if (['newsecret', 'pickSecret', 'project-change', 'task-decision'].includes(rec.kind) && act === 'a') throw new Error('Open Approvals in Apiary to review and approve.');
       this.engine.decide(id, { decision: act === 'a' ? 'approve' : 'deny', note: act === 'a' ? '' : 'Denied from Telegram' });
       result = act === 'a' ? `✅ Approved: ${rec.title}` : `⛔ Denied: ${rec.title}`;
       this.engine.audit?.add('system', { actor: 'You', action: `${act === 'a' ? 'approved' : 'denied'} from Telegram`, detail: rec.title });

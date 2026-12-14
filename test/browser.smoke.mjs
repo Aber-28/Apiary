@@ -334,6 +334,8 @@ try {
   await waitingForYou.getByRole('button', { name: 'Reply', exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.placeholder === 'Write your reply…');
   await engine.remove(questionAgent.id);
+  // The removal event redirects the open project back to Projects.
+  await page.waitForURL('**/#/projects');
 
   const taskTitle = 'Completed browser task';
   const followupTask = (await call('/api/tasks', 'POST', { title: taskTitle, assignee: projectId, project: projectId })).body;
@@ -346,9 +348,6 @@ try {
   engine._exec = () => runningFollowup;
   try {
     await open(`#/task/${followupTask.id}`);
-    const taskDetails = page.locator('.task-more');
-    await taskDetails.waitFor();
-    if (!await taskDetails.evaluate((details) => details.open)) await taskDetails.locator('summary').first().click();
     await page.getByRole('region', { name: 'Checklist' }).getByText('Compare the report').waitFor();
     await page.getByRole('link', { name: `${internalHandoff.code} ${internalHandoff.title}`, exact: true }).waitFor();
     await page.getByRole('textbox', { name: 'What to tell the agent next' }).fill('Please check the result again.');
